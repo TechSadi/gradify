@@ -569,6 +569,7 @@ Web (`apps/web`, Vercel): `API_ORIGIN` (server-only, used by `rewrites()`), `NEX
 
 | Layer | Covers | Tools |
 | --- | --- | --- |
+| Unit (web) | Config, security headers, colour tokens against DESIGN-NOTES and their contrast, components with keyboard and axe checks | Vitest, Testing Library, jsdom |
 | Unit (shared + api) | Grading and normalization, shuffle reproducibility, `validateExam`, `effectiveState`, deadline maths incl. pause/resume, limits, serializers (no answer-key fields), name normalization | Vitest (shared), Jest (NestJS) |
 | Integration (api) | Every REST route against real Postgres (Testcontainers) with ownership checks (teacher A can't touch teacher B's anything, student X can't read student Y), publish → join → save → submit → results, idempotent submit races (20 parallel submits → one result), stale `clientSeq`, saves after deadline, pause/resume deadlines, boot recovery auto-submit | Jest + Testcontainers + supertest + socket.io-client. One Postgres per run; each test file gets its own migrated database (`createTestDatabase()`) |
 | Import accuracy | 50+ real papers (start with the lecturers' own) with expected drafts; accuracy tracked per run | pytest golden files |

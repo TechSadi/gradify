@@ -1,0 +1,146 @@
+/*
+ * Every colour, radius and shadow in the app (docs/design/DESIGN-NOTES.md section 3).
+ * tokens.test.ts fails when a colour here differs from the tables there.
+ * The classes also work on any element, so one page can show both themes.
+ */
+:root,
+.light {
+  color-scheme: light;
+
+  --background: #fbf8f3;
+  --card: #ffffff;
+  --surface: #f4efe6;
+  --border: #e8e1d4;
+  --input: #ffffff;
+  --input-border: #d9d0c0;
+  --ring: #1592cc;
+  --track: #efe8dc;
+  --segment-active: #ffffff;
+  --navbar: #2c3648;
+
+  --foreground: #253041;
+  --foreground-sub: #4a5568;
+  --muted-foreground: #667085;
+
+  --primary: #2c3648;
+  --primary-foreground: #ffffff;
+
+  --sky: #1ea7e1;
+  --sky-strong: #1592cc;
+  --sky-soft: #e6f6fc;
+  --sky-soft-border: #bee7f7;
+  --sky-text: #0b6e99;
+
+  --amber: #f2a541;
+  --amber-soft: #fdf1de;
+  --amber-text: #8a5a12;
+
+  --success: #059669;
+  --success-soft: #e7f8f1;
+  --success-text: #047857;
+
+  --warning: #ea580c;
+  --warning-soft: #fff4ea;
+  --warning-text: #9a3412;
+  --warning-border: #fdba74;
+
+  --danger: #dc2626;
+  --danger-solid: #dc2626;
+  --danger-soft: #fdecec;
+  --danger-text: #b42318;
+
+  --info-soft: #eaf2ff;
+  --info-text: #1d4ed8;
+  --neutral-soft: #f1ebe0;
+
+  --draft-dot: #a39a8a;
+  --scheduled-dot: #3b82f6;
+  --live-dot: #10b981;
+  --closed-dot: #f2a541;
+
+  --sidebar: #2c3648;
+  --sidebar-foreground: #f3f5f8;
+  --sidebar-muted: #a3aebf;
+  --sidebar-active: #3b485d;
+  --sidebar-active-foreground: #ffffff;
+  --sidebar-card: #354155;
+  --sidebar-border: #3e4a5e;
+}
+
+.dark {
+  color-scheme: dark;
+
+  --background: #161c27;
+  --card: #1f2735;
+  --surface: #263042;
+  --border: #313c50;
+  --input: #1b2230;
+  --input-border: #3a465b;
+  --ring: #1ea7e1;
+  --track: #313c50;
+  --segment-active: #3a465b;
+  --navbar: #111722;
+
+  --foreground: #eaeef4;
+  --foreground-sub: #b3bdcc;
+  --muted-foreground: #93a0b4;
+
+  --primary: #0b7ab0;
+  --primary-foreground: #ffffff;
+
+  --sky: #1ea7e1;
+  --sky-strong: #1ea7e1;
+  --sky-soft: #173447;
+  --sky-soft-border: #23506b;
+  --sky-text: #7dd3f5;
+
+  --amber: #f2a541;
+  --amber-soft: #3a2c15;
+  --amber-text: #f8c77a;
+
+  --success: #10b981;
+  --success-soft: #11302a;
+  --success-text: #6ee7b7;
+
+  --warning: #fb923c;
+  --warning-soft: #3a2212;
+  --warning-text: #fdba74;
+  --warning-border: #7a3b12;
+
+  --danger: #f87171;
+  --danger-solid: #dc2626;
+  --danger-soft: #3a1d1d;
+  --danger-text: #fca5a5;
+
+  --info-soft: #1c2a44;
+  --info-text: #9cc2ff;
+  --neutral-soft: #2b3547;
+
+  --draft-dot: #7f8ba0;
+  --scheduled-dot: #60a5fa;
+  --live-dot: #10b981;
+  --closed-dot: #f2a541;
+
+  --sidebar: #1b2230;
+  --sidebar-foreground: #eaeef4;
+  --sidebar-muted: #93a0b4;
+  --sidebar-active: #26364d;
+  --sidebar-active-foreground: #cdeeff;
+  --sidebar-card: #1f2735;
+  --sidebar-border: #313c50;
+}
+
+/* The same in both themes. */
+:root {
+  --radius-card: 16px;
+  --radius-option: 14px;
+  --radius-input: 12px;
+  --radius-panel: 20px;
+  --radius-segment: 9px;
+
+  /* Behind dialogs. */
+  --overlay: rgb(17 23 34 / 0.6);
+
+  --shadow-segment: 0 1px 2px rgb(0 0 0 / 0.1);
+  --shadow-popover: 0 30px 80px -30px rgb(0 0 0 / 0.5);
+}

@@ -114,7 +114,9 @@ gradify/
 │   │           └── ids.ts            # uuidv7, join codes
 │   └── web/                          # @gradify/web — Next.js 15 App Router
 │       ├── next.config.ts            # rewrites /api/* → API_ORIGIN, security headers, CSP
-│       ├── tailwind.config.ts
+│       ├── tailwind.config.ts        # maps tokens.css to Tailwind names
+│       ├── postcss.config.mjs
+│       ├── vitest.config.ts
 │       ├── components.json           # shadcn/ui config
 │       ├── public/
 │       │   ├── favicon.svg
@@ -122,7 +124,9 @@ gradify/
 │       │   └── sounds/one-minute.mp3
 │       └── src/
 │           ├── middleware.ts         # signed-in hint redirects only
-│           ├── config.ts             # APP_NAME, APP_URL, SOCKET_URL (validated)
+│           ├── config.ts             # APP_NAME, APP_URL, SOCKET_URL (validated; only place that reads process.env)
+│           ├── env.d.ts              # types of those variables
+│           ├── test/                 # Vitest setup
 │           ├── app/
 │           │   ├── layout.tsx        # fonts, theme script, providers
 │           │   ├── not-found.tsx     # 404 screen
@@ -142,13 +146,13 @@ gradify/
 │           │   ├── ui/               # shadcn/ui: Button, Input, Card, Dialog, Tabs, Switch, Badge, Table, Sonner…
 │           │   ├── layout/           # Sidebar, TopBar, MobileTabBar, PublicNavbar, AuthSplit
 │           │   ├── brand/            # Logo
-│           │   └── common/           # StatusPill, StatCard, EmptyState, UsageMeter, ConnectionBanner, QrCode
+│           │   └── common/           # ThemeProvider, ThemeToggle, StatusPill, StatCard, EmptyState, UsageMeter, ConnectionBanner, QrCode
 │           ├── features/             # one folder per feature: components, hooks, api, messages.ts
 │           │   ├── home/  auth/  dashboard/  exams/  builder/  import/  publish/
 │           │   ├── sessions/  live/  results/  submissions/  settings/
 │           │   ├── join/
 │           │   └── exam/             # useAttempt, useAnswer, offlineQueue, useServerClock, TimerPill, monitoring/
-│           ├── lib/                  # api.ts, socket.ts, auth/, theme, sound.ts, format.ts (dates, durations)
+│           ├── lib/                  # api.ts, socket.ts, auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations)
 │           └── hooks/
 ├── workers/
 │   └── import/                       # Python 3.12 package gradify_import (run by the API, never on its own server)
@@ -172,8 +176,8 @@ gradify/
 ## Naming rules
 
 - Packages are `@gradify/<name>` internally; renaming the product only touches `APP_NAME` and copy, not package names.
-- Files: `kebab-case` for routes (Next.js folders), `camelCase.ts` for modules and hooks, `PascalCase.tsx` for React components, NestJS's `<feature>.<kind>.ts` (`exams.service.ts`).
-- Tests sit next to the code: `*.test.ts` (Vitest, shared), `*.spec.ts` (Jest unit, API), `*.e2e-spec.ts` (API integration), `e2e/tests/*.spec.ts` (Playwright).
+- Files: `kebab-case` for routes (Next.js folders), `camelCase.ts` for modules and hooks, `PascalCase.tsx` for React components (except `components/ui/`, which keeps the lowercase names shadcn/ui generates and imports), NestJS's `<feature>.<kind>.ts` (`exams.service.ts`).
+- Tests sit next to the code: `*.test.ts(x)` (Vitest, shared and web), `*.spec.ts` (Jest unit, API), `*.e2e-spec.ts` (API integration), `e2e/tests/*.spec.ts` (Playwright).
 - One feature per folder on both sides (`apps/api/src/modules/<feature>`, `apps/web/src/features/<feature>`), so a pull request for one feature touches one folder per side plus `packages/shared`.
 
 ## What goes in `CLAUDE.md`
