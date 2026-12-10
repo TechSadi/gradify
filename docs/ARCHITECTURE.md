@@ -170,7 +170,7 @@ Decided: students never sign up. They join with a 6-digit exam code (or a link t
 
 ## Data model (Postgres via Prisma)
 
-`apps/api/prisma/schema.prisma`. All ids are UUIDv7 (`@default(uuid(7))`, time-ordered so indexes stay compact). All timestamps are `timestamptz` in UTC. Money and billing tables do not exist in v1.
+`apps/api/prisma/schema.prisma`. All ids are UUIDv7 (`@default(uuid(7))`, time-ordered so indexes stay compact). All timestamps are `timestamptz` in UTC. Tables and columns are snake_case in Postgres (`exam_sessions.join_code`) and camelCase in code, mapped in the schema; this file uses the camelCase names. Money and billing tables do not exist in v1.
 
 ### Tables
 
@@ -182,18 +182,18 @@ Decided: students never sign up. They join with a 6-digit exam code (or a link t
 | `email_codes` | `id`, `userId`, `purpose` (`verify_email`), `codeHash`, `attempts`, `expiresAt`, `usedAt?` | One active per user and purpose. |
 | `password_resets` | `id`, `userId`, `tokenHash` (unique), `expiresAt`, `usedAt?` | 30 min. |
 | `exams` | `id`, `ownerId`, `title`, `course?`, `instructions?`, `timeLimitSec`, `status` (`draft`/`published`/`archived`), `draftRevision` (int, bumps on every edit), `lastPublishedRevision?`, `currentVersionId?`, `defaultSettings` (JSONB: last-used session settings), `createdAt`, `updatedAt` | The editable draft. "Draft · saved" in the builder reflects `updatedAt`. |
-| `questions` | `id`, `examId`, `position` (int), `type` (`mcq`/`true_false`/`fill_blank`), `stem` (text, plain + limited markdown), `options` (JSONB `[{ id: 'o1', text }]`, MCQ 2–6, TF fixed `[true,false]`), `correct` (JSONB: MCQ `{ optionId }`, TF `{ value: boolean }`, blank `{ accepted: string[] }`), `matchRules` (JSONB `{ caseSensitive=false, ignoreAccents=true, ignorePunctuation=false }`), `points` (int 1–100), `explanation?`, `source` (`manual`/`import`), `importConfidence?` (0–1), `importDraftId?`, `createdAt`, `updatedAt` | Unique `(examId, position)` deferrable. Option ids are stable strings, so shuffling never changes what an answer means. |
-| `exam_versions` | `id`, `examId`, `versionNo` (unique with examId), `snapshot` (JSONB: title, instructions, timeLimitSec, ordered questions with options, correct, matchRules, points), `totalPoints`, `questionCount`, `contentHash` (SHA-256 of canonical snapshot), `publishedAt`, `publishedBy` | **Immutable.** No `UPDATE` path exists in code; a DB trigger rejects updates. |
+| `questions` | `id`, `examId`, `position` (int), `type` (`mcq`/`true_false`/`fill_blank`), `stem` (text, plain + limited markdown), `options` (JSONB `[{ id: 'o1', text }]`, MCQ 2–6, TF fixed `[true,false]`), `correct?` (JSONB, null until the teacher chooses the answer: MCQ `{ optionId }`, TF `{ value: boolean }`, blank `{ accepted: string[] }`), `matchRules` (JSONB `{ caseSensitive=false, ignoreAccents=true, ignorePunctuation=false }`), `points` (int 1–100), `explanation?`, `source` (`manual`/`import`), `importConfidence?` (0–1), `importDraftId?`, `createdAt`, `updatedAt` | Unique `(examId, position)` deferrable. Option ids are stable strings, so shuffling never changes what an answer means. |
+| `exam_versions` | `id`, `examId`, `versionNo` (unique with examId), `snapshot` (JSONB: title, instructions, timeLimitSec, ordered questions with options, correct, matchRules, points), `totalPoints`, `questionCount`, `contentHash` (SHA-256 of canonical snapshot), `publishedAt`, `publishedBy` | **Immutable.** No `UPDATE` path exists in code; a DB trigger rejects every update, and deletes outside a purge (below). |
 | `exam_sessions` | `id`, `examId`, `versionId`, `ownerId`, `mode` (`live`/`scheduled`), `joinCode` (6 digits), `state` (see state machine), `opensAt?`, `closesAt?` (scheduled), `timeLimitSec`, `startedAt?`, `endsAt?` (live, server deadline for everyone), `pausedAt?`, `pausedTotalSec`, `endedAt?`, `endedReason?` (`teacher`/`time`/`window_closed`), `settings` (JSONB, below), `maxStudents` (150 on free), `createdAt` | Partial unique index on `joinCode` where `state <> 'ended'`. Index `(ownerId, state)`, `(state, closesAt)`. |
 | `participants` | `id`, `sessionId`, `name`, `nameKey` (normalized for the uniqueness rule), `tokenHash` (unique), `rejoinAllowedUntil?`, `joinedAt`, `lastSeenAt`, `ipHash` (HMAC, for abuse only), `userAgentShort` | Unique `(sessionId, nameKey)`. |
-| `attempts` | `id`, `participantId` (unique: one attempt per participant in v1), `sessionId`, `versionId`, `questionOrder` (JSONB `string[]` of question ids), `optionOrders` (JSONB `{ [questionId]: string[] }`), `status` (`not_started`/`in_progress`/`submitted`/`voided`), `startedAt?`, `deadlineAt?`, `submittedAt?`, `submitReason?` (`student`/`time_up`/`teacher_ended`/`window_closed`/`violations`), `submitKey?` (unique), `score?` (numeric 6,2), `maxScore`, `durationSec?`, `violationCount` | `deadlineAt` is set only by the server. Index `(status, deadlineAt)` for the sweeper, `(sessionId, status)`. |
+| `attempts` | `id`, `participantId` (unique: one attempt per participant in v1), `sessionId`, `versionId`, `questionOrder` (JSONB `string[]` of question ids), `optionOrders` (JSONB `{ [questionId]: string[] }`), `status` (`not_started`/`in_progress`/`submitted`/`voided`), `startedAt?`, `deadlineAt?`, `submittedAt?`, `submitReason?` (`student`/`time_up`/`teacher_ended`/`window_closed`/`violations`), `submitKey?` (unique), `score?` (numeric 7,2: 200 questions × 100 points fit), `maxScore` (same), `durationSec?`, `violationCount` | `deadlineAt` is set only by the server. Index `(status, deadlineAt)` for the sweeper, `(sessionId, status)`. |
 | `answers` | `attemptId`, `questionId` (PK together), `response` (JSONB: `{ optionId }`, `{ value }`, `{ text }` max 500 chars), `clientSeq` (int), `savedAt`, `timeSpentMs` (int, accumulated), `isCorrect?`, `pointsAwarded?` | Upsert with `WHERE answers.clientSeq < EXCLUDED.clientSeq`, so stale or repeated saves never overwrite newer ones. |
 | `integrity_events` | `id`, `attemptId`, `type` (`tab_hidden`/`window_blur`/`fullscreen_exit`/`fullscreen_unsupported`/`copy_blocked`/`paste_blocked`/`context_menu_blocked`/`multiple_devices`/`reconnected`), `at`, `durationMs?`, `details` (JSONB, small) | Append-only. Index `(attemptId, at)`. |
 | `import_jobs` | `id`, `ownerId`, `examId`, `fileKey`, `fileName`, `fileHash`, `fileSize`, `mime`, `status` (`uploaded`/`queued`/`processing`/`review`/`done`/`failed`), `stage` (`reading`/`ocr`/`finding_questions`/`matching_key`), `progress` (0–100), `pageCount?`, `ocrPages`, `error?`, `attempts` (int), `startedAt?`, `finishedAt?`, `createdAt` | Also the job queue (see Background work). |
 | `import_drafts` | `id`, `jobId`, `position`, `page`, `bbox?` (JSONB, for highlighting on the original page), `rawText`, `proposedType`, `stem`, `options` (JSONB), `proposedCorrect?` (JSONB, only from an answer key in the file), `confidence` (0–1), `flags` (text[]: `ocr`, `low_confidence`, `no_answer`, `ambiguous_type`, `duplicate`, `duplicate_options`, `too_long`), `status` (`pending`/`approved`/`removed`), `questionId?` | Becomes a `questions` row only when the teacher approves it. |
 | `usage_counters` | `userId`, `period` (`YYYY-MM`), `examsPublished`, `attempts`, `ocrPages`, `storageBytes` | PK `(userId, period)`. Incremented in the same transaction as the action. |
 | `session_stats` | `sessionId` (PK), `computedAt`, `data` (JSONB: distribution, per-question stats, summary) | Cache of analytics, rebuilt when a session ends or on demand if stale. |
-| `audit_logs` | `id`, `actorType` (`teacher`/`student`/`system`), `actorId?`, `action`, `targetType`, `targetId`, `ip?`, `userAgent?`, `at`, `metadata` (JSONB) | Append-only (trigger rejects UPDATE/DELETE except the account-deletion anonymiser). |
+| `audit_logs` | `id`, `actorType` (`teacher`/`student`/`system`), `actorId?`, `action`, `targetType`, `targetId`, `ip?`, `userAgent?`, `at`, `metadata` (JSONB) | Append-only (trigger rejects UPDATE/DELETE outside a purge, below). No foreign keys: the record outlives what it describes. |
 
 ### Session `settings` JSONB (validated by `sessionSettingsSchema`)
 
@@ -214,14 +214,18 @@ Decided: students never sign up. They join with a 6-digit exam code (or a link t
 ### Constraints that protect grades
 
 - Unique `(attemptId, questionId)` on `answers`; unique `submitKey` on `attempts`; one attempt per participant.
-- Foreign keys everywhere with `ON DELETE CASCADE` from `users` down, so deleting a teacher deletes their data.
-- `exam_versions` and `audit_logs` are append-only by trigger (migration `0002_append_only.sql`).
-- Check constraints: `points BETWEEN 1 AND 100`, `timeLimitSec BETWEEN 60 AND 28800`, `maxStudents <= 1000`.
+- Foreign keys everywhere with `ON DELETE CASCADE` from `users` down, so deleting a teacher deletes their data. Two exceptions: `answers.questionId` points into the version snapshot (the draft question may be gone), and `audit_logs` has none.
+- `exam_versions` and `audit_logs` are append-only by trigger (migration `0002_append_only`): `UPDATE`, `DELETE` and `TRUNCATE` fail.
+- **Purge:** account and exam deletion, the 12-month clean-ups and the audit anonymiser must run inside `PrismaService.purge()`, a transaction that sets `app.purge`. It allows deletes in both tables, and setting `actorId`, `ip` and `userAgent` to null in `audit_logs`. Published versions can't be updated even there. The triggers stop mistakes and bugs, not someone who can run any SQL.
+- Check constraints: `points BETWEEN 1 AND 100`, `timeLimitSec BETWEEN 60 AND 28800`, `maxStudents BETWEEN 1 AND 1000`, `joinCode` is 6 digits.
 
 ### Migrations and seed
 
-- `prisma migrate dev` locally, `prisma migrate deploy` on container start (before the server listens), using `DIRECT_DATABASE_URL` (Neon's non-pooled host). Runtime uses the pooled host (`DATABASE_URL` with `?pgbouncer=true&connection_limit=5`).
-- `pnpm db:seed` creates the mockups' demo data: Dr. A. Ndiaye, the CS 201 / MATH 152 / ECON 101 / CHEM 210 exams, a closed session with 38 students and flags, so every screen can be checked against the canvas.
+- `prisma migrate deploy` applies migrations, both locally (`pnpm db:migrate`) and on container start (before the server listens), using `DIRECT_DATABASE_URL` (Neon's non-pooled host). Runtime uses the pooled host (`DATABASE_URL`) through the `pg` driver adapter, with at most 5 connections (set in `PrismaService`).
+- **New migration:** change `schema.prisma`, run `pnpm --filter @gradify/api exec prisma migrate dev --create-only --name <name>`, read the SQL, then `pnpm db:migrate`. What Prisma can't express (checks, the partial and deferrable unique constraints, triggers) is written by hand in the migration. An integration test fails if the schema and the migrations differ.
+- The client is generated into `apps/api/src/generated/prisma` (not committed) by `db:migrate` and before `dev`, `build`, `typecheck` and the tests. Prisma is pinned to 7.x: npm's `latest` tag for the `prisma` CLI is a release candidate of 8.
+- `pnpm db:seed` creates the mockups' demo data: Dr. A. Ndiaye (`a.ndiaye@example.com`), the CS 201 / MATH 152 / ECON 101 / CHEM 210 exams, a closed session with 38 students and flags, so every screen can be checked against the canvas. Running it again replaces that teacher's data only. Times are relative to the day it runs.
+- `pnpm db:reset` empties the local database, applies every migration and seeds it. Both commands refuse production and any host other than this machine.
 
 ---
 
@@ -528,7 +532,7 @@ Codes: `VALIDATION_ERROR`, `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `FORBIDDEN`, `NOT
 | `APP_NAME` | `Gradify` | Working name, one place (decided) |
 | `APP_URL` / `APP_ORIGIN` | `https://gradify.vercel.app` | Links in emails, CORS, cookies |
 | `TRUST_PROXY_HOPS` | `2` | Vercel + Render proxies |
-| `DATABASE_URL` | Neon pooled URL `?sslmode=require&pgbouncer=true&connection_limit=5` | Runtime |
+| `DATABASE_URL` | Neon pooled URL `?sslmode=require` | Runtime |
 | `DIRECT_DATABASE_URL` | Neon direct URL | Migrations, backups |
 | `REDIS_URL` | `rediss://…upstash.io:6379` | Optional; memory fallback |
 | `JWT_SECRET` | 64+ random bytes | Teacher and student access tokens (different `typ`) |
@@ -553,7 +557,7 @@ Web (`apps/web`, Vercel): `API_ORIGIN` (server-only, used by `rewrites()`), `NEX
 
 ## Operations: health, logs, errors, shutdown
 
-- **Health:** `GET /api/health` answers `200 { ok: true, release, uptimeSec, db: 'up'|'down'|'unknown' }` from **in-process state only** (last DB result seen by the app). It never queries Postgres, so the keep-awake ping and Render's health check don't keep Neon awake. `GET /api/health/ready` (not pinged on a schedule) runs `SELECT 1` (until Prisma is added it answers `db: 'unknown'`) and is used by the deploy workflow once after a deploy. During shutdown both answer 503.
+- **Health:** `GET /api/health` answers `200 { ok: true, release, uptimeSec, db: 'up'|'down'|'unknown' }` from **in-process state only** (`db` is the result of the last readiness check). It never queries Postgres, so the keep-awake ping and Render's health check don't keep Neon awake. `GET /api/health/ready` (not pinged on a schedule) runs `SELECT 1`, answers 503 with `db: 'down'` when that fails, and is used by the deploy workflow once after a deploy. During shutdown both answer 503.
 - **Logs:** `nestjs-pino`, JSON in production, pretty in dev. Every line has `service`, `env`, `release` (`RENDER_GIT_COMMIT`), `reqId`. `Authorization`, `Cookie`, `Set-Cookie`, `password`, `token`, `code` and `response` (student answers) fields are redacted, down to three levels of nesting. System error codes are logged as `errorCode`, because `code` is redacted. Request lines hold the method, path and status, never headers, IP addresses or query strings; health checks are not logged. A well-formed incoming `X-Request-Id` is kept, any other is replaced. Student names are not logged; participant ids are.
 - **Errors:** Sentry (`@sentry/nestjs`), off without `SENTRY_DSN`. Reports 5xx, socket `INTERNAL_ERROR`, job failures, unhandled rejections. `sendDefaultPii: false`; events are scrubbed to method, route template and user/participant id.
 - **Process:** unhandled rejection → logged, keep running; uncaught exception → log fatal, exit 1, Render restarts. Boot recovery (The clock) makes a restart safe mid-exam.
@@ -566,7 +570,7 @@ Web (`apps/web`, Vercel): `API_ORIGIN` (server-only, used by `rewrites()`), `NEX
 | Layer | Covers | Tools |
 | --- | --- | --- |
 | Unit (shared + api) | Grading and normalization, shuffle reproducibility, `validateExam`, `effectiveState`, deadline maths incl. pause/resume, limits, serializers (no answer-key fields), name normalization | Vitest (shared), Jest (NestJS) |
-| Integration (api) | Every REST route against real Postgres (Testcontainers) with ownership checks (teacher A can't touch teacher B's anything, student X can't read student Y), publish → join → save → submit → results, idempotent submit races (20 parallel submits → one result), stale `clientSeq`, saves after deadline, pause/resume deadlines, boot recovery auto-submit | Jest + Testcontainers + supertest + socket.io-client |
+| Integration (api) | Every REST route against real Postgres (Testcontainers) with ownership checks (teacher A can't touch teacher B's anything, student X can't read student Y), publish → join → save → submit → results, idempotent submit races (20 parallel submits → one result), stale `clientSeq`, saves after deadline, pause/resume deadlines, boot recovery auto-submit | Jest + Testcontainers + supertest + socket.io-client. One Postgres per run; each test file gets its own migrated database (`createTestDatabase()`) |
 | Import accuracy | 50+ real papers (start with the lecturers' own) with expected drafts; accuracy tracked per run | pytest golden files |
 | End-to-end | Teacher sign-up → build → publish; student join on a 390 px viewport → answer → refresh mid-exam → go offline and back → auto-submit at zero; live start/pause/end; import review | Playwright (Chromium + WebKit mobile) |
 | Load | 150 students joining one live session within 60 s, autosave bursts every 2 s, all submitting at once; must hold p95 ack < 1 s inside 512 MB | k6 (websocket + http) against a staging Render service |

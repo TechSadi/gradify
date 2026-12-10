@@ -17,6 +17,7 @@ export default defineConfig(
     '**/test-results/',
     '**/.venv/',
     '**/next-env.d.ts',
+    'apps/api/src/generated/',
     'docs/',
   ]),
   js.configs.recommended,

@@ -1,4 +1,4 @@
-import { EnvError, parseEnv } from './env';
+import { EnvError, loadMigrationUrl, parseEnv } from './env';
 
 const DEVELOPMENT = {
   NODE_ENV: 'development',
@@ -176,5 +176,25 @@ describe('parseEnv', () => {
     ])('refuses %s=%s', (name, value) => {
       expect(failure({ ...PRODUCTION, [name]: value }).message).toContain(`${name}: `);
     });
+  });
+});
+
+describe('loadMigrationUrl', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  // Production never reads a .env file, so the one on this machine can't change the result.
+  const setEnv = (env: Record<string, string>) =>
+    jest.replaceProperty(process, 'env', { NODE_ENV: 'production', ...env });
+
+  it('needs only DIRECT_DATABASE_URL', () => {
+    setEnv({ DIRECT_DATABASE_URL: 'postgresql://db.test/app' });
+    expect(loadMigrationUrl()).toBe('postgresql://db.test/app');
+  });
+
+  it('is undefined when it is not set, so that the client can still be generated', () => {
+    setEnv({ DIRECT_DATABASE_URL: ' ' });
+    expect(loadMigrationUrl()).toBeUndefined();
   });
 });

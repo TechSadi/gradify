@@ -1,0 +1,105 @@
+import { randomInt, randomUUID } from 'node:crypto';
+import type { Prisma } from '../../src/generated/prisma/client';
+import type { Tx } from '../../src/prisma/prisma.service';
+
+export function createTeacher(db: Tx, data: Partial<Prisma.UserUncheckedCreateInput> = {}) {
+  return db.user.create({
+    data: { email: `${randomUUID()}@example.com`, name: 'Test Teacher', ...data },
+  });
+}
+
+export function createExam(
+  db: Tx,
+  ownerId: string,
+  data: Partial<Prisma.ExamUncheckedCreateInput> = {},
+) {
+  return db.exam.create({ data: { ownerId, title: 'Test exam', timeLimitSec: 900, ...data } });
+}
+
+export function createVersion(
+  db: Tx,
+  exam: { id: string; ownerId: string },
+  data: Partial<Prisma.ExamVersionUncheckedCreateInput> = {},
+) {
+  return db.examVersion.create({
+    data: {
+      examId: exam.id,
+      versionNo: 1,
+      snapshot: { title: 'Test exam', questions: [] },
+      totalPoints: 1,
+      questionCount: 1,
+      contentHash: randomUUID(),
+      publishedBy: exam.ownerId,
+      ...data,
+    },
+  });
+}
+
+export function createSession(
+  db: Tx,
+  version: { id: string; examId: string; publishedBy: string },
+  data: Partial<Prisma.ExamSessionUncheckedCreateInput> = {},
+) {
+  return db.examSession.create({
+    data: {
+      examId: version.examId,
+      versionId: version.id,
+      ownerId: version.publishedBy,
+      mode: 'live',
+      state: 'lobby',
+      joinCode: String(randomInt(1_000_000)).padStart(6, '0'),
+      timeLimitSec: 900,
+      settings: {},
+      maxStudents: 150,
+      ...data,
+    },
+  });
+}
+
+/** A student who joined and started. */
+export async function createAttempt(
+  db: Tx,
+  session: { id: string; versionId: string },
+  data: Partial<Prisma.AttemptUncheckedCreateInput> = {},
+) {
+  const name = `Student ${randomUUID()}`;
+  const participant = await db.participant.create({
+    data: {
+      sessionId: session.id,
+      name,
+      nameKey: name.toLowerCase(),
+      tokenHash: randomUUID(),
+    },
+  });
+  return db.attempt.create({
+    data: {
+      participantId: participant.id,
+      sessionId: session.id,
+      versionId: session.versionId,
+      questionOrder: [],
+      optionOrders: {},
+      status: 'in_progress',
+      maxScore: 15,
+      ...data,
+    },
+  });
+}
+
+/** A teacher with one exam, published and run once by one student who answered. */
+export async function createHistory(db: Tx) {
+  const teacher = await createTeacher(db);
+  const exam = await createExam(db, teacher.id);
+  const version = await createVersion(db, exam);
+  await db.exam.update({ where: { id: exam.id }, data: { currentVersionId: version.id } });
+  const session = await createSession(db, version);
+  const attempt = await createAttempt(db, session);
+  await db.answer.create({
+    data: {
+      attemptId: attempt.id,
+      questionId: randomUUID(),
+      response: { value: true },
+      clientSeq: 1,
+    },
+  });
+  return { teacher, exam, version, session, attempt };
+}

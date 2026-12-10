@@ -56,6 +56,8 @@ Gradify is an online exam platform for teachers. Students have no accounts.
 - pnpm db:up / db:down start or stop Postgres, Redis, Mailpit in Docker
 - pnpm db:migrate      apply Prisma migrations to local DB
 - pnpm db:seed         load demo data
+- pnpm db:reset        empty the local DB, migrate and seed it
+- pnpm db:studio       browse the local DB
 - pnpm lint | pnpm typecheck | pnpm test | pnpm test:int | pnpm e2e
 
 ## Git

@@ -5,6 +5,7 @@ import type { Logger } from 'pino';
 import { AllExceptionsFilter } from './common/filters/allExceptions.filter';
 import { ENV, type Env } from './config/env';
 import { HealthModule } from './modules/health/health.module';
+import { PrismaModule } from './prisma/prisma.module';
 
 // Global so that every feature module can inject ENV.
 @Global()
@@ -16,6 +17,7 @@ export class AppModule {
       imports: [
         // configureApp mounts the request logger, ahead of every other middleware.
         LoggerModule.forRoot({ pinoHttp: { logger }, useExisting: true }),
+        PrismaModule,
         HealthModule,
       ],
       providers: [

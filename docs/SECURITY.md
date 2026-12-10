@@ -81,7 +81,7 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Cloudflare R2 (pr
 | Exam paper / answer key PDFs: owner only, audited | `modules/exports` |
 | Server-authoritative deadlines; saves after `deadlineAt + graceSec` refused; pause handled server-side | `modules/attempts`, `realtime/deadlineScheduler.ts` |
 | Idempotent submit (`submitKey`, row lock); autosave guarded by `clientSeq` | `attempts.service.finalize`, `saveAnswer` |
-| Immutable versions and append-only audit log enforced by DB triggers | `prisma/migrations/0002_append_only.sql` |
+| Immutable versions and append-only audit log enforced by DB triggers | `prisma/migrations/0002_append_only` |
 | Monitoring is evidence, not a verdict; students are told what's monitored before starting | `features/exam/monitoring`, copy in DESIGN-NOTES |
 
 ### Input validation and output encoding (ASVS V5)

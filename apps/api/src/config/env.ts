@@ -124,10 +124,23 @@ export function parseEnv(source: EnvSource): Env {
 
 /** Reads the real environment, plus apps/api/.env outside production. */
 export function loadEnv(): Env {
+  readEnvFile();
+  return parseEnv(process.env);
+}
+
+/**
+ * The connection the Prisma command line uses. It needs no other variable, so it must not
+ * fail when the rest of the environment is missing (image builds, CI).
+ */
+export function loadMigrationUrl(): string | undefined {
+  readEnvFile();
+  return process.env['DIRECT_DATABASE_URL']?.trim() || undefined;
+}
+
+function readEnvFile(): void {
   const file = resolve('.env');
   // Variables that are already set win over the file.
   if (process.env['NODE_ENV'] !== 'production' && existsSync(file)) process.loadEnvFile(file);
-  return parseEnv(process.env);
 }
 
 type Report = (name: string, problem: string) => void;

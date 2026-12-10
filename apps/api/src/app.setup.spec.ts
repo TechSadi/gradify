@@ -20,6 +20,7 @@ import { ZodValidationPipe } from './common/pipes/zodValidation.pipe';
 import { parseEnv } from './config/env';
 import { createLogger } from './lib/logger';
 import { HealthService } from './modules/health/health.service';
+import { PrismaService } from './prisma/prisma.service';
 
 const ORIGIN = 'http://localhost:3000';
 const INTERNAL = { error: { code: 'INTERNAL_ERROR', message: 'Something went wrong.' } };
@@ -135,11 +136,20 @@ describe('HTTP setup', () => {
       expect(res.headers['cache-control']).toBe('no-store');
     });
 
-    it('is ready with an unknown database until Prisma exists', async () => {
-      const res = await http().get('/api/health/ready').expect(200);
+    it.each([
+      { answers: true, status: 200, body: { ok: true, db: 'up' } },
+      { answers: false, status: 503, body: { ok: false, db: 'down' } },
+    ])(
+      '/ready answers $status when the database is $body.db',
+      async ({ answers, status, body }) => {
+        jest.spyOn(app.get(PrismaService), 'ping').mockResolvedValue(answers);
 
-      expect(res.body).toMatchObject({ ok: true, db: 'unknown' });
-    });
+        const res = await http().get('/api/health/ready').expect(status);
+
+        expect(res.body).toMatchObject(body);
+        expect(res.headers['cache-control']).toBe('no-store');
+      },
+    );
 
     it.each(['/api/health', '/api/health/ready'])('%s answers 503 in shutdown', async (path) => {
       app.get(HealthService).onModuleDestroy();

@@ -3,8 +3,16 @@ packages:
   - 'packages/*'
   - 'e2e'
 
-# Install scripts are refused unless allowed here. These two only matter on platforms
-# without a prebuilt binary.
+# Install scripts are refused unless allowed here.
 allowBuilds:
+  # Downloads the engine that runs migrations.
+  '@prisma/engines': true
+  # Only checks the Node version.
+  prisma: false
+  # The rest only matter on platforms without a prebuilt binary, or are optional.
   '@parcel/watcher': false
   '@swc/core': false
+  cpu-features: false
+  esbuild: false
+  protobufjs: false
+  ssh2: false

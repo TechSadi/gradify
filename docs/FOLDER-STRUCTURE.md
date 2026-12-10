@@ -55,17 +55,21 @@ gradify/
 │   │   ├── Dockerfile                # node 22 slim + tesseract + python venv (workers/import)
 │   │   ├── webpack.config.js         # nest build: bundles packages/shared into dist/main.js
 │   │   ├── render.yaml               # one free web service, healthCheckPath /api/health
+│   │   ├── prisma.config.ts          # Prisma command line: schema path, migration URL
 │   │   ├── prisma/
 │   │   │   ├── schema.prisma
-│   │   │   ├── migrations/           # incl. 0002_append_only.sql (versions + audit triggers)
-│   │   │   └── seed.ts               # mockup demo data (Dr. A. Ndiaye, 38 students…)
-│   │   ├── test/                     # Testcontainers setup, factories, socket helpers
+│   │   │   ├── migrations/           # incl. 0002_append_only (versions + audit triggers)
+│   │   │   ├── reset.ts              # empties the local database
+│   │   │   ├── seed.ts               # mockup demo data (Dr. A. Ndiaye, 38 students…)
+│   │   │   └── seed/                 # the demo data itself
+│   │   ├── test/                     # integration/*.int-spec.ts, support/ (Testcontainers setup, factories, socket helpers)
 │   │   └── src/
 │   │       ├── main.ts               # bootstrap: helmet, CORS, cookies, pino, Socket.IO adapter, shutdown hooks
 │   │       ├── app.module.ts
 │   │       ├── app.setup.ts          # middleware in order, shared by main.ts and the tests
 │   │       ├── config/env.ts         # reads and validates env vars at boot (only place that reads process.env)
-│   │       ├── prisma/               # PrismaService, transaction helper
+│   │       ├── generated/prisma/     # Prisma client, generated, not committed
+│   │       ├── prisma/               # PrismaService with the transaction and purge helpers
 │   │       ├── common/
 │   │       │   ├── guards/           # AuthGuard (teacher), StudentGuard, VerifiedEmailGuard, RateLimitGuard
 │   │       │   ├── pipes/            # ZodValidationPipe

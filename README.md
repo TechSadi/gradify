@@ -58,8 +58,8 @@ The web app runs on <http://localhost:3000> and the API on <http://localhost:400
 
 To check the API, open <http://localhost:4000/api/health>.
 
-> **Setup in progress.** `pnpm dev` starts only the API for now. Until Prisma and the web app are
-> added, `pnpm db:migrate` and `pnpm db:seed` fail, and `test:int` and `e2e` have nothing to run.
+> **Setup in progress.** `pnpm dev` starts only the API for now, and `e2e` has nothing to run. The
+> demo teacher has no password yet, so it can't be used to sign in.
 
 ## Commands
 
@@ -70,7 +70,9 @@ To check the API, open <http://localhost:4000/api/health>.
 | `pnpm db:up` / `pnpm db:down`  | Start or stop Postgres, Redis and Mailpit in Docker |
 | `pnpm db:logs`                 | Follow the logs of those three services             |
 | `pnpm db:migrate`              | Apply Prisma migrations to the local database       |
-| `pnpm db:seed`                 | Load demo data                                      |
+| `pnpm db:seed`                 | Load demo data, or replace it                       |
+| `pnpm db:reset`                | Empty the local database, migrate and seed it       |
+| `pnpm db:studio`               | Browse the local database                           |
 | `pnpm lint` / `pnpm typecheck` | Check code style and types                          |
 | `pnpm format` / `format:check` | Format with Prettier, or only check                 |
 | `pnpm test`                    | Unit tests                                          |

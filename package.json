@@ -29,7 +29,9 @@
     "db:down": "docker compose down",
     "db:logs": "docker compose logs -f",
     "db:migrate": "pnpm --filter @gradify/api --fail-if-no-match run db:migrate",
-    "db:seed": "pnpm --filter @gradify/api --fail-if-no-match run db:seed"
+    "db:seed": "pnpm --filter @gradify/api --fail-if-no-match run db:seed",
+    "db:reset": "pnpm --filter @gradify/api --fail-if-no-match run db:reset",
+    "db:studio": "pnpm --filter @gradify/api --fail-if-no-match run db:studio"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

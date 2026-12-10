@@ -16,8 +16,8 @@ export class HealthController {
 
   @Get('ready')
   @Header('Cache-Control', 'no-store')
-  ready(@Res({ passthrough: true }) res: Response): HealthStatus {
-    return respond(res, this.health.readiness());
+  async ready(@Res({ passthrough: true }) res: Response): Promise<HealthStatus> {
+    return respond(res, await this.health.readiness());
   }
 }
 
