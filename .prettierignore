@@ -1,0 +1,13 @@
+# Product docs and mockups are formatted by hand
+docs/
+CLAUDE.md
+
+pnpm-lock.yaml
+node_modules/
+dist/
+.next/
+.turbo/
+coverage/
+playwright-report/
+test-results/
+.venv/

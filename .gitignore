@@ -1,0 +1,47 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+next-env.d.ts
+
+# Environment files: never commit secrets
+.env*
+!.env.example
+
+# Tests
+coverage/
+.nyc_output/
+playwright-report/
+test-results/
+
+# Python (workers/import)
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+
+# Logs
+*.log
+
+# Vercel
+.vercel/
+
+# Editors and OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.DS_Store
+Thumbs.db
+
+# Claude Code personal settings
+.claude/settings.local.json

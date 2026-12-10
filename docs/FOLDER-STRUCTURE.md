@@ -6,11 +6,14 @@ The target layout of the repo. Claude Code builds it in milestone 0 (setup); mos
 gradify/
 ├── CLAUDE.md                         # rules Claude Code reads every session (see below)
 ├── README.md                         # what it is, how to run it locally
-├── package.json                      # root scripts: dev, build, test, lint, typecheck, db:*, e2e
+├── package.json                      # root scripts: dev, build, test, test:int, lint, typecheck, format, db:*, e2e
 ├── pnpm-workspace.yaml               # apps/*, packages/*, e2e
 ├── turbo.json                        # task pipeline and caching
 ├── tsconfig.base.json                # strict TypeScript settings shared by every workspace
-├── .eslintrc.cjs / .prettierrc       # one lint and format config for the repo
+├── eslint.config.mjs / .prettierrc   # one lint and format config for the repo (ESLint flat config)
+├── .prettierignore / .editorconfig   # what Prettier skips; editor defaults
+├── .gitignore / .nvmrc               # ignored files; Node 22
+├── pnpm-lock.yaml                    # exact dependency versions, always committed
 ├── docker-compose.yml                # local Postgres 16 + Redis 7 (Mailpit for emails)
 ├── .env.example                      # every env var, documented, no secrets
 ├── .github/
