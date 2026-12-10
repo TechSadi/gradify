@@ -1,0 +1,408 @@
+# Gradify design notes
+
+How to read the Gradify mockups, which route each screen becomes, and the tokens, layout rules, theme, logo and icons to build them with. The product rules come from `docs/SPEC.md`. Final UI direction is **Style C · Navy & cream** (decided 2026-12-09); the older Style A and Style B boards are history and must not be used.
+
+---
+
+## 1. Source of truth
+
+| Source | Link | Use it for |
+| --- | --- | --- |
+| Design canvas (Style C page) | https://claude.ai/artifact/DX7owKZQK4ftitftvGy9Mp#page-style-c | Every screen, desktop + mobile, light + dark. Pixel reference. |
+| Interactive demo | https://claude.ai/artifact/2K3yTCKbzRWCW4s54BSuqA | Click-through of all 21 screens. Use the floating **All screens** menu, the light/dark switch and the **Desktop / Mobile** switch. |
+| Design system board | Canvas board **C6 · Design system** (`StyleCDesignSystem.dc.html`) | Tokens, type scale, component samples, rules. |
+| This file | `docs/design/DESIGN-NOTES.md` | Tokens as code, routes, layout rules. When this file and a mockup disagree on a *decision* (e.g. what a teacher may see), this file wins. When they disagree on a *pixel*, the mockup wins. |
+
+### 1.1 How to read the mockups
+
+- The canvas has one page, **"Style C · Navy & cream"**, with four rows:
+  1. **Desktop light** (1440 px wide boards)
+  2. **Desktop dark**
+  3. **Mobile light** (390 px wide, inside a phone frame)
+  4. **Mobile dark**
+- Board files follow the pattern `StyleC<Screen>[Mobile][Dark].dc.html`. Example: `StyleCBuilderMobileDark.dc.html` is the exam builder, phone width, dark theme.
+- Many boards contain **several states** behind a small segmented control at the top (for example *Errors* has 404 / Wrong code / Not open yet / Closed / Full / Offline; *Password* has Forgot / Sent / Reset / Done; *Import* has Upload / Processing / Review). Each state is a real UI state you must build.
+- Every board has a sun/moon toggle. It exists only to preview the theme; in the app the theme toggle lives in the top bar (teacher) or navbar (public).
+- Sample data in the mockups (Dr. A. Ndiaye, "Data Structures — Quiz 3", code `482 913`, 38 students) is placeholder data. Use it for the seed script, never hard-code it.
+- Text in the mockups is the **intended copy**. Reuse it word for word unless SPEC.md says otherwise.
+- "Back to demo" and "Demo: teacher starts the exam →" links are mockup-only. Do not build them.
+
+### 1.2 Inspiration, not copies
+
+Colours are inspired by exam.net, the builder layout by Wayground, the dashboard by TestInvite. Gradify must not copy their logos, wording, illustrations or exact layouts, and must not mention them in the product.
+
+---
+
+## 2. Screen inventory and routes
+
+21 designed screens (some with several states). Routes use the Next.js App Router. Route groups in parentheses do not appear in the URL.
+
+### 2.1 Public (no login)
+
+| # | Screen (board) | Route | States to build | Notes |
+| --- | --- | --- | --- | --- |
+| 1 | Public homepage (`StyleCHome`) | `/` | — | Navbar: logo, How it works, Features, FAQ, student exam-code field, **Teacher sign up**, **Teacher sign in**, theme toggle. Hero, 3 steps, 6 features, student band, FAQ accordion, footer. |
+| 2 | Student join, full screen (`StyleCJoin`) | `/join` and `/j/[code]` | Code entry → Name entry ("Exam found") → Waiting room (live only) | `/j/482913` pre-fills the code and jumps to the name step. Waiting room lives at `/exam/[code]/lobby`. |
+| 3 | Teacher sign up (`StyleCSignUp`) | `/signup` | Default, field errors, password strength hint | Google button first, then email form. |
+| 4 | Teacher sign in (`StyleCSignIn`) | `/signin` | Default, wrong credentials, locked out | "Keep me signed in on this device" = 30-day session; unchecked = browser session. |
+| 5 | Forgot / reset password (`StyleCPassword`) | `/forgot-password`, `/reset-password#token=…` (token in the URL fragment) | Forgot → Check inbox → Set new password → Done | Reset link valid 30 minutes. Resend countdown. |
+| 6 | Verify email (`StyleCVerify`) | `/verify-email` | Enter 6-digit code → Verified | Verified state offers **Create my first exam** and **Go to dashboard**. |
+| 7 | 404 & error states (`StyleCErrors`) | `app/not-found.tsx` + inline states on `/join/*` and `/exam/*` | 404, Wrong code, Not open yet, Closed, Full (150), Offline/reconnecting | Offline is a banner/overlay inside the exam, not a page. |
+
+### 2.2 Teacher app (login required)
+
+All teacher routes sit in the `(teacher)` route group and share the **App shell** (§4.2).
+
+| # | Screen (board) | Route | Sidebar item | Notes |
+| --- | --- | --- | --- | --- |
+| 8 | Dashboard (`StyleCDashboard`) | `/dashboard` | Overview | Greeting + date, Import / New exam buttons, 4 stat cards, LIVE NOW banner (only if a session is running), exams table with tabs All / Drafts / Scheduled / Live / Closed. |
+| 9 | My exams (`StyleCExams`) | `/exams` | Exams | Card grid, same tabs, "Sort: Last edited". Card CTA changes by status (Edit / Open live view / View results). |
+| 10 | Create exam (`StyleCNewExam`) | `/exams/new` | Exams | Step 1: Start from scratch / Import PDF or Word / Duplicate an exam. Step 2: title, course, time limit, instructions. |
+| 11 | Exam builder (`StyleCBuilder`) | `/exams/[examId]/edit` | Exams | Breadcrumb, "Draft · saved", **Settings / Preview / Publish** in the top bar. Stats bar "5 questions · 7 points · 15 minutes". One card per question. Right column: Publish checklist + Delivery. |
+| 12 | Import PDF / Word + review (`StyleCImport`) | `/exams/[examId]/import` and `/exams/[examId]/import/[jobId]` | Exams | Steps: Upload → Processing → Review. Review is side-by-side: original page left, drafts right. |
+| 13 | Exam settings + publish (`StyleCExamSettings`) | `/exams/[examId]/publish` | Exams | Mode, timing, fairness & monitoring, access, Review and publish card. Success state shows code, link, QR. |
+| — | Preview as student | `/exams/[examId]/preview` | Exams | Reuses the student exam screen (#18) with a "Preview" ribbon; nothing is saved. Not a separate board. |
+| 14 | Live & scheduled sessions (`StyleCSessions`) | `/sessions` | Sessions | Tabs: Live now / Upcoming / Past. LIVE NOW banner. Table: Exam, Type, When, Code, Students, Actions. |
+| 15 | Live classroom (`StyleCLive`) | `/sessions/[sessionId]/live` | Sessions | Lobby state (code + QR big, joined count, **Start exam**) and Running state (time left, submitted count, roster rows, **End exam now** in red). Has a projector-friendly layout. |
+| 16 | Results & analytics (`StyleCResults`) | `/sessions/[sessionId]/results` | Analytics | Tabs Overview / Questions / Students. Export PDF / Export Excel. |
+| 17 | Student submissions (`StyleCSubmission`) | `/sessions/[sessionId]/submissions` (pop-up via `?student=<participantId>`) | Analytics | Full-width list. Filters: All students (n) / Flagged (n) / No flags. Row = avatar, name, score, monitoring badge, "View details ›". Details only in a **pop-up card**. |
+| — | Analytics index | `/analytics` | Analytics | List of closed and running sessions linking to #16. Reuse the Sessions table styling (no separate board). |
+| 18 | Account, plan & usage (`StyleCAccount`) | `/settings` (`?tab=profile|plan|notifications`) | Settings | Tabs: Profile and sign-in / Plan and usage / Notifications. Appearance: Light / Dark / System. Danger zone: Delete account. |
+
+### 2.3 Student exam (no account)
+
+| # | Screen (board) | Route | Notes |
+| --- | --- | --- | --- |
+| 19 | Student exam (`StyleCExam`) | `/exam/[code]` | Header: logo, exam title, **Saved** indicator, timer pill. Question card "QUESTION n OF N · TYPE", flag toggle, lettered answer options, Previous / Next (last = Submit), question navigator grid, monitoring notice in footer. |
+| 20 | Submitted / time's up (`StyleCSubmitted`) | `/exam/[code]/done` | States: Submitting… / Time's up (auto-submitted) / Submitted with score "12 / 15" and %. **Score only**, never answers. |
+| 21 | Design system (`StyleCDesignSystem`) | — (dev only: `/dev/design-system` behind `NODE_ENV !== 'production'`) | Optional living style guide page for checking tokens and components. |
+
+### 2.4 Navigation map
+
+```
+/ ──► /signup ──► /verify-email ──► /dashboard
+  ├─► /signin ──────────────────────► /dashboard
+  │      └─► /forgot-password ─► (email) ─► /reset-password ─► /signin
+  └─► /join (or navbar code field, or /j/[code])
+         └─► name ─► /exam/[code]/lobby (live) ─► /exam/[code] ─► /exam/[code]/done
+                 └─► /exam/[code] (scheduled, starts immediately after instructions)
+
+/dashboard ─► /exams ─► /exams/new ─► /exams/[id]/edit ◄─► /exams/[id]/import[/jobId]
+                                         └─► /exams/[id]/publish ─► (published: code/link/QR)
+/sessions ─► /sessions/[id]/live ─► /sessions/[id]/results ─► /sessions/[id]/submissions?student=…
+/settings
+```
+
+---
+
+## 3. Design tokens
+
+Every colour is a CSS variable. Components use **semantic tokens only** (e.g. `bg-primary`, `text-muted-foreground`), never raw hex. This keeps a later brand-colour change to one file (`apps/web/src/styles/tokens.css`).
+
+### 3.1 Core palette (from C6 · Design system)
+
+| Token | Light | Dark | Used for |
+| --- | --- | --- | --- |
+| `--background` | `#FBF8F3` (cream) | `#161C27` | Page ground |
+| `--card` | `#FFFFFF` | `#1F2735` | Cards, tables, dialogs |
+| `--surface` | `#F4EFE6` | `#263042` | Table header rows, subtle panels, segmented-control track |
+| `--border` | `#E8E1D4` | `#313C50` | 1 px warm borders |
+| `--input-border` | `#D9D0C0` | `#3A465B` | Text inputs (1.5 px) |
+| `--foreground` | `#253041` | `#EAEEF4` | Main text |
+| `--foreground-sub` | `#4A5568` | `#B3BDCC` | Secondary text, body copy |
+| `--muted-foreground` | `#667085` | `#93A0B4` | Labels, hints, meta |
+| `--primary` | `#2C3648` (navy) | `#0B7AB0` | Primary buttons, sidebar (light) |
+| `--primary-foreground` | `#FFFFFF` | `#FFFFFF` | Text on primary |
+| `--sky` | `#1EA7E1` | `#1EA7E1` | Selection, focus ring, links, toggles "on", chart bars |
+| `--sky-strong` | `#1592CC` | `#1EA7E1` | Selected answer border + letter badge |
+| `--sky-soft` | `#E6F6FC` | `#173447` | Selected answer background, soft buttons, active nav (light) |
+| `--sky-soft-border` | `#BEE7F7` | `#23506B` | Soft button border |
+| `--sky-text` | `#0B6E99` | `#7DD3F5` | Text on sky-soft, join code digits |
+| `--amber` | `#F2A541` | `#F2A541` | Progress, highlights, homepage curve band |
+| `--amber-soft` | `#FDF1DE` | `#3A2C15` | "Closed" pill, amber chips |
+| `--amber-text` | `#8A5A12` | `#F8C77A` | Text on amber-soft |
+| `--success` | `#059669` | `#10B981` | Correct answer tick, "Submitted" |
+| `--success-soft` | `#E7F8F1` / `#ECFDF5` | `#11302A` | Live pill, correct option bg |
+| `--success-text` | `#047857` | `#6EE7B7` | Text on success-soft |
+| `--warning` | `#EA580C` | `#FB923C` | Builder issues, monitoring flags, last-minute timer |
+| `--warning-soft` | `#FFF4EA` | `#3A2212` | Warning pills ("0:48 left", "⚑ 2 flags") |
+| `--warning-text` | `#9A3412` | `#FDBA74` | Text on warning-soft |
+| `--warning-border` | `#FDBA74` | `#7A3B12` | Question card with a problem |
+| `--danger` | `#DC2626` | `#F87171` | **End exam now**, delete account |
+| `--danger-soft` | `#FDECEC` | `#3A1D1D` | Wrong-code error icon bg |
+| `--danger-text` | `#B42318` | `#FCA5A5` | Error text |
+| `--info-soft` | `#EAF2FF` | `#1C2A44` | "Scheduled" pill, "Not open yet" |
+| `--info-text` | `#1D4ED8` | `#9CC2FF` | Text on info-soft |
+| `--neutral-soft` | `#F1EBE0` | `#2B3547` | "Draft" pill, "No events" chip |
+| `--track` | `#EFE8DC` | `#313C50` | Progress bar track, toggle "off" |
+
+### 3.2 Sidebar tokens (teacher app shell)
+
+| Token | Light | Dark |
+| --- | --- | --- |
+| `--sidebar` | `#2C3648` | `#1B2230` |
+| `--sidebar-foreground` | `#F3F5F8` | `#EAEEF4` |
+| `--sidebar-muted` | `#A3AEBF` | `#93A0B4` |
+| `--sidebar-active` | `#3B485D` | `#26364D` |
+| `--sidebar-active-foreground` | `#FFFFFF` | `#CDEEFF` |
+| `--sidebar-card` | `#354155` | `#1F2735` (plan meter card) |
+| `--sidebar-border` | `#3E4A5E` | `#313C50` |
+
+Public navbar background: `#2C3648` light, `#111722` dark.
+
+### 3.3 Status pills
+
+Status always pairs colour with a label (and a dot or icon). Never colour alone.
+
+| Status | Light bg / text / dot | Dark bg / text / dot |
+| --- | --- | --- |
+| Draft | `#F1EBE0` / `#4A5568` / `#A39A8A` | `#2B3547` / `#B3BDCC` / `#7F8BA0` |
+| Scheduled | `#EAF2FF` / `#1D4ED8` / `#3B82F6` | `#1C2A44` / `#9CC2FF` / `#60A5FA` |
+| Live | `#E7F8F1` / `#047857` / `#10B981` | `#11302A` / `#6EE7B7` / `#10B981` |
+| Closed | `#FDF1DE` / `#8A5A12` / `#F2A541` | `#3A2C15` / `#F8C77A` / `#F2A541` |
+
+Pill shape: `padding 3px 10px`, `border-radius 9999px`, `12px / 600`, 6 px dot with 7 px gap.
+
+### 3.4 Tailwind wiring
+
+Use shadcn/ui's CSS-variable approach. Store colours as hex in `tokens.css` and map them in `tailwind.config.ts`:
+
+```css
+/* apps/web/src/styles/tokens.css (excerpt) */
+:root {
+  --background: #FBF8F3; --card: #FFFFFF; --surface: #F4EFE6; --border: #E8E1D4;
+  --foreground: #253041; --foreground-sub: #4A5568; --muted-foreground: #667085;
+  --primary: #2C3648; --primary-foreground: #FFFFFF;
+  --sky: #1EA7E1; --sky-soft: #E6F6FC; --sky-text: #0B6E99; --amber: #F2A541;
+  --success: #059669; --warning: #EA580C; --danger: #DC2626;
+  --radius-card: 16px; --radius-option: 14px; --radius-input: 12px;
+}
+.dark {
+  --background: #161C27; --card: #1F2735; --surface: #263042; --border: #313C50;
+  --foreground: #EAEEF4; --foreground-sub: #B3BDCC; --muted-foreground: #93A0B4;
+  --primary: #0B7AB0; --sky-soft: #173447; --sky-text: #7DD3F5;
+  --success: #10B981; --warning: #FB923C; --danger: #F87171;
+}
+```
+
+```ts
+// tailwind.config.ts (excerpt)
+colors: {
+  background: 'var(--background)', card: 'var(--card)', surface: 'var(--surface)',
+  border: 'var(--border)', foreground: 'var(--foreground)',
+  primary: { DEFAULT: 'var(--primary)', foreground: 'var(--primary-foreground)' },
+  sky: { DEFAULT: 'var(--sky)', soft: 'var(--sky-soft)', text: 'var(--sky-text)' },
+  amber: { DEFAULT: 'var(--amber)', soft: 'var(--amber-soft)', text: 'var(--amber-text)' },
+  // …one entry per token in §3.1
+},
+borderRadius: { card: 'var(--radius-card)', option: 'var(--radius-option)', input: 'var(--radius-input)' },
+fontFamily: { sans: ['var(--font-jakarta)', 'Inter', 'system-ui', 'sans-serif'] },
+```
+
+shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these hex values to HSL triplets, or edit the generated components to use `var(--x)` directly. Pick one and keep it consistent (recommended: hex + `var()`; simpler to compare against mockups).
+
+---
+
+## 4. Layout rules
+
+### 4.1 Global rules (from the design system board)
+
+1. **Never** put pure `#000` or `#FFF` page backgrounds side by side. Page ground is cream (light) or `#161C27` (dark). White is for cards only.
+2. **Navy** = primary buttons + sidebar. **Sky blue** = selection, links, focus, "on" toggles. **Amber** = progress and highlights. Do not swap these roles.
+3. **Radius:** pill buttons (`9999px`), 16 px cards, 14 px answer options, 12 px inputs, 10 px builder options, 8–9 px segmented-control items, 20 px large panels.
+4. **Borders:** 1 px warm borders (`--border`). Shadows only on pop-overs, dialogs, dropdowns and the selected segmented item (`0 1px 2px rgba(0,0,0,.08)`).
+5. **Spacing:** 4 px grid. Cards pad 20–24 px. Page padding 32 px desktop, 16 px mobile.
+6. **Touch targets:** student answer options at least **62 px** tall; any tappable control at least 44 × 44 px on mobile.
+7. **Status = colour + label/icon**, never colour alone (accessibility).
+8. **Theme** follows the device setting by default, with a sun/moon override saved per browser (teachers can also set Light / Dark / System in Settings → Appearance).
+9. **Max content widths:** teacher main area 1100 px; public sections 1240 px (hero inner 1180 px); student exam column 820 px; join and result cards 420–640 px.
+
+### 4.2 Teacher app shell (desktop ≥ 1024 px)
+
+```
+┌──────────────┬────────────────────────────────────────────────────┐
+│ Sidebar      │ Top area: breadcrumb / page title + page actions    │
+│ 220–256 px   │────────────────────────────────────────────────────│
+│ navy         │ Main content (max 1100 px, padding 32 px)           │
+│              │                                                     │
+│ Logo         │                                                     │
+│ WORKSPACE    │                                                     │
+│  Overview    │                                                     │
+│  Exams       │                                                     │
+│  Sessions    │                                                     │
+│  Analytics   │                                                     │
+│  Settings    │                                                     │
+│              │                                                     │
+│ Free plan    │                                                     │
+│ meter card   │                                                     │
+│ Avatar+name  │                                                     │
+└──────────────┴────────────────────────────────────────────────────┘
+```
+
+- Sidebar: `padding 22px 14px`, items 2 px apart, active item uses `--sidebar-active` background. The plan meter card shows "Free plan · 41% · 412 of 1,000 attempts this month" (the highest-used limit).
+- Page header: page title 32/700 (`letter-spacing -0.03em`), primary action on the right (**New exam** navy pill, **Import PDF / Word** secondary pill).
+- Tables: header row on `--surface`, rows separated by 1 px `--border`, 13–14 px text, row hover `--surface`. Whole row clickable where it opens something.
+
+### 4.3 Teacher app on tablet and phone
+
+- **768–1023 px:** sidebar collapses to an icon rail (64 px) with tooltips.
+- **< 768 px (designed at 390 px):** no sidebar. Slim **top bar** (logo, theme switch, avatar) + **bottom tab bar** with 5 items: **Home, Exams, Sessions, Analytics, Settings** (Lucide: `House`, `FileText`, `Radio`, `BarChart3`, `Settings`). Bottom bar respects `env(safe-area-inset-bottom)`.
+- Cards stack in one column. Stat cards become a 2 × 2 grid.
+- Wide tables keep their columns and **scroll sideways** inside their card (`overflow-x: auto`), with the first column sticky.
+- Live classroom roster on phone keeps only **name, status, monitoring flag**.
+
+### 4.4 Public pages
+
+- **Navbar:** navy (`#2C3648`, dark `#111722`), height ~64 px. Left: logo. Centre: How it works, Features, FAQ (anchor links). Right: compact "Student exam code" input with arrow button, **Teacher sign up** (white outline/soft), **Teacher sign in**, theme toggle. On mobile the navbar keeps only logo, Sign in and theme toggle; the code field moves into the hero.
+- **Hero:**
+  - Wavy navy header shape that dips deeper on the right, with an **amber curved band** under it. Draw it as one SVG behind header + hero (no straight strips). The curve must sweep smoothly across the full width (not flat then curved). Keep the navy band shallow.
+  - Headline in **two sizes, weight 500, normal letter spacing (no extra tracking)**: line 1 "Online exams," at **34 px** (mobile 23 px); line 2 "made simple for teachers" at **52 px** (mobile 32 px).
+  - Sub-copy 16–17 px, then **Create a free teacher account** (navy pill) and **I'm a student, join an exam** (secondary pill), then the hint "Students never need an account. They join with a code."
+  - Hero card on the right: **small (~420 px)** simple dashboard glimpse: "My exams", "+ New exam", three rows (Biology quiz · Live, Chemistry test · Scheduled, Algebra practice · Draft) with skeleton lines. It sits fully on the cream ground and must not touch the navy or amber shapes. **No floating stat numbers.**
+- Sections below: "From question paper to results in three steps" (3 numbered cards), "Everything you need to run fair exams" (6 feature cards with Lucide icons, `minmax(300px,1fr)` grid), student band "Students just need the code" with **Try the student view**, FAQ accordion (4 items, +/− sign), footer (Privacy, Terms, Contact, © 2026 Gradify).
+
+### 4.5 Auth pages (sign up, sign in, password, verify)
+
+- Desktop: split screen. Left = navy panel with logo, a short tagline ("Assessments made simple for teachers.", "Good to see you again.", "Locked out? It happens.", "One last step."), three ✓ benefit lines and "Are you a student? Join an exam with your code →". Right = form card on cream with "← Back to home".
+- Mobile: drop the navy panel; logo above the form.
+- Inputs: 46 px tall, 12 px radius, 1.5 px `--input-border`, label 13/600 above, error text 13 px `--danger-text` below. Focus = 2 px sky ring.
+- Google button first, then an "or" divider, then email form.
+
+### 4.6 Student screens
+
+- **Join:** full-screen centred card (max 640 px) on navy stage (light) / `#111722` (dark). Code field shows digits large and spaced ("482 913"). Steps: code → "EXAM FOUND" card with title, teacher, question count, minutes → full name → **Join exam** → waiting room ("You're in, Aminata", "Waiting for your teacher to start the exam.", "38 students waiting").
+- **Exam:**
+  - Header bar on `--card`: logo, exam title, **Saved** status (Saved / Saving… / Offline, answers queued), timer pill. Timer pill turns **warning** (amber/orange) in the last minute and shows `0:48 left`.
+  - Question card max 820 px: label 12/700 caps "QUESTION 3 OF 15 · MULTIPLE CHOICE", question 28/700 (mobile 20–22), options as lettered cards (A–D badges 30 px, 8 px radius). Selected option: 1.5 px `--sky-strong` border, `--sky-soft` bg, filled letter badge.
+  - True/False: two option cards. Fill-in-the-blank: one large text input (min 56 px tall) with "Your answer" label.
+  - Footer: **Previous** (secondary) / **Next** (primary; last question = **Review and submit**). Navigator grid of numbered squares: answered = sky-soft, flagged = amber dot, current = navy outline.
+  - Monitoring notice when proctoring ≠ Off: "Monitored exam · tab changes are recorded".
+- **Result:** card with "Submitted. Well done, Aminata!", exam + teacher line, "YOUR SCORE 12 / 15 · 80%", "Your teacher will share the answers and feedback. You can close this tab now." Time's-up variant: "Time's up. Your answers were submitted automatically when the timer reached zero."
+
+### 4.7 Live classroom (projector view)
+
+- **Lobby:** big join instructions "Go to gradify.app/join and enter **482 913**" with the code in the join-code style (48–120 px / 800, `--sky-text`), QR code, "No account needed. Just type your name.", big joined count, **Start exam** navy pill.
+- **Running:** stat row (Time left 6:42 · 21 of 38 submitted · "17 still working · 1 left the tab"), roster as **horizontal table rows** (not tiles): `# · Student (avatar + name) · Joined · Status pill · Progress bar + "6/15" · Monitoring`. "Showing 11 of 38 students · Show all". **End exam now** button in `--danger`.
+- Must stay readable at 1280 × 720 on a projector: minimum 14 px body, code ≥ 48 px.
+
+### 4.8 Student submissions (teacher)
+
+- Full-width list. Columns: **Student** (avatar + name), **Score**, **Monitoring** (warning pill "⚑ 2 flags" or muted "None"), **View details ›**. No start/submit/time columns in the row.
+- Clicking a row opens a **centred pop-up card** (shadcn `Dialog`) with: avatar, name, "Guest · joined with code 482 913", Marks "13 / 15 · 87%", Started, Submitted, Time taken, How it ended (Submitted / Time ran out (auto-submitted) / Ended by teacher), Rank "4 of 38", Monitoring flags list (what + time + duration) and the note "Flags are signals, not proof. Review them before taking action." Clean state: "No monitoring events. Stayed in the exam the whole time." Close with ×, Esc or click outside.
+- **The teacher never sees the student's per-question answers** anywhere in v1.
+
+---
+
+## 5. Typography
+
+Font: **Plus Jakarta Sans** (weights 400, 500, 600, 700, 800) via `next/font/google`, exposed as `--font-jakarta`. Fallbacks: Inter, system-ui, sans-serif. Numbers in timers and tables use `font-variant-numeric: tabular-nums`.
+
+| Role | Size / weight | Letter spacing | Example |
+| --- | --- | --- | --- |
+| Hero line 1 | 34 / 500 (mobile 23) | normal | "Online exams," |
+| Hero line 2 | 52 / 500 (mobile 32) | normal | "made simple for teachers" |
+| Page title | 32 / 700 (mobile 24) | −0.03em | "Good evening, Dr. Ndiaye" |
+| Question (student) | 28 / 700 (mobile 21) | −0.02em | "Which traversal is in order?" |
+| Section heading | 20–22 / 700 | −0.02em | "Score distribution" |
+| Card title | 16 / 700 | 0 | "Publish checklist" |
+| Body | 14 / 500 (student options 18 / 500) | 0 | "Students see only their score after they submit." |
+| Label caps | 12 / 700, uppercase | 0.08em | "MULTIPLE CHOICE", "LIVE NOW" |
+| Join code | 48–120 / 800 | 0.02em | "482 913" |
+| Meta / hint | 12–13 / 500 | 0 | "Edited 2 h ago" |
+
+---
+
+## 6. Components (shadcn/ui based)
+
+| Component | Spec |
+| --- | --- |
+| Button — primary | 42 px tall (mobile 46), `padding 0 18px`, pill, `--primary` bg, white 14/600 text |
+| Button — secondary | Same size, `--card` bg, 1 px `--border`, `--foreground` text |
+| Button — soft | `--sky-soft` bg, 1 px `--sky-soft-border`, `--sky-text` text |
+| Button — danger | `--danger` bg, white text (End exam now, Delete account confirm) |
+| Segmented control / tabs | Track `--surface`, items 32–34 px, 8–9 px radius, selected item `--card` + shadow |
+| Underline tabs | Results page: 40 px, 2 px bottom border `--sky` on active |
+| Switch | 40 × 24 track, 18 px white knob; on = `--sky`, off = `--track` |
+| Input | 46 px, 12 px radius, 1.5 px `--input-border`, 15/500 text |
+| Card | `--card`, 1 px `--border`, 16 px radius, 20–24 px padding |
+| Stat card | Label 13/600 muted, value 28–32/700, trend 12/600 (success green for positive) |
+| Answer option (student) | ≥ 62 px tall, 14 px radius, letter badge 30 × 30, 18/500 text |
+| Builder option row | 10 px radius, 11 × 14 px padding, radio dot 18 px; correct = success-soft bg + green dot + ✓ |
+| Question card (builder) | 16 px radius, `20px 22px` padding, number "01", type + points, "From PDF" chip if imported, Edit action, warning text + `--warning-border` when invalid |
+| Pill / badge | §3.3 |
+| Progress bar | 6 px tall, pill radius, `--track` bg; sky fill (in progress) or `#10B981` (done) |
+| Dialog | shadcn Dialog, 20 px radius, shadow, max 480 px (student details card) |
+| Toast | shadcn Sonner, bottom-right desktop, top on mobile |
+| Empty state | Lucide icon in 64 px circle (soft bg), title 18/700, body 14, one CTA |
+| QR code | `qrcode.react` (SVG), dark modules `#253041` on white, quiet zone 4 |
+
+Charts (results page): plain SVG or Recharts. Bars `--sky`, hover `--sky-text`, 4 px top radius, axis labels 12 px muted, an accessible text label per bar ("9 students scored 60–69 percent").
+
+---
+
+## 7. Icons
+
+- **Lucide** (`lucide-react`) only. 1.75–2 px stroke, 16 px in tables/buttons, 18–20 px in nav, 24 px in empty states.
+- Mapping used in the mockups:
+
+| Meaning | Lucide icon |
+| --- | --- |
+| Overview / Home | `LayoutDashboard` (desktop), `House` (mobile tab) |
+| Exams | `FileText` |
+| Sessions / live | `Radio` |
+| Analytics | `BarChart3` |
+| Settings | `Settings` |
+| New exam | `Plus` |
+| Import | `FileUp` |
+| Live / scheduled feature | `Clock` |
+| Automatic marking | `Check` |
+| Shuffle | `Shuffle` |
+| Browser monitoring | `ShieldCheck` |
+| Analytics & exports | `LineChart` |
+| Flag (student) | `Flag` |
+| Monitoring flag (teacher) | `Flag` in a warning pill (mockups use "⚑") |
+| Saved | `CheckCircle2`; Saving `Loader2` (spin); Offline `WifiOff` |
+| Theme | `Sun` / `Moon` |
+| Copy link | `Copy` |
+| 404 | `HelpCircle`; wrong code `SearchX`; not open `Clock`; closed `Lock`; full `Users`; offline `WifiOff` |
+
+---
+
+## 8. Motion, sound and feedback
+
+- Transitions 150–200 ms ease-out. Respect `prefers-reduced-motion` (no slide, no pulse).
+- **Saved indicator:** flips to "Saving…" on change, "Saved" within 1 s of server ack.
+- **Timer:** updates every second from server time offset (see ARCHITECTURE.md §7). At **60 s left**: pill turns warning colour, a short soft chime plays once (≤ 1 s, ~-12 dB, file `apps/web/public/sounds/one-minute.mp3`), and a visual toast "1 minute left" appears. A mute toggle sits next to the timer. Audio must be unlocked by the student's first click (Start exam) because browsers block autoplay.
+- Live dot on "LIVE NOW" banners pulses (disabled with reduced motion).
+
+---
+
+## 9. Theme
+
+Follows the device by default. The sun/moon button (public navbar, teacher top bar, student exam header) and Settings › Appearance (Light / Dark / System) override it. The choice is saved in localStorage as `gr-theme` (`light` | `dark` | `system`) and applied as the `dark` class on `<html>` by a tiny inline script in `app/layout.tsx` **before first paint**, so there is no flash. Use `next-themes` (`attribute="class"`, `storageKey="gr-theme"`) rather than hand-rolling it. A teacher's Settings choice is also saved on their account (`users.theme`) and applied on sign-in. Students' choice stays in localStorage only.
+
+Every screen exists in both themes in the mockups. Check both before calling a screen done.
+
+## 10. Logo
+
+Working logo from the mockups: a **32 × 32 sky-blue tile** (`#1EA7E1`, 10 px radius) holding a white check mark (Lucide `Check` path `M20 6 9 17l-5-5`, 17 px, stroke 2.8, round caps), next to the wordmark **"Gradify"** in Plus Jakarta Sans 21/800, letter spacing −0.02em (white on navy, `--foreground` on cream). Build it once as `components/brand/Logo.tsx` with `size` and `variant` (`onDark` | `onLight`) props, reading the name from `APP_NAME`. Also export `apps/web/public/favicon.svg` (the tile alone) and `apple-touch-icon.png` (180 px). The name is a working name, so never bake the word into an image.
+
+## 11. Accessibility checklist (WCAG 2.2 AA)
+
+- All text meets 4.5:1 (large text 3:1) in both themes. The token pairs above were chosen for this; check any new pair.
+- Full keyboard use: answer options are a `radiogroup`; arrow keys move, Space/Enter selects. Focus ring 2 px `--sky` with 2 px offset, never removed.
+- Screen reader labels on icon buttons, timer (`aria-live="polite"` only at 5 min, 1 min, 0), save status (`aria-live="polite"`).
+- Charts have a text alternative (the table on the Questions tab).
+- Forms: labels tied to inputs, errors linked with `aria-describedby`.
+- Test with axe-core in Playwright on every student page and the main teacher pages.
+
+---
+
+## 12. Copy and voice
+
+- Plain, warm, short. Sentence case for buttons and headings ("Create account", not "Create Account").
+- Say "exam code" (not PIN), "students" (not candidates), "monitoring" or "browser monitoring" (not "proctoring") in the UI. "Proctoring" is fine in code.
+- Explain consequences: "Publishing locks this version. Later edits create a new version, so students who already started are not affected."
+- Monitoring copy must stay honest: "Flags are signals, not proof."
+- English only in v1. Keep strings in one place per feature (`messages.ts`) so i18n can be added later without a rewrite.
+- Product name comes from one config value (`APP_NAME = "Gradify"`, working name). Never hard-code "Gradify" in components.

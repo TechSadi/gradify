@@ -1,0 +1,580 @@
+# Gradify architecture
+
+How the pieces fit together. The product rules come from `docs/SPEC.md`; this file explains how the code implements them. The UI lives in `docs/design/DESIGN-NOTES.md`, real-time events in `docs/SOCKET-EVENTS.md`, security controls in `docs/SECURITY.md`. Keep this file up to date **in the same change** as the code it describes. If this file and the code disagree, fix one of them before merging.
+
+This is the target design for v1, written before the code. Where a section says "decided", Claude Code builds it that way; where it says "default", Claude Code may adjust it with a note in `docs/decisions/`.
+
+---
+
+## At a glance
+
+```
+                         ┌──────────────────────── Cloudflare DNS (when a domain is bought) ───────────────────────┐
+Teacher / student browser│                                                                                          │
+   │  https  (pages, /api/* REST, file downloads)                                                                    │
+   ├──────────────▶ Vercel (Next.js app, apps/web) ── rewrite /api/* ──▶ Render web service (Docker, apps/api) ──▶ Neon Postgres
+   │                                                                     │  NestJS: REST + Socket.IO + job runner     │
+   │  wss  (Socket.IO, straight to Render; Vercel can't proxy WebSockets)│  + deadline scheduler                      ├─▶ Upstash Redis (rate limits)
+   └──────────────────────────────────────────────────────────────────▶ │  spawns: python -m gradify_import (per job) ├─▶ Cloudflare R2 (uploads, backups)
+   │  https PUT (presigned, uploads only)                                                                            └─▶ Resend (email, HTTPS API)
+   └──────────────▶ Cloudflare R2
+```
+
+- **One TypeScript codebase**, one database, one backend process. A small Python program handles document import and OCR, started as a child process per job.
+- **The server owns the clock, the answers and the grade.** Clients display; they never decide.
+- **Students never receive correct answers**, accepted alternatives, match rules or explanations. The API strips them before anything leaves the server.
+- **Published exams are immutable.** Every attempt points at the exact `ExamVersion` it was taken on.
+- **Nothing important lives only in memory.** Session state, deadlines and answers live in Postgres, so a Render restart loses nothing; clients reconnect and continue. Memory holds only caches that can be rebuilt (presence, rate-limit windows, scheduled timeouts).
+
+---
+
+## Workspaces
+
+One pnpm monorepo with Turborepo, TypeScript everywhere except the import worker. Layout in `docs/FOLDER-STRUCTURE.md`.
+
+| Workspace | Owns | Does not own |
+| --- | --- | --- |
+| `packages/shared` | zod schemas for every request, response and socket payload; shared types (`ExamDTO`, `StudentQuestion`, `RosterRow`…); Socket.IO event names and payload types (`events.ts`); error codes; constants (`MAX_STUDENTS_PER_SESSION = 150`, `JOIN_CODE_LENGTH = 6`, `AUTOSAVE_DEBOUNCE_MS`…); free-plan limits (`plans.ts`); pure grading and shuffle functions used by tests on both sides. Ships TypeScript source, no build step. | Runtime behaviour that talks to the network, the database or the DOM. |
+| `apps/api` | NestJS 11 on Node 22: REST API, Socket.IO gateway, auth, permissions, publishing, sessions, attempts, grading, analytics, exports, import orchestration, limits, audit log, email, the job runner and the deadline scheduler. Prisma for Postgres. | UI. It never trusts timing, scores or permissions sent by a client. |
+| `apps/web` | Next.js 15 (App Router, React 19): every screen in DESIGN-NOTES, routing, TanStack Query cache for REST data, the socket client, the offline answer queue, theme, sound. Draws countdowns locally from server deadlines. | Business rules. It can hide a button, but the API decides. |
+| `workers/import` | Python 3.12 program `gradify_import`: reads one PDF/DOCX from a local temp path, extracts text (OCR when a page has no text layer), splits it into question drafts with confidence and flags, prints JSON to stdout. | The database, the network, storage credentials. It sees one file and returns JSON, nothing else. |
+| `e2e` | Playwright end-to-end tests (own workspace package). | App code. |
+
+If a type, schema, event name or constant is needed on both sides, it lives in `packages/shared`. It is never copied.
+
+---
+
+## Production topology (free tiers)
+
+Decided 2026-12-09: the first launch runs entirely on free tiers. Move to paid hosting before charging for Pro (Vercel Hobby is for non-commercial use).
+
+| Piece | Service | Free allowance (checked 2026-12-09) | What it means for the code |
+| --- | --- | --- | --- |
+| Web app | Vercel Hobby | Generous for a pilot; non-commercial only | Static and server-rendered pages. `/api/*` is rewritten to Render (`apps/web/next.config.ts` `rewrites()`), so cookies are first-party on the Vercel domain. WebSockets are **not** proxied. |
+| API + realtime + jobs + import | **One** Render free web service (Docker) | 512 MB RAM, fractional CPU, 750 instance-hours per workspace per month, spins down after 15 min without inbound traffic, ~1 min cold start, ephemeral disk, no outbound SMTP (ports 25/465/587 blocked), one instance only | Everything runs in one container. A second always-on service would exhaust the 750 hours. No local files survive a restart. Email goes through Resend's HTTPS API. |
+| Keep-awake | cron-job.org (or UptimeRobot) hitting `GET /api/health` every 10 min | Free | `/api/health` must **not** query Postgres (see Operations), or Neon never sleeps. |
+| Database | Neon Free | 100 CU-hours per month (≈ 400 h at the 0.25 CU default), scales to zero after 5 min idle (cannot be disabled), 0.5–1 GB storage per project, 6 h restore history | The DB must be able to sleep when nobody is using Gradify. No idle polling: background loops run only while an exam is open. Cold start on first query after sleep adds ~0.5–1 s. |
+| Redis | Upstash Redis Free | 500K commands per month, 250 MB | Used only for auth and join rate limits and lockout counters (a few commands per request). **Not** used for Socket.IO, presence, autosave or job queues. If `REDIS_URL` is unset (dev, tests) the same interface falls back to memory. |
+| Object storage | Cloudflare R2 | 10 GB, 1M writes / 10M reads per month, free egress | Private buckets. Uploads go browser → R2 with a presigned PUT. Nightly DB dumps go here. |
+| Email | Resend Free | Small daily quota | Verification codes, password reset links, two optional notifications. |
+| Errors, uptime | Sentry Free, UptimeRobot Free | Small-team limits | Off when DSN is unset. |
+
+**Capacity target:** 150 concurrent students in one live session (the free-plan cap), load-tested before the first real class. Rules that keep this inside 512 MB: one OCR page at a time, no headless Chromium (PDFs are drawn with `pdfmake`), roster updates batched per second, Socket.IO with `perMessageDeflate: false` and `maxHttpBufferSize: 64 KB`.
+
+**Before a real class (documented for teachers in the help page):** open the dashboard 2 minutes early so the API is awake, and never deploy during an exam.
+
+---
+
+## Request flow: REST
+
+For everything requested once: auth, exams, publishing, joining, results, exports, imports, settings.
+
+```
+web (TanStack Query → fetch('/api/...', { credentials: 'include' }))
+  → Next.js dev rewrite (local) / Vercel rewrite /api/* (prod)  → Render → NestJS
+  → trust proxy (TRUST_PROXY_HOPS) → pino-http logger (X-Request-Id) → helmet → CORS (APP_ORIGIN only)
+  → cookie-parser → body limit 256 kB (JSON) → global rate limit guard (per IP)
+  → AuthGuard (teacher JWT) | StudentGuard (student JWT) | Public
+  → controller (modules/<feature>/<feature>.controller.ts)  validates params/query/body with the shared zod schema (ZodValidationPipe)
+  → service (<feature>.service.ts)                           business logic + Prisma; never sees req/res
+  → serializer (<feature>.serializer.ts)                      copies an explicit list of fields into the response DTO
+  → JSON response
+Errors at any step → AllExceptionsFilter → { error: { code, message, details? } }   (no stack traces)
+```
+
+- Every query that loads teacher-owned data filters by `ownerId = req.user.id` in the `where` clause (never "load by id, then check"). Every student query filters by `participantId` from the student token. A miss is `404 NOT_FOUND`, never `403`, so ids can't be probed.
+- Mutating endpoints that matter for disputes write an `audit_logs` row in the same transaction (see Audit log).
+- File uploads never pass through Vercel or the API body: see File storage.
+
+---
+
+## Request flow: Socket.IO
+
+For everything live: the live classroom lobby and board, the student exam (autosave, timer sync, monitoring events), import progress for teachers.
+
+```
+web: io(NEXT_PUBLIC_SOCKET_URL, { auth: (cb) => cb({ token: <access token> }), transports: ['websocket', 'polling'] })
+     (src/lib/socket.ts; dev: http://localhost:4000; prod: straight to Render, because Vercel can't proxy WebSockets)
+  → io.use(socketAuth): verify the JWT (teacher or student), set socket.data = { kind, userId | participantId, sessionId? }
+  → io.use: cap open sockets per identity (teacher 10, student 3)
+  → payloads over 64 KB drop the connection (maxHttpBufferSize)
+  → on connection: join private rooms (teacher → `teacher:<userId>`; student → `participant:<id>`, `session:<sessionId>:students`)
+  → client emits an event with an ack callback
+  → onEvent wrapper (realtime/handler.ts):
+       1. per-identity rate limit (every event has one, in memory)
+       2. validate payload with the shared zod schema (clientEventSchemas)
+       3. handler: permission check (owns the session? is this participant's attempt?), call the same service REST uses
+       4. ack { ok: true, data } | { ok: false, error: { code, message } }, then broadcast
+```
+
+- The server never sends per-second ticks. Clocks are `deadlineAt` + `serverNow` (see The clock).
+- A single instance means Socket.IO's default in-memory adapter. When Gradify moves to 2+ instances, add `@socket.io/redis-adapter` on a paid Redis; no event changes are needed.
+- Every event, payload, permission and rate limit is in `docs/SOCKET-EVENTS.md`.
+
+---
+
+## Auth: teachers
+
+Only teachers have accounts (decided). Built in milestone 1 (`modules/auth`, `modules/users`).
+
+### Tokens and cookies
+
+- **Access token:** JWT (HS256, `ACCESS_TOKEN_TTL_SECONDS`, default 900 = 15 min), claims `{ sub: userId, typ: 'teacher', sv: sessionVersion }`. Kept **in memory only** in the web app (never localStorage). Sent as `Authorization: Bearer` on REST and in the socket handshake.
+- **Refresh token:** 32 random bytes in cookie `gr_refresh` (`HttpOnly; Secure; SameSite=Lax; Path=/api/auth`). The DB stores only its SHA-256 hash in `refresh_tokens` (`userId`, `familyId`, `tokenHash`, `persistent`, `expiresAt`, `usedAt`, `userAgent`, `ip`). Rotated on every refresh. Reusing an already-used token revokes the whole family (theft detection). Lifetime: 30 days from last refresh when "Keep me signed in" is ticked (`persistent`), otherwise a session cookie with a 12 h server-side cap.
+- **Signed-in hint:** cookie `gr_si=1` (`Path=/`, not HttpOnly, no secret) lets Next.js `middleware.ts` redirect signed-out visitors away from teacher routes and signed-in ones away from `/signin` without an API call. It grants nothing.
+- `users.sessionVersion` increments on password change, password reset, "Sign out of all devices" and account deletion; access tokens with an older `sv` are refused and all refresh tokens are deleted.
+
+### Passwords
+
+Argon2id via `@node-rs/argon2` (`memoryCost 19456 KiB, timeCost 2, parallelism 1`, OWASP minimum; fits 512 MB). Minimum 10 characters, max 128, checked against the top-100k breached-password list shipped in `apps/api/src/modules/auth/data/` (no external call). The sign-up strength hint ("Good. Add a symbol to make it stronger.") is client-side only (`zxcvbn-ts`).
+
+### Endpoints
+
+| Endpoint | Does | Errors |
+| --- | --- | --- |
+| `POST /api/auth/signup` | `{ name, email, password, school?, acceptTerms: true }`. Creates an **unverified** user, sends a 6-digit code, sets refresh cookie, returns `{ accessToken, user }` (201). Unverified teachers can only reach `/verify-email` endpoints. | 400 `VALIDATION_ERROR`, 409 `EMAIL_TAKEN`, 429 `RATE_LIMITED` |
+| `POST /api/auth/verify-email` | `{ code }` for the signed-in unverified user. Code is 6 digits, stored hashed, valid 15 min, 5 tries, then a new code is needed. | 400 `CODE_INVALID`, 400 `CODE_EXPIRED`, 429 `TOO_MANY_ATTEMPTS` |
+| `POST /api/auth/verify-email/resend` | New code, 60 s cooldown (the UI shows the countdown). | 429 |
+| `POST /api/auth/signin` | `{ email, password, keepSignedIn }`. Same error for unknown email, wrong password and Google-only accounts. Lockout: 5 failures per account per 15 min → 15 min lock (Redis). | 401 `INVALID_CREDENTIALS`, 423 `ACCOUNT_LOCKED`, 429 |
+| `POST /api/auth/refresh` | Rotates the cookie, returns `{ accessToken, user }`. | 401 `UNAUTHENTICATED`, 401 `REFRESH_TOKEN_REUSED` (cookie cleared on any failure) |
+| `POST /api/auth/signout` | Deletes this refresh token, clears cookies (204). | — |
+| `POST /api/auth/signout-all` | Bumps `sessionVersion`, deletes all refresh tokens (204). | — |
+| `POST /api/auth/password/forgot` | `{ email }`. Always 204 (no account enumeration). Sends a link `APP_URL/reset-password#token=<43-char base64url>` valid 30 min, single use, stored hashed. | 429 |
+| `POST /api/auth/password/reset` | `{ token, password }`. Sets password, bumps `sessionVersion`, deletes all refresh tokens. | 400 `RESET_TOKEN_INVALID` (expired, used or unknown) |
+| `POST /api/auth/password/change` | Signed in. `{ currentPassword, newPassword }`. | 401 `INVALID_CREDENTIALS` |
+| `GET /api/auth/google/start` | Redirects to Google with `state` + PKCE `code_verifier` (both in a short-lived HttpOnly cookie `gr_oauth`, 10 min). `?next=` is validated by `safeNextPath`. | — |
+| `GET /api/auth/google/callback` | Exchanges the code, verifies the ID token (`aud`, `iss`, `exp`, `email_verified`). Links to an existing user with the same verified email, or creates a verified user. Sets refresh cookie, redirects to `next` or `/dashboard`. | Redirects to `/signin?error=google` |
+| `DELETE /api/users/me` | `{ confirmEmail }` must equal the account email (and `password` if the account has one). Deletes the user and everything they own (exams, versions, sessions, participants, attempts, answers, imports, files in R2) in one transaction plus an R2 cleanup job. Audit rows keep `actorId` null-ed. | 400, 401 |
+
+The Google redirect URI is `APP_URL/api/auth/google/callback`, which goes through the Vercel rewrite, so the cookie is set on the app's own domain.
+
+### Web client (`apps/web/src/lib/auth/`)
+
+- `AuthProvider` holds the access token and user in memory. On page load it calls `/api/auth/refresh` once (single-flight). The API client retries one 401 after a refresh; a second 401 signs out.
+- The socket client asks `AuthProvider` for a fresh token on every (re)connect, so a `TOKEN_EXPIRED` handshake refreshes and reconnects once.
+
+---
+
+## Student access (no accounts)
+
+Decided: students never sign up. They join with a 6-digit exam code (or a link that carries it) and their full name, take the exam and see only their score.
+
+- **Join:** `POST /api/student/join { code, name }` (rate limited per IP, see SECURITY.md). The server finds the open session with that code, checks the window, the 150-student cap and the name rule, then creates a `participants` row with a random 32-byte **participant token** (stored as SHA-256). Response: `{ participant, session: StudentSessionInfo, accessToken }` and cookie `gr_pt_<sessionId>` (`HttpOnly; Secure; SameSite=Lax; Path=/api/student; Max-Age` = session close + 24 h).
+- **Student access token:** JWT (HS256, 15 min), claims `{ sub: participantId, sid: sessionId, typ: 'student' }`. Kept in memory (and `sessionStorage` for the current tab so a refresh doesn't need the cookie round trip). Refreshed with `POST /api/student/sessions/:sessionId/token`, which reads `gr_pt_<sessionId>`.
+- **Same-device resume:** refresh, crash, closed tab, dropped Wi-Fi: the cookie brings the student back to the same participant and attempt.
+- **Name rule:** names are trimmed, 2–60 characters, Unicode letters, spaces, `.'-`. A name already used by another active participant in the session (case- and accent-insensitive) is refused with `NAME_TAKEN` ("Someone with this name has already joined. Add your surname or an initial."). This stops one student resuming another's attempt by typing their name.
+- **Other-device resume:** the teacher allows it from the student's row (live view or submissions list: "Let them continue on another device"). That sets `participants.rejoinAllowedUntil = now + 10 min`. Joining with the same name in that window rebinds the participant to the new device (new token, old token hash replaced, old sockets disconnected with `participant:replaced`). See SPEC.md › Open questions: this action is a small addition to the mockups.
+- **What a student can read:** only their own participant, their own attempt, the sanitized questions of their version (in their order), their own answers and, after submitting, their own score. Never other students, never the answer key.
+
+---
+
+## Data model (Postgres via Prisma)
+
+`apps/api/prisma/schema.prisma`. All ids are UUIDv7 (`@default(uuid(7))`, time-ordered so indexes stay compact). All timestamps are `timestamptz` in UTC. Money and billing tables do not exist in v1.
+
+### Tables
+
+| Table | Key fields | Notes |
+| --- | --- | --- |
+| `users` | `id`, `email` (citext, unique), `emailVerifiedAt`, `passwordHash?`, `name`, `displayTitle?` ("Lecturer"), `school?`, `avatarKey?`, `plan` (`free`), `theme` (`light`/`dark`/`system`), `notifyResultsReady`, `notifyImportFinished`, `notifyUsage80` (bools), `sessionVersion` (int), `lastLoginAt`, `createdAt`, `deletedAt?` | Teachers only. `passwordHash` never leaves the server (Prisma `omit` default). |
+| `oauth_accounts` | `id`, `userId`, `provider` (`google`), `providerUserId` (unique with provider), `email` | Google link. |
+| `refresh_tokens` | `id`, `userId`, `familyId`, `tokenHash` (unique), `persistent`, `expiresAt`, `usedAt?`, `ip`, `userAgent`, `createdAt` | Hourly cleanup only while the process is awake. |
+| `email_codes` | `id`, `userId`, `purpose` (`verify_email`), `codeHash`, `attempts`, `expiresAt`, `usedAt?` | One active per user and purpose. |
+| `password_resets` | `id`, `userId`, `tokenHash` (unique), `expiresAt`, `usedAt?` | 30 min. |
+| `exams` | `id`, `ownerId`, `title`, `course?`, `instructions?`, `timeLimitSec`, `status` (`draft`/`published`/`archived`), `draftRevision` (int, bumps on every edit), `lastPublishedRevision?`, `currentVersionId?`, `defaultSettings` (JSONB: last-used session settings), `createdAt`, `updatedAt` | The editable draft. "Draft · saved" in the builder reflects `updatedAt`. |
+| `questions` | `id`, `examId`, `position` (int), `type` (`mcq`/`true_false`/`fill_blank`), `stem` (text, plain + limited markdown), `options` (JSONB `[{ id: 'o1', text }]`, MCQ 2–6, TF fixed `[true,false]`), `correct` (JSONB: MCQ `{ optionId }`, TF `{ value: boolean }`, blank `{ accepted: string[] }`), `matchRules` (JSONB `{ caseSensitive=false, ignoreAccents=true, ignorePunctuation=false }`), `points` (int 1–100), `explanation?`, `source` (`manual`/`import`), `importConfidence?` (0–1), `importDraftId?`, `createdAt`, `updatedAt` | Unique `(examId, position)` deferrable. Option ids are stable strings, so shuffling never changes what an answer means. |
+| `exam_versions` | `id`, `examId`, `versionNo` (unique with examId), `snapshot` (JSONB: title, instructions, timeLimitSec, ordered questions with options, correct, matchRules, points), `totalPoints`, `questionCount`, `contentHash` (SHA-256 of canonical snapshot), `publishedAt`, `publishedBy` | **Immutable.** No `UPDATE` path exists in code; a DB trigger rejects updates. |
+| `exam_sessions` | `id`, `examId`, `versionId`, `ownerId`, `mode` (`live`/`scheduled`), `joinCode` (6 digits), `state` (see state machine), `opensAt?`, `closesAt?` (scheduled), `timeLimitSec`, `startedAt?`, `endsAt?` (live, server deadline for everyone), `pausedAt?`, `pausedTotalSec`, `endedAt?`, `endedReason?` (`teacher`/`time`/`window_closed`), `settings` (JSONB, below), `maxStudents` (150 on free), `createdAt` | Partial unique index on `joinCode` where `state <> 'ended'`. Index `(ownerId, state)`, `(state, closesAt)`. |
+| `participants` | `id`, `sessionId`, `name`, `nameKey` (normalized for the uniqueness rule), `tokenHash` (unique), `rejoinAllowedUntil?`, `joinedAt`, `lastSeenAt`, `ipHash` (HMAC, for abuse only), `userAgentShort` | Unique `(sessionId, nameKey)`. |
+| `attempts` | `id`, `participantId` (unique: one attempt per participant in v1), `sessionId`, `versionId`, `questionOrder` (JSONB `string[]` of question ids), `optionOrders` (JSONB `{ [questionId]: string[] }`), `status` (`not_started`/`in_progress`/`submitted`/`voided`), `startedAt?`, `deadlineAt?`, `submittedAt?`, `submitReason?` (`student`/`time_up`/`teacher_ended`/`window_closed`/`violations`), `submitKey?` (unique), `score?` (numeric 6,2), `maxScore`, `durationSec?`, `violationCount` | `deadlineAt` is set only by the server. Index `(status, deadlineAt)` for the sweeper, `(sessionId, status)`. |
+| `answers` | `attemptId`, `questionId` (PK together), `response` (JSONB: `{ optionId }`, `{ value }`, `{ text }` max 500 chars), `clientSeq` (int), `savedAt`, `timeSpentMs` (int, accumulated), `isCorrect?`, `pointsAwarded?` | Upsert with `WHERE answers.clientSeq < EXCLUDED.clientSeq`, so stale or repeated saves never overwrite newer ones. |
+| `integrity_events` | `id`, `attemptId`, `type` (`tab_hidden`/`window_blur`/`fullscreen_exit`/`copy_blocked`/`paste_blocked`/`context_menu_blocked`/`multiple_devices`/`reconnected`), `at`, `durationMs?`, `details` (JSONB, small) | Append-only. Index `(attemptId, at)`. |
+| `import_jobs` | `id`, `ownerId`, `examId`, `fileKey`, `fileName`, `fileHash`, `fileSize`, `mime`, `status` (`uploaded`/`queued`/`processing`/`review`/`done`/`failed`), `stage` (`reading`/`ocr`/`finding_questions`/`matching_key`), `progress` (0–100), `pageCount?`, `ocrPages`, `error?`, `attempts` (int), `startedAt?`, `finishedAt?`, `createdAt` | Also the job queue (see Background work). |
+| `import_drafts` | `id`, `jobId`, `position`, `page`, `bbox?` (JSONB, for highlighting on the original page), `rawText`, `proposedType`, `stem`, `options` (JSONB), `proposedCorrect?` (JSONB, only from an answer key in the file), `confidence` (0–1), `flags` (text[]: `ocr`, `low_confidence`, `no_answer`, `ambiguous_type`, `duplicate`, `duplicate_options`, `too_long`), `status` (`pending`/`approved`/`removed`), `questionId?` | Becomes a `questions` row only when the teacher approves it. |
+| `usage_counters` | `userId`, `period` (`YYYY-MM`), `examsPublished`, `attempts`, `ocrPages`, `storageBytes` | PK `(userId, period)`. Incremented in the same transaction as the action. |
+| `session_stats` | `sessionId` (PK), `computedAt`, `data` (JSONB: distribution, per-question stats, summary) | Cache of analytics, rebuilt when a session ends or on demand if stale. |
+| `audit_logs` | `id`, `actorType` (`teacher`/`student`/`system`), `actorId?`, `action`, `targetType`, `targetId`, `ip?`, `userAgent?`, `at`, `metadata` (JSONB) | Append-only (trigger rejects UPDATE/DELETE except the account-deletion anonymiser). |
+
+### Session `settings` JSONB (validated by `sessionSettingsSchema`)
+
+```ts
+{
+  shuffleQuestions: boolean,        // default true
+  shuffleOptions: boolean,          // default true (MCQ only; TF keeps True/False order)
+  autoSubmitAtZero: true,           // always on in v1 (decided)
+  oneMinuteSound: true,             // always on; students can mute locally
+  monitoring: 'off' | 'standard' | 'strict',   // default 'standard'
+  strictAutoSubmitAfter: number | null,        // violations before auto-submit; null = never (strict only)
+  showScoreAfterSubmit: true,       // always on in v1 (decided: score only, no answers)
+  allowLateJoin: boolean,           // live: may students join after Start? default true
+  graceSec: number                  // network grace after deadline for in-flight saves, default 5, max 30
+}
+```
+
+### Constraints that protect grades
+
+- Unique `(attemptId, questionId)` on `answers`; unique `submitKey` on `attempts`; one attempt per participant.
+- Foreign keys everywhere with `ON DELETE CASCADE` from `users` down, so deleting a teacher deletes their data.
+- `exam_versions` and `audit_logs` are append-only by trigger (migration `0002_append_only.sql`).
+- Check constraints: `points BETWEEN 1 AND 100`, `timeLimitSec BETWEEN 60 AND 28800`, `maxStudents <= 1000`.
+
+### Migrations and seed
+
+- `prisma migrate dev` locally, `prisma migrate deploy` on container start (before the server listens), using `DIRECT_DATABASE_URL` (Neon's non-pooled host). Runtime uses the pooled host (`DATABASE_URL` with `?pgbouncer=true&connection_limit=5`).
+- `pnpm db:seed` creates the mockups' demo data: Dr. A. Ndiaye, the CS 201 / MATH 152 / ECON 101 / CHEM 210 exams, a closed session with 38 students and flags, so every screen can be checked against the canvas.
+
+---
+
+## Exams, questions and versions (`modules/exams`, `modules/questions`)
+
+- **Builder saves** are per-question REST calls (`POST/PATCH/DELETE /api/exams/:id/questions[/:qid]`, `PATCH /api/exams/:id/questions/order`). Each bumps `exams.draftRevision`. The builder shows "Draft · saving…/saved".
+- **Validation** (`packages/shared/src/exam/validateExam.ts`, pure, used by the builder's Publish checklist and by the API at publish):
+  - every question has a stem; MCQ has 2–6 non-empty options with no two identical (normalized), exactly one correct option; TF has a value; fill-blank has 1–10 accepted answers, each 1–100 chars; points 1–100;
+  - the exam has 1–200 questions, a title, a time limit;
+  - returns `{ ok, issues: [{ questionId?, code, message }] }`. Messages match the mockups ("Choose the correct answer.", "Add at least one accepted answer.", "Question 14 has two identical options").
+- **Duplicate an exam:** `POST /api/exams/:id/duplicate` copies the draft and its questions (not sessions or results) into a new draft titled "<title> (copy)".
+- **Versions:** publishing writes an `exam_versions` row only if `draftRevision !== lastPublishedRevision`; otherwise the new session reuses `currentVersionId`. Versions are never edited. Sessions that already started stay on their version.
+
+## Publishing and sessions (`modules/sessions`)
+
+The mockups' **Settings and publish** screen is one action: choose mode and settings, then **Publish exam**.
+
+`POST /api/exams/:id/publish { mode, opensAt?, closesAt?, timeLimitSec, settings }`, in one transaction:
+
+1. Load the exam with `ownerId` filter; run `validateExam`; refuse with `422 EXAM_INVALID { issues }` if not ok.
+2. Check limits: published exams this month < 20 (`LIMIT_REACHED: exams_published`).
+3. Create or reuse the version (above). Increment `usage_counters.examsPublished` only when a new version is created.
+4. Create an `exam_sessions` row with a fresh join code (below), `state = 'lobby'` (live) or `'scheduled'`.
+5. Audit `exam.published`, `session.created`.
+6. Respond `{ session, joinUrl: APP_URL/j/<code>, qrSvg }`. The success state shows code, link (Copy) and QR.
+
+`POST /api/sessions/:id/duplicate` ("Run again") creates a new session from the latest version with the same settings.
+
+### Session state machine
+
+```
+live:       lobby ──start──▶ running ──pause──▶ paused ──resume──▶ running
+              │                 │                                    │
+              └──end────────────┴──────── end (teacher) / endsAt reached ──▶ ended
+
+scheduled:  scheduled ──(now ≥ opensAt)──▶ open ──(now ≥ closesAt or teacher ends)──▶ ended
+```
+
+- `scheduled → open` is **derived from time**, not a job: `effectiveState(session, now)` (pure, `packages/shared/src/session/state.ts`) is used by every read. A row's stored `state` is updated lazily on first access after the boundary and by the sweeper.
+- `ended` is final. The join code is released (the partial unique index stops covering it).
+- Every transition is a single `UPDATE … WHERE id = $1 AND state = $expected`, so double clicks and races can't apply a transition twice.
+
+### Join codes and links
+
+- 6 digits, displayed `482 913`, generated with `crypto.randomInt(0, 1_000_000)`, zero-padded, unique among non-ended sessions (retry on unique violation, max 10 tries). Codes `000000`, `123456` and repeated digits are skipped.
+- Links: `APP_URL/j/<code>` (prefills the join page). QR encodes that link (`qrcode` package server-side → SVG string; `qrcode.react` on the client for the projector).
+- Brute-force protection on `/api/student/join` and the code lookup: SECURITY.md › Guest access.
+
+---
+
+## Taking an exam (`modules/attempts`, `modules/student`)
+
+### Start
+
+- **Live:** students wait in the lobby (`/exam/[code]/lobby`). When the teacher presses **Start exam**, the server sets `session.startedAt = now`, `endsAt = now + timeLimitSec`, and creates attempts for every participant still present in one batch insert with `startedAt = now`, `deadlineAt = endsAt`. It broadcasts `session:started { endsAt, serverNow }` and each student loads their attempt. A student who joins after Start (if `allowLateJoin`) gets an attempt at join time with `deadlineAt = endsAt` (less time; the UI says so).
+- **Scheduled:** after the name step the student reads the instructions and presses **Start**. `POST /api/student/attempt/start` creates the attempt with `startedAt = now`, `deadlineAt = min(now + timeLimitSec, closesAt)`. If the window is closed: `EXAM_CLOSED`; not yet open: `EXAM_NOT_OPEN { opensAt }`.
+- Starting counts one attempt toward the teacher's monthly 1,000 (`usage_counters.attempts`). At 100% new **starts** are refused (`LIMIT_REACHED: attempts`) with a student-facing message, but attempts already running are never interrupted.
+
+### Randomization
+
+`buildAttemptOrder(version, settings, seed)` (pure, `packages/shared/src/exam/shuffle.ts`): Fisher–Yates with a seeded PRNG (`seed = attemptId`), so the order is reproducible in tests. Question order shuffles when `shuffleQuestions`; option order shuffles per MCQ when `shuffleOptions`. Stored on the attempt (`questionOrder`, `optionOrders`) at creation, never recomputed.
+
+### What the student receives
+
+`GET /api/student/attempt` → `{ attempt: { id, status, startedAt, deadlineAt, questionCount }, questions: StudentQuestion[], answers: { [questionId]: { response, clientSeq } }, flags: string[], serverNow, monitoring }`
+
+`StudentQuestion = { id, number, type, stem, points, options?: [{ id, text }] }` in the attempt's order. Built by `toStudentQuestion()` (`modules/student/student.serializer.ts`), which copies only those fields. **No `correct`, `matchRules`, `explanation` or `source`.** A unit test snapshots the serializer output and fails if a new field appears.
+
+### Autosave
+
+- Client: each change updates local state immediately, debounced 400 ms (`AUTOSAVE_DEBOUNCE_MS`), then emits `answer:save { attemptId, questionId, response, clientSeq, timeSpentMs }` over the socket with an ack. `clientSeq` is a per-attempt counter kept in `sessionStorage` + IndexedDB.
+- Server (`attempts.service.saveAnswer`): checks the attempt belongs to the socket's participant, `status = in_progress`, `now <= deadlineAt + graceSec` (else `DEADLINE_PASSED`), question is in the version, response shape matches the type; then the conditional upsert. Ack `{ savedAt, clientSeq }`. Stale seq → ack `{ ok: true, data: { stale: true } }` (not an error).
+- **Offline queue** (`apps/web/src/features/exam/offlineQueue.ts`): every unacked save goes into an IndexedDB store keyed by `(attemptId, questionId)` holding only the latest response. On reconnect the queue replays in `clientSeq` order before anything else. The header shows Saved / Saving… / "Offline · answers saved on this device". Target: p95 server ack < 1 s.
+- Flags ("flag for review") are local UI state stored in `sessionStorage` and sent with the submit summary; they don't affect grading.
+
+### Submit
+
+- **Student submit:** the review dialog lists unanswered and flagged questions. Confirm → client first flushes the queue, then `POST /api/student/attempt/submit { submitKey }` (REST, so it works even if the socket is struggling). `submitKey` is a UUID created once per attempt and stored in `sessionStorage`, so retries and double clicks send the same key.
+- **Server** (`attempts.service.finalize(attemptId, reason, submitKey?)`), one transaction:
+  1. `SELECT … FROM attempts WHERE id = $1 FOR UPDATE`.
+  2. Already `submitted`: return the stored result (idempotent; a different `submitKey` on a submitted attempt still returns the result, never an error).
+  3. Grade (below), write `answers.isCorrect/pointsAwarded`, `attempts.score/status='submitted'/submittedAt/submitReason/durationSec/submitKey`.
+  4. Audit `attempt.submitted` with reason.
+  5. After commit: emit `attempt:submitted` to the participant's sockets and a `roster:update` to the teacher.
+- Response `{ score, maxScore, percent }`. The result screen shows only that (decided).
+- **Auto-submit** uses the same `finalize` with `reason = time_up | teacher_ended | window_closed | violations`.
+
+---
+
+## The clock: the server owns time (`modules/clock`, `realtime/deadlineScheduler.ts`)
+
+- **Source of truth:** `attempts.deadlineAt` (both modes) and, in live mode, `exam_sessions.endsAt`. Clients never count down on their own authority.
+- **Client display** (`apps/web/src/features/exam/useServerClock.ts`): every payload with time carries `serverNow` (epoch ms). The hook keeps `offset = serverNow − Date.now()` (median of the last 3 samples, refreshed by a `clock:ping` every 60 s) and computes `left = deadlineAt − (Date.now() + offset)`, re-rendering on the second boundary with `setTimeout` (not animation frames, so background tabs keep time). Only the timer pill subscribes, so the question doesn't re-render every second.
+- **One-minute warning:** when `left` crosses 60 s, the client plays `one-minute.mp3` once (unless muted), turns the pill warning colour, shows a toast and announces it via `aria-live`. Audio is unlocked on the Start click. If the page loads with less than 60 s left, it warns immediately without sound.
+- **At zero:** the client stops accepting input, shows "Submitting your answers…", flushes the queue and calls submit. The server **does not depend on that call**: see auto-submit below. Saves arriving after `deadlineAt + graceSec` are refused.
+- **Pause (live only):** `session:pause` sets `pausedAt = now`, broadcasts `session:paused`. Clients freeze the display and block input ("Paused by your teacher"). Saves are refused while paused (`SESSION_PAUSED`). `session:resume` adds `d = now − pausedAt` to `endsAt`, to every open attempt's `deadlineAt` (one UPDATE), and to `pausedTotalSec`, then broadcasts `session:resumed { endsAt, serverNow }`.
+- **Auto-submit without the browser** (`DeadlineScheduler`, in-process, decided):
+  - **Exact timeouts:** one `setTimeout` per running live session for `endsAt` (re-armed on resume), and one per in-progress scheduled attempt for `deadlineAt + graceSec`. Node handles thousands of timers cheaply. Timeouts longer than 24 days are capped and re-armed.
+  - **Sweeper:** while at least one attempt is in progress (an in-memory counter, seeded at boot), every 15 s run `UPDATE … RETURNING` on `attempts WHERE status='in_progress' AND deadlineAt + grace < now()` and finalize each. When nothing is open, the sweeper stops, so Neon can sleep.
+  - **Lazy enforcement:** any request that touches an attempt whose deadline has passed finalizes it first.
+  - **Boot recovery:** on start, load open live sessions and in-progress attempts, re-arm timeouts, and finalize anything already overdue (catches up after a restart or a cold start).
+  - **Window close:** scheduled sessions get a timeout at `closesAt` that sets `state = 'ended'`, `endedReason = 'window_closed'`. Attempts already have `deadlineAt ≤ closesAt`, so the sweeper handles them.
+- **Per-session lock:** commands and timeouts for the same session run through `lib/keyedLock.ts` (in-memory mutex keyed by session id), so their load → save never interleave. DB conditions (`WHERE state = …`) are the second line of defence.
+
+## Grading (`packages/shared/src/grading/`, `modules/grading`)
+
+Pure functions with exhaustive unit tests, run on the server only against the attempt's frozen version:
+
+| Type | Correct when | Points |
+| --- | --- | --- |
+| MCQ (single answer) | `response.optionId === correct.optionId` | all or nothing |
+| True/False | `response.value === correct.value` | all or nothing |
+| Fill in the blank | `normalize(response.text)` equals `normalize(a)` for any accepted `a` | all or nothing |
+
+`normalize(s, rules)`: Unicode NFKC, trim, collapse internal whitespace to one space, lowercase unless `caseSensitive`, strip diacritics if `ignoreAccents` (default true), strip punctuation `.,;:!?'"()` if `ignorePunctuation`. Unanswered = 0. Score = sum of points; percent = round(score / maxScore × 100). No negative marking, no partial credit in v1.
+
+**Regrade:** if a teacher fixes an answer key, they publish a new version; past attempts keep their version and score. A per-session "Accept another answer for question N" regrade (adds an accepted alternative to that session's grading and re-scores) is a v1.1 candidate; nothing in the data model blocks it.
+
+**Manual override per answer:** in the v1 plan, but the teacher must not see per-question student answers (decided 2026-12-09), so there is no override UI in v1. See SPEC.md › Open questions.
+
+---
+
+## Live classroom (`modules/live`, `realtime/handlers/live.handlers.ts`)
+
+- **Teacher view** (`/sessions/[id]/live`) joins socket room `session:<id>:teacher` with `live:watch { sessionId }` (owner only). Ack carries a full snapshot: session, counts, roster rows, `serverNow`.
+- **Roster row:** `{ participantId, name, joinedAt, status: 'waiting'|'answering'|'submitted'|'disconnected', answered, total, flags: { count, last? } }`.
+- **Presence** (`realtime/presence.ts`, in memory): participant → set of socket ids + `lastSeenAt`. A participant is `disconnected` after 10 s with no socket. Rebuilt naturally after a restart as clients reconnect; persisted `participants.lastSeenAt` every 30 s while connected.
+- **Batching:** roster changes are collected per session and flushed as one `roster:update { rows: RosterRow[] }` (changed rows only) at most once per second. Counts (`joined`, `submitted`, `working`, `leftTab`) ride on the same message.
+- **Commands** (owner only, per-session lock): `session:start`, `session:pause`, `session:resume`, `session:end`. `session:end` finalizes every open attempt with `teacher_ended`, sets `ended`, releases the code, broadcasts `session:ended` to students (who see their score) and the teacher (who goes to results).
+- **Cap:** the 151st join gets `SESSION_FULL` ("This session is full"). Students who left still count (they hold an attempt).
+- Phone layout keeps only name, status and flag columns (DESIGN-NOTES §4.3).
+
+## Scheduled exams
+
+- Students can open the link any time. Before `opensAt`: "This exam hasn't opened yet" with the open time in the student's local zone. After `closesAt` or teacher end: "This exam is closed".
+- Teachers watch a scheduled session on the same live view (roster without Start/Pause; "End now" closes the window early).
+- When a scheduled session ends and `notifyResultsReady` is on, the teacher gets the "Results are ready" email.
+
+## Monitoring (proctoring) (`apps/web/src/features/exam/monitoring/`, `modules/integrity`)
+
+Browser signals only (decided). Levels per session:
+
+| Level | Client does | Server does |
+| --- | --- | --- |
+| Off | Nothing. No notice. | Nothing. |
+| Standard (default) | Shows "Monitored exam · tab changes are recorded" before Start and in the footer. Reports `visibilitychange` hidden/visible (with duration), window `blur`/`focus` (> 2 s), blocked `copy`/`cut`/`paste`/`contextmenu` inside the exam. | Stores `integrity_events`, increments `violationCount` for tab/blur/fullscreen events, detects **multiple devices** (two participant sockets from different `userAgent`/IP within the attempt) and logs `multiple_devices`. Pushes a roster flag. |
+| Strict | Standard, plus fullscreen required to start and to continue (`requestFullscreen` on Start; on exit, an overlay "Return to full screen to continue" blocks input and logs `fullscreen_exit`). Where the browser has no Fullscreen API (iOS Safari), shows a notice and logs `fullscreen_unsupported` once. | Standard, plus if `strictAutoSubmitAfter = N`, the Nth counted violation finalizes with reason `violations`. Only one active socket per attempt: a second connection disconnects the older one with `participant:replaced`. |
+
+Events go over the socket as `integrity:event { attemptId, type, at, durationMs? }` (rate limited, deduplicated within 1 s) and are queued offline like answers. Students are told what is monitored before they start. Reports say "Flags are signals, not proof."
+
+---
+
+## Import and OCR pipeline (`modules/imports`, `workers/import`)
+
+```
+Teacher browser                     API (Node)                                  Python child process
+  │ POST /api/imports/upload-url ─▶ checks limits, makes key, presigned PUT (5 min)
+  │ PUT file ─────────────────────────────────────────────────▶ R2 (private bucket)
+  │ POST /api/imports {key,name} ─▶ HEAD object: size ≤ 20 MB; download to /tmp;
+  │                                 magic bytes = %PDF or PK(docx with word/document.xml);
+  │                                 SHA-256; duplicate-file check; job status=queued;
+  │                                 jobRunner.wake()
+  │                                 ── spawn `python -m gradify_import --in /tmp/x --max-ocr-pages N` ─▶ extract, OCR, parse
+  │ ◀── socket import:progress ──── reads JSON lines from stdout (stage, progress)  ◀── {"stage":"ocr","page":2,"of":4}
+  │                                 final JSON → import_drafts rows; status=review ◀── {"drafts":[...]}
+  │ ◀── socket import:done ─────────
+  │ GET /api/imports/:id/drafts ───▶ drafts + signed page-image URLs (rendered on demand, see below)
+  │ PATCH draft / approve / remove ▶ approved drafts → questions (source=import)
+```
+
+- **Limits:** 20 MB per file, 50 OCR pages per month (`usage_counters.ocrPages`, counted per page actually OCR'd). A file needing more OCR pages than remain is processed up to the limit; remaining pages are listed as "Not read: monthly scan limit reached".
+- **Child process sandbox:** spawned with a clean env (no secrets, no `DATABASE_URL`), `cwd` = a fresh temp dir, `ulimit -v 300000` (≈ 300 MB) and `ulimit -t 240` via `prlimit` wrapper, wall-clock timeout 5 min, stdout capped at 5 MB. The Docker image runs the API as a non-root user. Temp files are deleted in `finally`.
+- **Extraction (Python):**
+  - PDF: PyMuPDF (`fitz`) text with positions per page. A page with < 20 characters of text is treated as scanned: rendered at 200 DPI to grayscale PNG, OCR'd with Tesseract (`pytesseract`, `--oem 1 --psm 6`, `eng`), **one page at a time**, image freed before the next.
+  - DOCX: `python-docx` paragraphs, numbering and tables; images inside DOCX are ignored in v1.
+- **Parsing** (`gradify_import/parse.py`, golden-file tested): splits on question numbering (`1.`, `1)`, `Q1`, `Question 1`), detects options (`A.`/`a)`/`(a)`/`i.`–`iv.` lines or inline), True/False patterns, blanks (`____`, `……`, `[blank]`), and an answer key section (`Answers`, `Answer key`, `1. B` lists) to fill `proposedCorrect`. Each draft gets `confidence` (0–1) and `flags`. **No correct answer is ever guessed**: without an answer key, `proposedCorrect` is null and the draft is flagged `no_answer`.
+- **Duplicates:** drafts whose normalized stem matches another draft or an existing question in the exam get `duplicate`.
+- **Review screen:** original page on the left (page images rendered by the worker on demand: `GET /api/imports/:id/pages/:n.png` spawns a quick render, caches the PNG in R2 under the job, signed URL 10 min), drafts on the right with flags, Edit / Remove, "Approve all remaining", "Add N questions to exam". Approving validates the draft like any question. Nothing is published by importing.
+- **Failure:** a crash, timeout or unreadable file sets `status = failed` with a teacher-readable `error` ("We couldn't read this file. Try exporting it again as PDF."). The job and drafts stay listed; nothing disappears. A failed job can be retried once.
+- **Original file privacy:** only the owner can get its signed URL; students never see it. Files are deleted from R2 30 days after the job finishes (lifecycle rule) or when the exam is deleted.
+
+## Results, analytics and exports (`modules/results`, `modules/analytics`, `modules/exports`)
+
+- `GET /api/sessions/:id/results` (owner) → summary stats (submitted, average, median, highest, average time), distribution in 10-point bins, per-question stats and the student list. Served from `session_stats` when the session has ended and the cache is fresh; computed live (cheap SQL aggregates) while running.
+- **Per question:** % correct (difficulty p), **discrimination** = upper-27% p minus lower-27% p (shown when ≥ 10 submissions), **most common wrong answer** (option text for MCQ/TF, most frequent normalized text for blanks), average time spent (`answers.timeSpentMs`). Aggregates only.
+- **Students tab and Submissions page:** one row per participant: name, score, monitoring flag count, and on the details pop-up: started, submitted, time taken, how it ended, rank, flags with times. `GET /api/sessions/:id/participants/:pid` returns those fields only. **No endpoint returns another person's per-question answers to a teacher in v1** (decided). A test asserts the response shape.
+- **Trends across attempts:** the Analytics index compares sessions of the same exam (average and median per session). Kept simple.
+- **Exports** (synchronous, streamed, rate limited 10 per minute per teacher, audited):
+  - `GET /api/sessions/:id/export.xlsx` (ExcelJS streaming writer): sheet "Students" (name, score, percent, started, submitted, time taken, how it ended, flags), sheet "Questions" (number, type, % correct, discrimination, most common wrong answer), sheet "Summary".
+  - `GET /api/sessions/:id/export.pdf` (pdfmake): summary, distribution chart (vector), question table, student table.
+  - `GET /api/exams/:id/paper.pdf?key=0|1`: the exam paper, and with `key=1` the answer key (owner only).
+  - Filenames: `<exam-title>-<date>-results.xlsx`, sanitised. Cells starting with `=`, `+`, `-`, `@` are prefixed with `'` (CSV/formula injection).
+
+## Free-plan limits and usage (`modules/limits`)
+
+Limits live in `packages/shared/src/plans.ts` so Pro is a config change plus billing:
+
+```ts
+export const PLANS = {
+  free: { examsPublishedPerMonth: 20, studentsPerSession: 150, attemptsPerMonth: 1000,
+          ocrPagesPerMonth: 50, uploadMaxBytes: 20 * 1024 * 1024, questionsPerExam: 200,
+          storageBytes: 500 * 1024 * 1024, resultHistoryMonths: 12 },
+} as const;
+```
+
+- `LimitsService.check(userId, key, amount)` reads `usage_counters` for the current UTC month; `consume()` increments inside the caller's transaction. Periods reset on the 1st of each month (UTC).
+- Warning at 80% (dashboard meter turns amber; optional email once per period), soft block at 100% on **new** actions only. A running exam is never interrupted by a limit.
+- The sidebar meter shows the most-used limit as a percentage ("41% · 412 of 1,000 attempts this month"). Settings › Plan and usage lists all of them.
+- Result history older than 12 months is deleted by a monthly cleanup (runs on first wake after the 1st).
+
+## Audit log (`modules/audit`)
+
+`AuditService.record(tx, { actorType, actorId, action, targetType, targetId, metadata })` inside the same transaction as the action. Actions: `auth.signin`, `auth.signin_failed`, `auth.password_reset`, `auth.signout_all`, `exam.published`, `exam.deleted`, `session.created`, `session.started`, `session.paused`, `session.resumed`, `session.ended`, `participant.rejoin_allowed`, `attempt.submitted`, `results.exported`, `account.deleted`. No viewer in the v1 UI; queryable by the operator. Retained 12 months.
+
+---
+
+## Background work (`modules/jobs`)
+
+No Redis queue on the free tier (Upstash's 500K commands a month would be eaten by BullMQ's polling). Decided:
+
+| Work | How it runs |
+| --- | --- |
+| Auto-submit at deadlines, window close | `DeadlineScheduler` (The clock) |
+| Import jobs | `JobRunner`: `import_jobs` is the queue. `wake()` on enqueue and at boot claims the oldest `queued` job with `UPDATE … SET status='processing' WHERE id = (SELECT id … FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`. Concurrency 1 (memory). Jobs stuck in `processing` for > 10 min at boot are re-queued once, then failed. No polling when the queue is empty. |
+| Emails | Sent inline after the transaction commits (`EmailService.send`, 3 retries with backoff, failures logged to Sentry). Not critical-path. |
+| Cleanups (expired refresh tokens, email codes, old exports, history > 12 months) | `MaintenanceService` runs once on boot and then every 6 h **only while the process is awake**. Each is a single bounded `DELETE … WHERE … LIMIT 1000`. |
+| Nightly backup | GitHub Actions scheduled workflow at 02:00 UTC: `pg_dump` (Neon direct URL) → gzip → age-encrypt → R2 `gradify-backups/YYYY/MM/DD.sql.gz.age`, keep 30 days. Monthly restore drill into a Neon branch. |
+
+`JobRunner` and `DeadlineScheduler` sit behind interfaces (`JobQueue`, `Scheduler`) so BullMQ on a paid Redis can replace them when Gradify scales out.
+
+## Email (`modules/email`)
+
+Resend HTTPS API (Render blocks SMTP). From `no-reply@<domain>` once a domain exists (Resend's onboarding domain before that). Templates in `apps/api/src/modules/email/templates/*.tsx` (React Email), plain-text alternative always included:
+
+| Template | Trigger |
+| --- | --- |
+| `verify-email` | Sign-up, resend. 6-digit code. |
+| `reset-password` | Forgot password. Link, 30 min. |
+| `results-ready` | Scheduled session ended, `notifyResultsReady`. |
+| `import-finished` | Import reached `review` or `failed`, `notifyImportFinished`. |
+| `usage-warning` | First time a limit passes 80% in a period, `notifyUsage80`. |
+
+## File storage (`lib/storage`)
+
+- Buckets: `gradify-uploads` (imports, page images, avatars), `gradify-backups`. Both private, no public access, CORS on uploads allows `PUT` from `APP_ORIGIN` only.
+- Keys: `imports/<userId>/<jobId>/original.<ext>`, `imports/<userId>/<jobId>/pages/<n>.png`, `avatars/<userId>/<uuid>.webp`. Never user-supplied names in keys.
+- Presigned PUT: 5 min, signed `Content-Type` and `Content-Length`. The API re-checks size and magic bytes after upload and deletes anything that fails.
+- Downloads: presigned GET, 10 min, `Content-Disposition: attachment` for originals.
+- `storageBytes` usage updated on upload and delete.
+
+---
+
+## Web client (`apps/web`)
+
+- **Rendering:** public pages (`/`, legal pages) are static (SSG). Auth, teacher and student pages are client components inside server layouts; data comes from the API via TanStack Query. No server-side data fetching with user credentials in v1 (keeps auth in one place).
+- **Route groups:** `(public)`, `(auth)`, `(teacher)` (app shell + `RequireTeacher`), `(student)` (no shell, minimal JS). Routes are listed in DESIGN-NOTES §2.
+- **Student bundle budget:** `/join`, `/exam/*` under 120 KB gzipped JS on first load (no charting, no shadcn components they don't use, `next/dynamic` for dialogs). Tested in CI with `@next/bundle-analyzer` output check. Works on slow 3G and cheap Android phones.
+- **API client** (`lib/api.ts`): typed `fetch` wrapper, parses `{ error }`, throws `ApiError(code, message)`, refreshes once on 401. Response bodies are validated with the shared zod schemas in development only.
+- **Socket client** (`lib/socket.ts`): one socket per tab, created after auth or join; reconnection with backoff (max 10 s); exposes `emitWithAck(event, payload, timeoutMs = 8000)`. A `ConnectionBanner` shows "Connection lost, reconnecting…" after 3 s disconnected (DESIGN-NOTES errors · Offline).
+- **Exam feature** (`features/exam/`): `useAttempt` (load + cache), `useAnswer` (local state + debounce + queue), `offlineQueue.ts` (IndexedDB via `idb-keyval`), `useServerClock`, `TimerPill`, `Navigator`, `monitoring/` (listeners per level), `SubmitDialog`. Keyboard: arrow keys move between options, `N`/`P` next/previous, `F` flag.
+- **Forms:** `react-hook-form` + `@hookform/resolvers/zod` using the shared schemas, so client and server validate identically.
+- **Theme:** `next-themes`, storage key `gr-theme` (DESIGN-NOTES §9).
+- **Sound:** `lib/sound.ts` preloads `one-minute.mp3` on the Start click.
+- **Errors:** route `error.tsx` boundaries ("Something went wrong" + Reload), `not-found.tsx` (404 screen). Sentry on the web reports uncaught errors only, strips query strings and hash (reset tokens travel there).
+- **Config:** `APP_NAME`, `APP_URL`, `NEXT_PUBLIC_SOCKET_URL`, `NEXT_PUBLIC_SENTRY_DSN` from `src/config.ts` (validated with zod at build).
+
+## API module map (`apps/api/src/modules`)
+
+| Module | Owns | Main routes |
+| --- | --- | --- |
+| `health` | Liveness | `GET /api/health` |
+| `auth` | Sign up/in/out, tokens, Google, verification, reset | `/api/auth/*` |
+| `users` | Profile, settings, notification prefs, avatar, deletion | `/api/users/me` |
+| `exams` | Drafts, duplicate, delete, validation, versions | `/api/exams`, `/api/exams/:id` |
+| `questions` | Question CRUD, reorder | `/api/exams/:id/questions` |
+| `imports` | Upload URLs, jobs, drafts, approve | `/api/imports/*` |
+| `sessions` | Publish, run again, list, end, rejoin permission | `/api/exams/:id/publish`, `/api/sessions/*` |
+| `student` | Join, token, attempt read/start/submit | `/api/student/*` |
+| `attempts` | Save, finalize, grading orchestration | (socket + student routes) |
+| `live` | Teacher live view snapshot and commands | (socket) + `GET /api/sessions/:id/live` |
+| `integrity` | Monitoring events and reports | (socket) |
+| `results`, `analytics`, `exports` | Results pages and files | `/api/sessions/:id/results`, `/export.*` |
+| `limits` | Plans, usage, meter | `GET /api/users/me/usage` |
+| `audit` | Audit records | — |
+| `email` | Templates and sending | — |
+| `jobs` | Job runner, maintenance | — |
+
+Each module folder holds `*.module.ts`, `*.controller.ts`, `*.service.ts`, `*.serializer.ts`, `*.service.spec.ts`, `*.e2e-spec.ts`.
+
+## Errors
+
+Every REST error and every failed ack uses `{ code, message, details? }`. Codes are a string union in `packages/shared/src/errors.ts`; messages are safe to show. Unknown errors become `INTERNAL_ERROR` ("Something went wrong.") and are logged with the request id.
+
+Common codes: `VALIDATION_ERROR`, `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `FORBIDDEN`, `NOT_FOUND`, `RATE_LIMITED`, `INTERNAL_ERROR`, `EMAIL_TAKEN`, `INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `EMAIL_NOT_VERIFIED`, `CODE_INVALID`, `CODE_EXPIRED`, `RESET_TOKEN_INVALID`, `EXAM_INVALID`, `LIMIT_REACHED`, `CODE_NOT_FOUND`, `EXAM_NOT_OPEN`, `EXAM_CLOSED`, `SESSION_FULL`, `NAME_TAKEN`, `SESSION_PAUSED`, `DEADLINE_PASSED`, `ATTEMPT_SUBMITTED`, `INVALID_TRANSITION`, `IMPORT_FILE_INVALID`, `IMPORT_FAILED`.
+
+## Configuration (`apps/api/src/config/env.ts`)
+
+`process.env` is read only here, validated with zod at boot; the process exits with a clear message if anything is missing. Production refuses example secrets and non-https origins. `.env.example` documents every variable.
+
+| Variable | Example / default | Notes |
+| --- | --- | --- |
+| `NODE_ENV` | `production` | |
+| `PORT` | `10000` (Render sets it) | |
+| `APP_NAME` | `Gradify` | Working name, one place (decided) |
+| `APP_URL` / `APP_ORIGIN` | `https://gradify.vercel.app` | Links in emails, CORS, cookies |
+| `TRUST_PROXY_HOPS` | `2` | Vercel + Render proxies |
+| `DATABASE_URL` | Neon pooled URL `?sslmode=require&pgbouncer=true&connection_limit=5` | Runtime |
+| `DIRECT_DATABASE_URL` | Neon direct URL | Migrations, backups |
+| `REDIS_URL` | `rediss://…upstash.io:6379` | Optional; memory fallback |
+| `JWT_SECRET` | 64+ random bytes | Teacher and student access tokens (different `typ`) |
+| `ACCESS_TOKEN_TTL_SECONDS` | `900` | |
+| `REFRESH_TOKEN_TTL_DAYS` | `30` | |
+| `IP_HASH_SECRET` | 32+ random bytes | HMAC for `participants.ipHash` |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | | |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_UPLOADS` | | Least-privilege token, uploads bucket only |
+| `RESEND_API_KEY`, `EMAIL_FROM` | | |
+| `SENTRY_DSN` | | Off when unset |
+| `IMPORT_PYTHON_BIN` | `/opt/venv/bin/python` | |
+| `IMPORT_MAX_MEMORY_KB` | `300000` | |
+| `LOG_LEVEL` | `info` | |
+
+Web (`apps/web`, Vercel): `API_ORIGIN` (server-only, used by `rewrites()`), `NEXT_PUBLIC_SOCKET_URL`, `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_APP_NAME`, `NEXT_PUBLIC_SENTRY_DSN`.
+
+---
+
+## Operations: health, logs, errors, shutdown
+
+- **Health:** `GET /api/health` answers `200 { ok: true, release, uptimeSec, db: 'up'|'down'|'unknown' }` from **in-process state only** (last DB result seen by the app). It never queries Postgres, so the keep-awake ping and Render's health check don't keep Neon awake. `GET /api/health/ready` (not pinged on a schedule) runs `SELECT 1` and is used by the deploy workflow once after a deploy. During shutdown both answer 503.
+- **Logs:** `nestjs-pino`, JSON in production, pretty in dev. Every line has `service`, `env`, `release` (`RENDER_GIT_COMMIT`), `reqId`. `Authorization`, `Cookie`, `Set-Cookie`, `password`, `token`, `code` and `response` (student answers) fields are redacted. Student names are not logged; participant ids are.
+- **Errors:** Sentry (`@sentry/nestjs`), off without `SENTRY_DSN`. Reports 5xx, socket `INTERNAL_ERROR`, job failures, unhandled rejections. `sendDefaultPii: false`; events are scrubbed to method, route template and user/participant id.
+- **Process:** unhandled rejection → logged, keep running; uncaught exception → log fatal, exit 1, Render restarts. Boot recovery (The clock) makes a restart safe mid-exam.
+- **Graceful shutdown** on SIGTERM: health → 503; stop accepting sockets; stop the scheduler and job runner (an in-flight import is marked `queued` again); emit `server:restarting` so clients show "Reconnecting…" without alarm; close Socket.IO and HTTP; disconnect Prisma; flush Sentry (2 s) and logs; exit. Hard stop after 10 s (Render waits 30 s).
+- **Deploys:** GitHub Actions on `main`: CI green → Render deploy hook → wait for `/api/health` with the new `release` → `/api/health/ready` → Vercel deploys the web app from the same commit. Never deploy while a session is `running` (the workflow checks `GET /api/internal/active-sessions` with a deploy token and waits or fails). A full step-by-step `docs/DEPLOY.md` is written in milestone 7.
+- **Docker image** (`apps/api/Dockerfile`, multi-stage): `node:22-bookworm-slim` + `tesseract-ocr tesseract-ocr-eng` + Python venv with `pymupdf python-docx pytesseract pillow`; pnpm deploy of the API only; runs as user `app`; `CMD ["sh", "-c", "pnpm prisma migrate deploy && node --enable-source-maps dist/main.js"]`. Image target < 700 MB.
+
+## Testing
+
+| Layer | Covers | Tools |
+| --- | --- | --- |
+| Unit (shared + api) | Grading and normalization, shuffle reproducibility, `validateExam`, `effectiveState`, deadline maths incl. pause/resume, limits, serializers (no answer-key fields), name normalization | Vitest (shared), Jest (NestJS) |
+| Integration (api) | Every REST route against real Postgres (Testcontainers) with ownership checks (teacher A can't touch teacher B's anything, student X can't read student Y), publish → join → save → submit → results, idempotent submit races (20 parallel submits → one result), stale `clientSeq`, saves after deadline, pause/resume deadlines, boot recovery auto-submit | Jest + Testcontainers + supertest + socket.io-client |
+| Import accuracy | 50+ real papers (start with the lecturers' own) with expected drafts; accuracy tracked per run | pytest golden files |
+| End-to-end | Teacher sign-up → build → publish; student join on a 390 px viewport → answer → refresh mid-exam → go offline and back → auto-submit at zero; live start/pause/end; import review | Playwright (Chromium + WebKit mobile) |
+| Load | 150 students joining one live session within 60 s, autosave bursts every 2 s, all submitting at once; must hold p95 ack < 1 s inside 512 MB | k6 (websocket + http) against a staging Render service |
+| Security | Authorization matrix per endpoint, Semgrep, `pnpm audit`, OWASP ZAP baseline on staging | See SECURITY.md |
+| Accessibility | axe-core on student pages and main teacher pages, keyboard-only exam run | @axe-core/playwright |
+
+Coverage gate on `packages/shared/src/{grading,exam,session}` and `apps/api/src/modules/{attempts,student,sessions,grading}`: 95% lines, 85% branches. CI runs lint, typecheck, unit, integration, the e2e smoke set and the bundle-size check on every PR.
+
+## Scaling path (after the free launch)
+
+1. Move the API to a paid instance (Render Starter or a $5–20 VPS) → no cold starts, more memory; Vercel Pro before charging.
+2. Paid Redis → BullMQ for imports, `@socket.io/redis-adapter`, 2+ API instances behind sticky sessions.
+3. Split the import worker into its own service with ClamAV scanning.
+4. Neon Launch plan (always-on compute, 7-day PITR).
+5. Optional cloud OCR (Google Document AI) behind the same worker interface for better accuracy.

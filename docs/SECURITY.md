@@ -1,0 +1,206 @@
+# Gradify security
+
+The security rules Gradify is built to, mapped to the code that enforces them. Baseline: **OWASP ASVS 4.0.3 Level 2** from milestone 1. Product rules are in `docs/SPEC.md`, the design in `docs/ARCHITECTURE.md`, socket permissions and limits in `docs/SOCKET-EVENTS.md`. Update this file in the same change as any security-relevant code.
+
+Milestone 7 ends with a full security pass written up at the bottom of this file (in the same format as the checklist: what was checked, what was fixed, `/security-review` result, accepted risks).
+
+## What we protect, and from whom
+
+| Asset | Why it matters | Main threats |
+| --- | --- | --- |
+| Answer keys (correct answers, accepted alternatives, explanations) | A leak ruins an exam | Student reading API responses or JS bundles; teacher-to-teacher IDOR; caching |
+| Students' answers and scores | Grades must be right and survive disputes | Lost writes, double submits, tampering with time, another student resuming your attempt |
+| Exam timing | Fairness | Client clock changes, offline tricks, pausing the tab |
+| Teacher accounts | Access to all their exams and results | Credential stuffing, phishing, session theft, password reset abuse |
+| Student personal data (a name, monitoring events) | Students may be minors; GDPR-style expectations | Over-collection, leaks through logs, exports or errors |
+| The free service itself | No budget for abuse | Spam sign-ups, join-code guessing, malicious uploads, OCR/storage abuse, DoS on a 512 MB instance |
+
+Attackers we design for: a curious or motivated **student** with dev tools; a **teacher** trying to see another teacher's data; an **anonymous internet user** guessing codes, stuffing credentials or uploading bad files. Out of scope for v1: a student using a second device or another person to cheat (monitoring is honest about this), a compromised hosting provider.
+
+## Deployment model
+
+```
+REST:      browser ──https──▶ Vercel (Next.js + rewrite /api/*) ──https──▶ Render proxy ──▶ NestJS
+Socket.IO: browser ──wss──────────────────────────────────────────────────▶ Render proxy ──▶ Socket.IO
+Uploads:   browser ──https PUT (presigned, 5 min)──▶ Cloudflare R2 (private)
+```
+
+- **REST goes through Vercel's `/api/*` rewrite**, so for the browser the API is same-origin.
+  - Cookies are first-party: `gr_refresh` (`HttpOnly; Secure; SameSite=Lax; Path=/api/auth`), `gr_pt_<sessionId>` (`HttpOnly; Secure; SameSite=Lax; Path=/api/student`). A cross-site page can't make the browser send them on a POST, and every state-changing endpoint also requires the `Authorization: Bearer` access token, which a cross-site page can't read. So no CSRF token is needed; the `Origin` header is still checked against `APP_ORIGIN` on every non-GET request as defence in depth.
+  - CORS allows only `APP_ORIGIN`, with credentials.
+- **Socket.IO connects straight to Render** (Vercel can't proxy WebSockets). The only credential is the access token in the handshake, never a cookie, so cross-site WebSocket hijacking has nothing to ride on. Socket.IO CORS allows only `APP_ORIGIN`.
+- **Direct requests to the Render URL** (bypassing Vercel) get the same checks. Cookies aren't sent there (different site), so only bearer tokens work.
+
+## Controls by area
+
+### Authentication (ASVS V2, V3)
+
+| Control | Where |
+| --- | --- |
+| Argon2id password hashing (`m=19456 KiB, t=2, p=1`), unique salt | `modules/auth/password.ts` |
+| Password length 10–128, checked against a bundled top-100k breached list, no composition rules, paste allowed | `packages/shared/src/schemas/auth.ts`, `modules/auth/breached.ts` |
+| Email verification (6-digit code, hashed, 15 min, 5 tries, 60 s resend cooldown) before any exam action (`VerifiedEmailGuard`) | `modules/auth/verify.*` |
+| Same error for unknown email, wrong password and Google-only accounts (`INVALID_CREDENTIALS`); forgot-password always 204 | `modules/auth/auth.service.ts` |
+| Account lockout: 5 failed sign-ins per account per 15 min → 15 min lock; per-IP limits on top (see Rate limits) | `modules/auth/lockout.ts` (Redis) |
+| Access JWT: HS256 only (algorithm pinned), 15 min, `typ` claim separates teacher and student tokens, `sv` claim checked against `users.sessionVersion` | `modules/auth/tokens.ts`, `realtime/socketAuth.ts` |
+| Access token kept in memory only on the web (never localStorage) | `apps/web/src/lib/auth/` |
+| Refresh token: 32 random bytes, stored as SHA-256, rotated on every use, reuse revokes the family, 30 days persistent / 12 h otherwise | `modules/auth/refresh.ts` |
+| Password reset: 32-byte token in the URL **fragment** (`#token=`, never sent to servers or logged), stored hashed, 30 min, single use; on reset all sessions end | `modules/auth/reset.ts` |
+| Google: authorization code + PKCE + `state`; ID token checked for `iss`, `aud`, `exp`, `email_verified`; links only to a matching **verified** email | `modules/auth/google/` |
+| Sign out of all devices; session ends on password change/reset and account deletion | `users.sessionVersion` |
+| Optional TOTP 2FA for teachers | Milestone 7 if time allows (SPEC › Open questions) |
+
+### Student (guest) access
+
+| Control | Where |
+| --- | --- |
+| Participant token: 32 random bytes, stored hashed, cookie scoped to `/api/student`, valid until session close + 24 h | `modules/student/student.service.ts` |
+| Student JWT bound to one participant and one session (`sub`, `sid`); refused once the participant is replaced | `realtime/socketAuth.ts`, `StudentGuard` |
+| Name uniqueness per session (normalized) so typing someone else's name can't resume their attempt; other-device resume only after the teacher allows it for 10 min | `participants.nameKey`, `rejoinAllowedUntil` |
+| Join codes: 6 digits from `crypto.randomInt`, valid only while the session isn't ended, trivial codes skipped | `lib/ids.ts` |
+| Code guessing: per-IP limit on `/api/student/join` and code lookups (10/min, 50/hour), global anomaly limit (more than 200 wrong codes/min across all IPs → CAPTCHA required on join for 15 min, Cloudflare Turnstile), same response time for wrong and right codes | `modules/student/join.guard.ts` |
+| 150-student cap enforced in the join transaction (`SELECT … FOR UPDATE` on the session row) | `modules/student` |
+
+### Authorization (ASVS V4)
+
+- **Ownership in the query:** every teacher read/write filters `where: { id, ownerId: user.id }` (or joins through an owned parent). A miss is `404 NOT_FOUND`, never `403`. There is no "admin" role in v1.
+- **Student scope:** student endpoints and socket handlers take the participant and session **from the token only**, never from the payload, and every query filters by them.
+- **Socket permissions** are checked from the database on every command (owner of the session, owner of the attempt), never cached from the handshake.
+- **Teachers never receive per-question student answers** (decided). No endpoint, export or socket event returns `answers.response` to a teacher. Analytics return aggregates only.
+- **Authorization matrix test:** `apps/api/test/authz.e2e-spec.ts` creates teacher A, teacher B, student X (session of A) and student Y, then calls **every** route and socket event as each identity and asserts the expected 200/404/401. A new route without a matrix entry fails CI.
+- Verified email required for exam, import, session and export routes.
+
+### Answer secrecy and exam integrity
+
+| Control | Where |
+| --- | --- |
+| Student question payload built by one serializer copying `id, number, type, stem, points, options` only; snapshot test fails if a field is added | `modules/student/student.serializer.ts` |
+| Grading runs only on the server against the frozen version | `modules/grading` |
+| Option ids are opaque (`o1`…), not the correct index; shuffled per attempt | `packages/shared/src/exam/shuffle.ts` |
+| Student pages and API responses: `Cache-Control: no-store`; no answer data in URLs | `common/interceptors/noStore.ts` |
+| Exam paper / answer key PDFs: owner only, audited | `modules/exports` |
+| Server-authoritative deadlines; saves after `deadlineAt + graceSec` refused; pause handled server-side | `modules/attempts`, `realtime/deadlineScheduler.ts` |
+| Idempotent submit (`submitKey`, row lock); autosave guarded by `clientSeq` | `attempts.service.finalize`, `saveAnswer` |
+| Immutable versions and append-only audit log enforced by DB triggers | `prisma/migrations/0002_append_only.sql` |
+| Monitoring is evidence, not a verdict; students are told what's monitored before starting | `features/exam/monitoring`, copy in DESIGN-NOTES |
+
+### Input validation and output encoding (ASVS V5)
+
+- Every REST body, query and param, and every socket payload, is validated with the shared **strict** zod schema (unknown keys rejected, lengths and enums bounded) before any handler runs.
+- Prisma parameterises all queries. Raw SQL (`$queryRaw`) is allowed only with tagged templates, never string concatenation; Semgrep rule enforces it.
+- Rich text: question stems allow a small Markdown subset (bold, italic, code, line breaks). Rendered with `react-markdown` + `rehype-sanitize`, no raw HTML, no images or links in v1. Nothing uses `dangerouslySetInnerHTML`.
+- Names (teacher, student, exam titles) render as React text. Excel exports prefix cells starting with `= + - @` with `'`. PDF exports draw text, never HTML.
+- Open redirects: `next=` parameters go through `safeNextPath` (relative paths only, no `//`, no `\`, no control characters).
+
+### File uploads and the import worker (ASVS V12)
+
+| Control | Where |
+| --- | --- |
+| Presigned PUT only (5 min), signed content type and length, keys generated by the server, private bucket | `lib/storage/presign.ts` |
+| After upload: size ≤ 20 MB re-checked with HEAD; magic bytes (`%PDF-`, or ZIP with `word/document.xml` and no macros `vbaProject.bin`); otherwise deleted with `IMPORT_FILE_INVALID` | `modules/imports/inspect.ts` |
+| DOCX zip-bomb guard: total uncompressed size ≤ 100 MB, ≤ 1,000 entries | `modules/imports/inspect.ts` |
+| Processing in a child process with a clean environment (no secrets, no DB URL), non-root user, memory/CPU limits (`prlimit`), 5 min wall clock, temp dir deleted afterwards, stdout size cap; output validated with zod before it touches the DB | `lib/importProcess.ts` |
+| PDF JavaScript, embedded files and links are never executed or followed (PyMuPDF text/image extraction only) | `workers/import` |
+| Originals only downloadable by their owner via 10-min signed URLs with `Content-Disposition: attachment`; deleted 30 days after the job | `modules/imports`, R2 lifecycle |
+| Monthly OCR and storage caps | `modules/limits` |
+| Malware scanning (ClamAV) | **Not on the free tier** (needs ~1 GB RAM). See Accepted risks |
+
+### Transport, headers and browser hardening (ASVS V9, V14)
+
+- HTTPS only. HSTS `max-age=63072000; includeSubDomains` (preload once a real domain is used).
+- Web (`next.config.ts` headers): **CSP** `default-src 'self'; script-src 'self' 'nonce-…'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.r2.cloudflarestorage.com; font-src 'self'; connect-src 'self' <SOCKET_URL> wss://<socket-host> https://*.r2.cloudflarestorage.com https://*.ingest.sentry.io; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=(), fullscreen=(self)`. Fonts are self-hosted by `next/font`, so no Google Fonts origin.
+- API: `helmet` defaults, `x-powered-by` off, JSON only, body limit 256 kB.
+- Cookies: `__Host-` prefix where the path allows (`__Host-gr_si`); others `Secure; HttpOnly; SameSite=Lax`.
+
+### Rate limits
+
+REST limits use a sliding window in Upstash Redis keyed by IP (from `TRUST_PROXY_HOPS`) and, where noted, by account; memory fallback in dev. Socket limits are in `docs/SOCKET-EVENTS.md`.
+
+| Endpoint | Limit |
+| --- | --- |
+| Global per IP (everything) | 300 / min |
+| `POST /api/auth/signup` | 5 / hour / IP |
+| `POST /api/auth/signin` | 10 / min / IP, plus account lockout (5 failures / 15 min) |
+| `POST /api/auth/password/forgot` | 5 / hour / IP, 3 / hour / email |
+| `POST /api/auth/verify-email[/resend]` | 10 / 15 min / account; resend 60 s cooldown |
+| `POST /api/student/join`, code lookup | 10 / min and 50 / hour / IP; global wrong-code anomaly → Turnstile |
+| `POST /api/student/attempt/submit` | 10 / min / participant (idempotent anyway) |
+| `POST /api/imports/upload-url`, `POST /api/imports` | 10 / hour / teacher |
+| Exports | 10 / min / teacher |
+| Publish | 30 / hour / teacher |
+
+Upstash budget: about 2 commands per limited request. Autosave and other socket traffic never touch Redis, so 500K commands a month covers hundreds of sessions.
+
+### Privacy and data protection (ASVS V8)
+
+- Collect the minimum. Students: a display name, monitoring events (if on), a hashed IP (HMAC) and a short user-agent string for abuse detection only. No tracking, no analytics cookies, no ads.
+- Teachers: name, email, optional title/school/photo.
+- Logs redact `Authorization`, `Cookie`, `Set-Cookie`, `password`, `token`, `code`, answer `response` fields, and never include student names (participant ids only). Sentry has `sendDefaultPii: false` and scrubs query strings and URL fragments.
+- Retention: attempts and results 12 months (free), import originals 30 days, refresh tokens deleted on expiry, audit logs 12 months.
+- Account deletion deletes everything the teacher owns, including students' attempts in their sessions and files in R2.
+- Privacy policy and terms (milestone 7) written for GDPR-style expectations and for the possibility that students are minors.
+- Results history export for teachers = the Excel export.
+
+### Logging, monitoring and audit (ASVS V7)
+
+- Append-only `audit_logs` for sign-ins (and failures), password resets, publishing, session start/pause/end, rejoin permissions, submits, exports, account deletion.
+- Sentry alerts on new error types; UptimeRobot alerts when `/api/health` fails.
+- Security events (lockouts, refresh-token reuse, join anomaly trigger) are logged at `warn` with a `security: true` field.
+
+### Secrets and supply chain (ASVS V10, V14)
+
+- Secrets only in env vars (Render, Vercel, GitHub environments), read only in `config/env.ts`; production refuses example values and non-https origins. `.env` is gitignored; GitHub secret scanning and push protection on.
+- Least-privilege credentials: R2 token scoped to the uploads bucket (a separate write-only token for backups); Neon role for the app without superuser; Resend key with sending only.
+- Dependencies pinned with `pnpm-lock.yaml` and `uv.lock`/`requirements.txt` hashes; Dependabot weekly; `pnpm audit --prod` and `pip-audit` in CI (high/critical fails the build).
+- CI runs Semgrep (`p/owasp-top-ten`, `p/typescript`, `p/nestjs` and custom rules: no `$queryRawUnsafe`, no `dangerouslySetInnerHTML`, no `process.env` outside config).
+- Docker image: slim base, non-root user, no build tools in the final stage.
+
+### Availability and abuse on the free tier
+
+- Cloudflare in front once a domain is bought (DNS, WAF managed rules, bot fight mode).
+- Body and payload limits (256 kB REST, 64 KB socket), max sockets per identity, per-event rate limits.
+- Import concurrency 1 and OCR page caps protect memory; exports are streamed.
+- A running exam never fails because of a usage limit.
+- Nightly encrypted backups to R2, monthly restore drill; Neon's 6 h restore window covers mistakes in between.
+
+## Checklist (fill in during the milestone 7 pass)
+
+| Area | Status | Where / notes |
+| --- | --- | --- |
+| Every REST body, query and param validated with strict zod | ☐ | |
+| Every socket payload validated before the handler | ☐ | |
+| Auth guard on every non-public route; verified-email guard on exam routes | ☐ | |
+| Authorization matrix test covers every route and socket event | ☐ | |
+| Student payloads contain no answer-key fields (serializer snapshot) | ☐ | |
+| Teachers can't fetch per-question student answers anywhere | ☐ | |
+| Deadlines enforced server-side incl. pause/resume and restarts | ☐ | |
+| Idempotent submit under concurrent requests | ☐ | |
+| Refresh rotation + reuse detection | ☐ | |
+| Lockout and rate limits (auth, join, imports, exports) | ☐ | |
+| Join-code brute-force protection + Turnstile fallback | ☐ | |
+| Upload checks (size, magic bytes, zip limits) and sandboxed worker | ☐ | |
+| CSP, HSTS and other headers on web and API | ☐ | |
+| CORS and Origin checks | ☐ | |
+| Logs and Sentry free of secrets and student names | ☐ | |
+| Secrets only from env; production refuses example values | ☐ | |
+| Dependency audit clean (or accepted below) | ☐ | |
+| `/security-review` run over the whole branch; findings fixed | ☐ | |
+| OWASP ZAP baseline scan on staging | ☐ | |
+| Backup restore drill done | ☐ | |
+| External penetration test before public launch (not before the lecturer pilot) | ☐ | |
+
+## Accepted risks (v1, free tier)
+
+| Risk | Why accepted | Mitigation / when it changes |
+| --- | --- | --- |
+| No malware scanning of uploads | ClamAV doesn't fit in 512 MB | Files are never served to students or executed; parsed in a sandboxed child process; only the owner can download their own file. Add ClamAV when the worker moves to its own paid service. |
+| A student can use a second device, a phone or another person | Browser monitoring can't see outside the tab | Stated honestly in the product ("Flags are signals, not proof"). Webcam/AI proctoring is a Pro idea. |
+| Fullscreen can't be enforced on iOS Safari | No Fullscreen API for pages | Logged as `fullscreen_unsupported`; teacher sees it. |
+| In-memory socket rate limits and presence reset on restart | Single instance, free tier | Restarts are rare; DB holds all exam state. Moves to Redis with scale-out. |
+| Render cold start (~1 min) if the keep-awake ping fails | Free tier | Teachers open the app 2 minutes early; UptimeRobot alert. |
+| 6-digit join codes are guessable in principle | Short codes are the product (typed on phones) | Rate limits, anomaly CAPTCHA, codes die when sessions end, name step + teacher sees every joiner in the roster. |
+| No 2FA at launch | Not in the designs yet | Strong password rules, lockout, Google sign-in available; TOTP planned. |
+
+## Security pass results
+
+_Written at the end of milestone 7: date, scope, method, findings fixed, `/security-review` output summary, dependency audit, remaining accepted risks._

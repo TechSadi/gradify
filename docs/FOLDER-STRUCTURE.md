@@ -1,0 +1,182 @@
+# Gradify folder structure
+
+The target layout of the repo. Claude Code builds it in milestone 0 (setup); most folders stay empty until the milestone that fills them. Keep this file up to date in the same change as the structure. How the pieces talk to each other is in `docs/ARCHITECTURE.md`.
+
+```text
+gradify/
+├── CLAUDE.md                         # rules Claude Code reads every session (see below)
+├── README.md                         # what it is, how to run it locally
+├── package.json                      # root scripts: dev, build, test, lint, typecheck, db:*, e2e
+├── pnpm-workspace.yaml               # apps/*, packages/*, e2e
+├── turbo.json                        # task pipeline and caching
+├── tsconfig.base.json                # strict TypeScript settings shared by every workspace
+├── .eslintrc.cjs / .prettierrc       # one lint and format config for the repo
+├── docker-compose.yml                # local Postgres 16 + Redis 7 (Mailpit for emails)
+├── .env.example                      # every env var, documented, no secrets
+├── .github/
+│   ├── workflows/ci.yml              # lint + typecheck + unit + integration + e2e smoke + bundle size, every push and PR
+│   ├── workflows/deploy.yml          # main → Render deploy hook → health check → Vercel
+│   ├── workflows/backup.yml          # nightly pg_dump → encrypted → R2
+│   └── dependabot.yml
+├── docs/
+│   ├── SPEC.md                       # product spec (source of truth)
+│   ├── ARCHITECTURE.md               # how the code implements the spec
+│   ├── SOCKET-EVENTS.md              # every event, payload, permission and rate limit
+│   ├── SECURITY.md                   # security controls, checklist, accepted risks
+│   ├── FOLDER-STRUCTURE.md           # this file
+│   ├── DEPLOY.md                     # written in milestone 7
+│   ├── decisions/                    # short notes on choices made (ADRs), 0001-*.md
+│   └── design/
+│       └── DESIGN-NOTES.md           # how to read the mockups, routes, tokens, layout rules
+├── packages/
+│   └── shared/                       # @gradify/shared — TypeScript source, no build step
+│       └── src/
+│           ├── index.ts
+│           ├── constants.ts          # MAX_STUDENTS_PER_SESSION = 150, JOIN_CODE_LENGTH = 6, AUTOSAVE_DEBOUNCE_MS, GRACE_SEC…
+│           ├── plans.ts              # free-plan limits (Pro later = config change)
+│           ├── errors.ts             # error code union + default messages
+│           ├── events.ts             # Socket.IO event names, payload types, clientEventSchemas
+│           ├── schemas/              # zod: auth, user, exam, question, session, student, import, results
+│           ├── types/                # DTOs: ExamDTO, StudentQuestion, RosterRow, ResultsDTO, realtime.ts…
+│           ├── exam/
+│           │   ├── validateExam.ts   # publish checklist rules (builder + API)
+│           │   └── shuffle.ts        # seeded question/option order
+│           ├── grading/
+│           │   ├── normalize.ts      # fill-blank matching rules
+│           │   └── grade.ts          # pure grading per type
+│           └── session/
+│               ├── state.ts          # effectiveState(session, now)
+│               └── deadline.ts       # deadline maths incl. pause/resume
+├── apps/
+│   ├── api/                          # @gradify/api — NestJS 11
+│   │   ├── Dockerfile                # node 22 slim + tesseract + python venv (workers/import)
+│   │   ├── render.yaml               # one free web service, healthCheckPath /api/health
+│   │   ├── prisma/
+│   │   │   ├── schema.prisma
+│   │   │   ├── migrations/           # incl. 0002_append_only.sql (versions + audit triggers)
+│   │   │   └── seed.ts               # mockup demo data (Dr. A. Ndiaye, 38 students…)
+│   │   ├── test/                     # Testcontainers setup, factories, socket helpers
+│   │   └── src/
+│   │       ├── main.ts               # bootstrap: helmet, CORS, cookies, pino, Socket.IO adapter, shutdown hooks
+│   │       ├── app.module.ts
+│   │       ├── config/env.ts         # reads and validates env vars at boot (only place that reads process.env)
+│   │       ├── prisma/               # PrismaService, transaction helper
+│   │       ├── common/
+│   │       │   ├── guards/           # AuthGuard (teacher), StudentGuard, VerifiedEmailGuard, RateLimitGuard
+│   │       │   ├── pipes/            # ZodValidationPipe
+│   │       │   ├── filters/          # AllExceptionsFilter → { error: { code, message } }
+│   │       │   ├── decorators/       # @CurrentUser, @CurrentParticipant, @Public
+│   │       │   └── errors/           # AppError
+│   │       ├── modules/              # one folder per feature: module, controller, service, serializer, tests
+│   │       │   ├── health/
+│   │       │   ├── auth/             #   incl. google/, data/breached-passwords.txt
+│   │       │   ├── users/
+│   │       │   ├── exams/
+│   │       │   ├── questions/
+│   │       │   ├── imports/
+│   │       │   ├── sessions/
+│   │       │   ├── student/          #   join, token, attempt read/start/submit
+│   │       │   ├── attempts/         #   saveAnswer, finalize
+│   │       │   ├── grading/
+│   │       │   ├── live/
+│   │       │   ├── integrity/
+│   │       │   ├── results/
+│   │       │   ├── analytics/
+│   │       │   ├── exports/          #   xlsx (ExcelJS), pdf (pdfmake)
+│   │       │   ├── limits/
+│   │       │   ├── audit/
+│   │       │   ├── email/            #   templates/*.tsx (React Email)
+│   │       │   └── jobs/             #   JobRunner, MaintenanceService
+│   │       ├── realtime/
+│   │       │   ├── gateway.ts        # Socket.IO setup, registers handlers
+│   │       │   ├── socketAuth.ts     # handshake JWT check
+│   │       │   ├── handler.ts        # onEvent wrapper: rate limit → zod → handler → ack
+│   │       │   ├── socketRateLimit.ts
+│   │       │   ├── presence.ts       # in-memory participant presence
+│   │       │   ├── rosterBatcher.ts  # 1 s batching of roster:update
+│   │       │   ├── deadlineScheduler.ts
+│   │       │   └── handlers/         # live.handlers.ts, attempt.handlers.ts, integrity.handlers.ts
+│   │       └── lib/
+│   │           ├── logger.ts
+│   │           ├── keyedLock.ts      # per-session mutex
+│   │           ├── storage/          # R2 client, presign, keys
+│   │           ├── redis.ts          # Upstash client with in-memory fallback
+│   │           ├── importProcess.ts  # spawns the Python worker with limits
+│   │           └── ids.ts            # uuidv7, join codes
+│   └── web/                          # @gradify/web — Next.js 15 App Router
+│       ├── next.config.ts            # rewrites /api/* → API_ORIGIN, security headers, CSP
+│       ├── tailwind.config.ts
+│       ├── components.json           # shadcn/ui config
+│       ├── public/
+│       │   ├── favicon.svg
+│       │   ├── apple-touch-icon.png
+│       │   └── sounds/one-minute.mp3
+│       └── src/
+│           ├── middleware.ts         # signed-in hint redirects only
+│           ├── config.ts             # APP_NAME, APP_URL, SOCKET_URL (validated)
+│           ├── app/
+│           │   ├── layout.tsx        # fonts, theme script, providers
+│           │   ├── not-found.tsx     # 404 screen
+│           │   ├── error.tsx
+│           │   ├── (public)/         # page.tsx (homepage), privacy/, terms/
+│           │   ├── (auth)/           # signup/, signin/, forgot-password/, reset-password/, verify-email/
+│           │   ├── (teacher)/        # layout.tsx (app shell + RequireTeacher)
+│           │   │   ├── dashboard/
+│           │   │   ├── exams/        # page.tsx, new/, [examId]/edit|import|import/[jobId]|publish|preview
+│           │   │   ├── sessions/     # page.tsx, [sessionId]/live|results|submissions
+│           │   │   ├── analytics/
+│           │   │   └── settings/
+│           │   ├── (student)/        # join/, j/[code]/, exam/[code]/ (page, lobby/, done/)
+│           │   └── dev/design-system/ # living style guide, not in production
+│           ├── styles/               # tokens.css (light + dark), globals.css
+│           ├── components/
+│           │   ├── ui/               # shadcn/ui: Button, Input, Card, Dialog, Tabs, Switch, Badge, Table, Sonner…
+│           │   ├── layout/           # Sidebar, TopBar, MobileTabBar, PublicNavbar, AuthSplit
+│           │   ├── brand/            # Logo
+│           │   └── common/           # StatusPill, StatCard, EmptyState, UsageMeter, ConnectionBanner, QrCode
+│           ├── features/             # one folder per feature: components, hooks, api, messages.ts
+│           │   ├── home/  auth/  dashboard/  exams/  builder/  import/  publish/
+│           │   ├── sessions/  live/  results/  submissions/  settings/
+│           │   ├── join/
+│           │   └── exam/             # useAttempt, useAnswer, offlineQueue, useServerClock, TimerPill, monitoring/
+│           ├── lib/                  # api.ts, socket.ts, auth/, theme, sound.ts, format.ts (dates, durations)
+│           └── hooks/
+├── workers/
+│   └── import/                       # Python 3.12 package gradify_import (run by the API, never on its own server)
+│       ├── pyproject.toml            # pymupdf, python-docx, pytesseract, pillow; pytest
+│       ├── gradify_import/
+│       │   ├── __main__.py           # CLI: --in, --max-ocr-pages, --render-page; JSON lines to stdout
+│       │   ├── extract_pdf.py
+│       │   ├── extract_docx.py
+│       │   ├── ocr.py                # one page at a time
+│       │   ├── parse.py              # numbering, options, TF, blanks, answer key
+│       │   └── flags.py              # confidence, duplicates
+│       └── tests/
+│           ├── fixtures/             # 50+ real papers (PDF, DOCX, scans)
+│           └── golden/               # expected drafts per fixture
+└── e2e/                              # @gradify/e2e — Playwright tests (own workspace package)
+    ├── playwright.config.ts          # desktop Chromium + mobile WebKit (390 px)
+    ├── tests/                        # teacher-*.spec.ts, student-*.spec.ts, live.spec.ts, a11y.spec.ts
+    └── load/                         # k6 scripts: live-150.js, autosave-burst.js
+```
+
+## Naming rules
+
+- Packages are `@gradify/<name>` internally; renaming the product only touches `APP_NAME` and copy, not package names.
+- Files: `kebab-case` for routes (Next.js folders), `camelCase.ts` for modules and hooks, `PascalCase.tsx` for React components, NestJS's `<feature>.<kind>.ts` (`exams.service.ts`).
+- Tests sit next to the code: `*.test.ts` (Vitest, shared), `*.spec.ts` (Jest unit, API), `*.e2e-spec.ts` (API integration), `e2e/tests/*.spec.ts` (Playwright).
+- One feature per folder on both sides (`apps/api/src/modules/<feature>`, `apps/web/src/features/<feature>`), so a pull request for one feature touches one folder per side plus `packages/shared`.
+
+## What goes in `CLAUDE.md`
+
+Short and strict. Claude Code reads it on every task:
+
+1. Read `docs/SPEC.md` first; follow `docs/ARCHITECTURE.md`, `docs/SOCKET-EVENTS.md`, `docs/SECURITY.md` and `docs/design/DESIGN-NOTES.md`. Update the matching doc in the same change as the code.
+2. Non-negotiables: students never receive correct answers, match rules or explanations; the server owns timers and grading; published versions are immutable; every query checks ownership (`ownerId` or participant); teachers never see per-question student answers; OWASP ASVS L2.
+3. Shared types, schemas, events and constants live in `packages/shared`. Never copy them.
+4. Plan first, then tests, then code. Never skip, weaken or delete a failing test to make CI green.
+5. One feature per pull request. Run `/code-review` and `/security-review` before asking for a merge.
+6. Secrets only in env vars, read only in `config/env.ts`. Never commit `.env`.
+7. Every screen must match the Style C mockups in light, dark and at 390 px. Use tokens, never raw hex.
+8. Never hard-code the product name; use `APP_NAME`.
+9. Keep the free-tier rules: `/api/health` never touches the DB; no idle polling; no headless Chromium; one OCR page at a time.

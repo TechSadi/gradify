@@ -1,0 +1,63 @@
+# Gradify: rules for Claude Code
+
+Gradify is an online exam platform for teachers. Students have no accounts.
+"Gradify" is a working name: always use APP_NAME, never hard-code it.
+
+## Read first
+- docs/SPEC.md is the source of truth. Then docs/ARCHITECTURE.md,
+  docs/SOCKET-EVENTS.md, docs/SECURITY.md, docs/FOLDER-STRUCTURE.md and
+  docs/design/DESIGN-NOTES.md. Every screen is in the exported mockups in
+  docs/design/ (HTML for exact markup and copy, PDF to see the layout) -
+  open the matching screens before building any UI.
+- If code and docs disagree, the docs win. If you change a behaviour,
+  update the matching doc in the same commit.
+
+## Non-negotiables
+- Students never receive correct answers, accepted alternatives, match rules
+  or explanations. One serializer builds the student payload.
+- The server owns time, answers and grades. Store deadlines; never trust
+  client timing or scores.
+- Published exam versions are immutable. Attempts point at their version.
+- Every query checks ownership (ownerId for teachers, participant for students).
+- Teachers never see per-question student answers; analytics are aggregates.
+- OWASP ASVS Level 2. Validate every REST body and socket payload with zod.
+- Shared types, schemas, events and constants live in packages/shared.
+  Never copy them into an app.
+- Secrets only in env vars, read only in apps/api/src/config/env.ts
+  (and apps/web/src/config.ts). Never commit .env files.
+- Free-tier rules: /api/health never touches the DB; no idle polling;
+  no headless Chromium; one OCR page at a time; Redis only for rate limits.
+- File storage is Backblaze B2 through its S3-compatible API, not Cloudflare
+  R2. Wherever the docs say R2, use B2 with the env vars S3_ENDPOINT,
+  S3_REGION, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_BUCKET_UPLOADS.
+- v1 scope is fixed (randomization, exports, analytics, monitoring, OCR are
+  in). Do not add features from the "Left for later" list in SPEC.md.
+
+## UI rules
+- Match the Style C mockups in light, dark and at 390 px wide.
+- Use semantic tokens (bg-primary, text-muted-foreground), never raw hex.
+- shadcn/ui + Tailwind + Lucide icons. Copy text from the mockups word for word.
+- Keyboard and screen-reader friendly (WCAG 2.2 AA).
+
+## Workflow for every step
+1. Read the docs sections named in the prompt and the related code.
+2. Plan: list the files you will create or change, the tests you will
+   write, and any question or doc conflict. Wait for my approval.
+3. Write the tests first, then the code.
+4. Run: pnpm lint, pnpm typecheck, and the relevant tests. Fix failures.
+   Never skip, weaken or delete a failing test to make it pass.
+5. Finish with a short summary: what changed, how I can check it by hand,
+   and anything left undone. Do not commit; I commit.
+6. Stay inside the step. If you notice something for a later step, mention
+   it in the summary instead of building it.
+
+## Commands
+- pnpm dev             start web (3000) + api (4000)
+- pnpm db:up / db:down start or stop Postgres, Redis, Mailpit in Docker
+- pnpm db:migrate      apply Prisma migrations to local DB
+- pnpm db:seed         load demo data
+- pnpm lint | pnpm typecheck | pnpm test | pnpm test:int | pnpm e2e
+
+## Git
+- One branch per phase (phase-N-name), one commit per sub-step (feat(N.M): ...),
+  one pull request per phase into main.
