@@ -176,7 +176,7 @@ browser ─── presigned PUT ─────────▶ Cloudflare R2 (up
 | Web | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, shadcn/ui, Lucide, TanStack Query, react-hook-form + zod, socket.io-client, next-themes |
 | API | NestJS 11 on Node 22, Prisma, Socket.IO, zod (shared schemas), Argon2id, pino, ExcelJS, pdfmake |
 | Database | PostgreSQL (Neon), JSONB for question content and version snapshots |
-| Import worker | Python 3.12: PyMuPDF, python-docx, Tesseract (pytesseract), run as a sandboxed child process |
+| Import worker | Python 3.12 or newer: PyMuPDF, python-docx, Tesseract (pytesseract), run as a sandboxed child process |
 | Storage / email / errors | Cloudflare R2, Resend, Sentry |
 | Repo | pnpm + Turborepo monorepo: `apps/web`, `apps/api`, `workers/import`, `packages/shared`, `e2e` |
 

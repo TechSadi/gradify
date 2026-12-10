@@ -11,6 +11,7 @@ You need:
 
 - [pnpm](https://pnpm.io/installation) 12. The exact version is pinned in `package.json`.
 - [Docker](https://docs.docker.com/get-started/get-docker/), for Postgres, Redis and Mailpit.
+- [Python](https://www.python.org/downloads/) 3.12 or newer, only to work on the import worker.
 
 The project runs on Node 22. `pnpm install` downloads it for this repo's scripts, so your own Node
 version can stay as it is.
@@ -59,8 +60,39 @@ The web app runs on <http://localhost:3000> and the API on <http://localhost:400
 To check the API, open <http://localhost:4000/api/health>. The same path on port 3000 checks that the web
 app reaches it. Colours and components are at <http://localhost:3000/dev/design-system>.
 
-> **Setup in progress.** Every page opens, but only shows a placeholder, and `e2e` has nothing to run. The demo
-> teacher has no password yet, so it can't be used to sign in.
+> **Setup in progress.** Every page opens, but only shows a placeholder. The demo teacher has no
+> password yet, so it can't be used to sign in.
+
+### Import worker (Python)
+
+The worker that reads PDF and Word exams has its own Python environment. Create it once, in
+PowerShell on Windows:
+
+```powershell
+cd workers/import
+python -m venv .venv
+.venv\Scripts\python -m pip install -e ".[dev]"
+cd ../..
+```
+
+On macOS and Linux, use `python3 -m venv .venv` and `.venv/bin/python` instead.
+
+Then run its tests from the root of the repo. The environment doesn't need to be activated.
+
+```sh
+pnpm py:test
+```
+
+### End-to-end tests
+
+Download the test browsers once, and again whenever Playwright is updated:
+
+```sh
+pnpm --filter @gradify/e2e exec playwright install chromium webkit
+```
+
+`pnpm e2e` then opens the site in desktop Chromium and in WebKit at phone size (390 px wide). It starts
+the web app, or uses the one already running on port 3000.
 
 ## Commands
 
@@ -79,6 +111,7 @@ app reaches it. Colours and components are at <http://localhost:3000/dev/design-
 | `pnpm test`                    | Unit tests                                          |
 | `pnpm test:int`                | API integration tests (needs Docker)                |
 | `pnpm e2e`                     | Playwright end-to-end tests                         |
+| `pnpm py:test` / `py:lint`     | Test or lint the import worker                      |
 
 ## Where things are
 

@@ -59,6 +59,7 @@ Gradify is an online exam platform for teachers. Students have no accounts.
 - pnpm db:reset        empty the local DB, migrate and seed it
 - pnpm db:studio       browse the local DB
 - pnpm lint | pnpm typecheck | pnpm test | pnpm test:int | pnpm e2e
+- pnpm py:test | pnpm py:lint   import worker (needs its venv, see README)
 
 ## Git
 - One branch per phase (phase-N-name), one commit per sub-step (feat(N.M): ...),

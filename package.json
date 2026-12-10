@@ -23,6 +23,8 @@
     "test": "turbo run test",
     "test:int": "turbo run test:int",
     "e2e": "turbo run e2e",
+    "py:test": "node scripts/py.mjs pytest",
+    "py:lint": "node scripts/py.mjs ruff check",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "db:up": "docker compose up -d --wait",

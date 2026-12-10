@@ -32,6 +32,7 @@
       "cache": false
     },
     "e2e": {
+      "passThroughEnv": ["CI", "PLAYWRIGHT_*"],
       "cache": false
     }
   }

@@ -37,7 +37,7 @@ One pnpm monorepo with Turborepo, TypeScript everywhere except the import worker
 | `packages/shared` | zod schemas for every request, response and socket payload; shared types (`ExamDTO`, `StudentQuestion`, `RosterRow`…); Socket.IO event names and payload types (`events.ts`); error codes; constants (`MAX_STUDENTS_PER_SESSION = 150`, `JOIN_CODE_LENGTH = 6`, `AUTOSAVE_DEBOUNCE_MS`…); free-plan limits (`plans.ts`); pure grading and shuffle functions used by tests on both sides. Ships TypeScript source, no build step. | Runtime behaviour that talks to the network, the database or the DOM. |
 | `apps/api` | NestJS 11 on Node 22: REST API, Socket.IO gateway, auth, permissions, publishing, sessions, attempts, grading, analytics, exports, import orchestration, limits, audit log, email, the job runner and the deadline scheduler. Prisma for Postgres. | UI. It never trusts timing, scores or permissions sent by a client. |
 | `apps/web` | Next.js 15 (App Router, React 19): every screen in DESIGN-NOTES, routing, TanStack Query cache for REST data, the socket client, the offline answer queue, theme, sound. Draws countdowns locally from server deadlines. | Business rules. It can hide a button, but the API decides. |
-| `workers/import` | Python 3.12 program `gradify_import`: reads one PDF/DOCX from a local temp path, extracts text (OCR when a page has no text layer), splits it into question drafts with confidence and flags, prints JSON to stdout. | The database, the network, storage credentials. It sees one file and returns JSON, nothing else. |
+| `workers/import` | Python (3.12 or newer) program `gradify_import`: reads one PDF/DOCX from a local temp path, extracts text (OCR when a page has no text layer), splits it into question drafts with confidence and flags, prints JSON to stdout. | The database, the network, storage credentials. It sees one file and returns JSON, nothing else. |
 | `e2e` | Playwright end-to-end tests (own workspace package). | App code. |
 
 If a type, schema, event name or constant is needed on both sides, it lives in `packages/shared`. It is never copied.
@@ -390,7 +390,7 @@ Teacher browser                     API (Node)                                  
   │                                 jobRunner.wake()
   │                                 ── spawn `python -m gradify_import --in /tmp/x --max-ocr-pages N` ─▶ extract, OCR, parse
   │ ◀── socket import:progress ──── reads JSON lines from stdout (stage, progress)  ◀── {"stage":"ocr","page":2,"of":4}
-  │                                 final JSON → import_drafts rows; status=review ◀── {"drafts":[...]}
+  │                                 final JSON → import_drafts rows; status=review ◀── {"stage":"done","drafts":[...]}
   │ ◀── socket import:done ─────────
   │ GET /api/imports/:id/drafts ───▶ drafts + signed page-image URLs (rendered on demand, see below)
   │ PATCH draft / approve / remove ▶ approved drafts → questions (source=import)

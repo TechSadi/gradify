@@ -6,7 +6,7 @@ The target layout of the repo. Claude Code builds it in milestone 0 (setup); mos
 gradify/
 ├── CLAUDE.md                         # rules Claude Code reads every session (see below)
 ├── README.md                         # what it is, how to run it locally
-├── package.json                      # root scripts: dev, build, test, test:int, lint, typecheck, format, db:*, e2e
+├── package.json                      # root scripts: dev, build, test, test:int, lint, typecheck, format, db:*, e2e, py:*
 ├── pnpm-workspace.yaml               # apps/*, packages/*, e2e
 ├── turbo.json                        # task pipeline and caching
 ├── tsconfig.base.json                # strict TypeScript settings shared by every workspace
@@ -156,9 +156,11 @@ gradify/
 │           │   └── exam/             # useAttempt, useAnswer, offlineQueue, useServerClock, TimerPill, monitoring/
 │           ├── lib/                  # api.ts, socket.ts, auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations)
 │           └── hooks/
+├── scripts/
+│   └── py.mjs                        # runs pytest and ruff with the worker's venv (py:test, py:lint)
 ├── workers/
-│   └── import/                       # Python 3.12 package gradify_import (run by the API, never on its own server)
-│       ├── pyproject.toml            # pymupdf, python-docx, pytesseract, pillow; pytest
+│   └── import/                       # Python (3.12 or newer) package gradify_import (run by the API, never on its own server)
+│       ├── pyproject.toml            # pymupdf, python-docx, pytesseract, pillow; pytest, ruff
 │       ├── gradify_import/
 │       │   ├── __main__.py           # CLI: --in, --max-ocr-pages, --render-page; JSON lines to stdout
 │       │   ├── extract_pdf.py
@@ -171,7 +173,7 @@ gradify/
 │           └── golden/               # expected drafts per fixture
 └── e2e/                              # @gradify/e2e — Playwright tests (own workspace package)
     ├── playwright.config.ts          # desktop Chromium + mobile WebKit (390 px)
-    ├── tests/                        # teacher-*.spec.ts, student-*.spec.ts, live.spec.ts, a11y.spec.ts
+    ├── tests/                        # smoke.spec.ts, teacher-*.spec.ts, student-*.spec.ts, live.spec.ts, a11y.spec.ts
     └── load/                         # k6 scripts: live-150.js, autosave-burst.js
 ```
 
