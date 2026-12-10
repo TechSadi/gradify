@@ -454,7 +454,7 @@ No Redis queue on the free tier (Upstash's 500K commands a month would be eaten 
 
 ## Email (`modules/email`)
 
-Resend HTTPS API (Render blocks SMTP). From `no-reply@<domain>` once a domain exists (Resend's onboarding domain before that). Templates in `apps/api/src/modules/email/templates/*.tsx` (React Email), plain-text alternative always included:
+Production uses the Resend HTTPS API (Render blocks SMTP). Development sends over SMTP to Mailpit in Docker, so no real email leaves the machine (inbox: `http://localhost:8025`). `EMAIL_TRANSPORT=smtp|resend` picks one. From `no-reply@<domain>` once a domain exists (Resend's onboarding domain before that). Templates in `apps/api/src/modules/email/templates/*.tsx` (React Email), plain-text alternative always included:
 
 | Template | Trigger |
 | --- | --- |
@@ -536,8 +536,11 @@ Common codes: `VALIDATION_ERROR`, `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `FORBIDDEN
 | `REFRESH_TOKEN_TTL_DAYS` | `30` | |
 | `IP_HASH_SECRET` | 32+ random bytes | HMAC for `participants.ipHash` |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | | |
-| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_UPLOADS` | | Least-privilege token, uploads bucket only |
-| `RESEND_API_KEY`, `EMAIL_FROM` | | |
+| `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_BUCKET_UPLOADS` | | Backblaze B2 through its S3-compatible API. Least-privilege key, uploads bucket only. May be blank in development |
+| `EMAIL_TRANSPORT` | `resend` (`smtp` in development) | `smtp` sends to Mailpit; production must use `resend` |
+| `SMTP_HOST`, `SMTP_PORT` | `localhost`, `1025` | Only when `EMAIL_TRANSPORT=smtp` |
+| `RESEND_API_KEY` | | Only when `EMAIL_TRANSPORT=resend` |
+| `EMAIL_FROM` | | Sender address |
 | `SENTRY_DSN` | | Off when unset |
 | `IMPORT_PYTHON_BIN` | `/opt/venv/bin/python` | |
 | `IMPORT_MAX_MEMORY_KB` | `300000` | |

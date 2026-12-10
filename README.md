@@ -15,9 +15,40 @@ You need:
 The project runs on Node 22. `pnpm install` downloads it for this repo's scripts, so your own Node
 version can stay as it is.
 
+### Local setup
+
+1. Install the dependencies:
+
+   ```sh
+   pnpm install
+   ```
+
+2. Copy `.env.example` to both apps. The defaults already point at Docker, and git ignores the copies.
+
+   ```sh
+   cp .env.example apps/api/.env
+   cp .env.example apps/web/.env.local
+   ```
+
+3. Start Docker Desktop, then start Postgres, Redis and Mailpit. The command returns once all three
+   are healthy.
+
+   ```sh
+   pnpm db:up
+   ```
+
+| Service  | Address                                                      |
+| -------- | ------------------------------------------------------------ |
+| Postgres | `localhost:5432` (user, password and database are `gradify`) |
+| Redis    | `localhost:6379`                                             |
+| Mailpit  | SMTP on `localhost:1025`, inbox at <http://localhost:8025>   |
+
+In development every email goes to Mailpit, never to a real inbox. `pnpm db:down` stops the services
+and keeps the Postgres data; `docker compose down -v` also deletes it.
+
+### Start the apps
+
 ```sh
-pnpm install
-pnpm db:up
 pnpm db:migrate
 pnpm db:seed
 pnpm dev
@@ -25,9 +56,8 @@ pnpm dev
 
 The web app runs on <http://localhost:3000> and the API on <http://localhost:4000>.
 
-> **Setup in progress.** Only `pnpm install`, `pnpm lint` and `pnpm format` do real work today. The
-> `db:*` commands fail, and `dev`, `build`, `typecheck` and the test commands have nothing to run,
-> until the apps are added.
+> **Setup in progress.** Until the apps are added, `pnpm db:migrate` and `pnpm db:seed` fail, and
+> `dev`, `build`, `typecheck` and the test commands have nothing to run.
 
 ## Commands
 
@@ -36,6 +66,7 @@ The web app runs on <http://localhost:3000> and the API on <http://localhost:400
 | `pnpm dev`                     | Start the web app and the API                       |
 | `pnpm build`                   | Build every workspace                               |
 | `pnpm db:up` / `pnpm db:down`  | Start or stop Postgres, Redis and Mailpit in Docker |
+| `pnpm db:logs`                 | Follow the logs of those three services             |
 | `pnpm db:migrate`              | Apply Prisma migrations to the local database       |
 | `pnpm db:seed`                 | Load demo data                                      |
 | `pnpm lint` / `pnpm typecheck` | Check code style and types                          |

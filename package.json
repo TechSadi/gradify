@@ -27,6 +27,7 @@
     "format:check": "prettier --check .",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
+    "db:logs": "docker compose logs -f",
     "db:migrate": "pnpm --filter @gradify/api --fail-if-no-match run db:migrate",
     "db:seed": "pnpm --filter @gradify/api --fail-if-no-match run db:seed"
   },
