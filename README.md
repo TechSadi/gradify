@@ -56,9 +56,10 @@ pnpm dev
 
 The web app runs on <http://localhost:3000> and the API on <http://localhost:4000>.
 
-> **Setup in progress.** Until the apps are added, `pnpm db:migrate` and `pnpm db:seed` fail, and
-> `dev`, `build`, `test:int` and `e2e` have nothing to run. `typecheck` and `test` cover
-> `packages/shared` only.
+To check the API, open <http://localhost:4000/api/health>.
+
+> **Setup in progress.** `pnpm dev` starts only the API for now. Until Prisma and the web app are
+> added, `pnpm db:migrate` and `pnpm db:seed` fail, and `test:int` and `e2e` have nothing to run.
 
 ## Commands
 

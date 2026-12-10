@@ -18,6 +18,7 @@
       "dependsOn": ["^typecheck"]
     },
     "test": {
+      "dependsOn": ["^test"],
       "outputs": ["coverage/**"]
     },
     "test:int": {

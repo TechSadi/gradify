@@ -2,3 +2,9 @@ packages:
   - 'apps/*'
   - 'packages/*'
   - 'e2e'
+
+# Install scripts are refused unless allowed here. These two only matter on platforms
+# without a prebuilt binary.
+allowBuilds:
+  '@parcel/watcher': false
+  '@swc/core': false

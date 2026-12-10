@@ -62,6 +62,12 @@ export interface ErrorPayload {
   details?: unknown;
 }
 
+/** `details` of a VALIDATION_ERROR is a list of these. `path` is dotted, such as `options.0.text`. */
+export interface ValidationErrorDetail {
+  path: string;
+  message: string;
+}
+
 export interface ApiErrorBody {
   error: ErrorPayload;
 }

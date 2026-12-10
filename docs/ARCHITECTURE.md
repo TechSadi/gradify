@@ -513,13 +513,13 @@ Each module folder holds `*.module.ts`, `*.controller.ts`, `*.service.ts`, `*.se
 
 ## Errors
 
-Every REST error and every failed ack uses `{ code, message, details? }`. Codes are a string union in `packages/shared/src/errors.ts`; messages are safe to show. Unknown errors become `INTERNAL_ERROR` ("Something went wrong.") and are logged with the request id.
+Every REST error and every failed ack uses `{ code, message, details? }`. Codes are a string union in `packages/shared/src/errors.ts`; messages are safe to show. Unknown errors become `INTERNAL_ERROR` ("Something went wrong.") and are logged with the request id. The HTTP status of each code is in `apps/api/src/common/errors/appError.ts`. Framework errors are mapped to these codes and never show the framework's message; a body over 256 kB answers 413 with `VALIDATION_ERROR`. `details` of a `VALIDATION_ERROR` is a list of `{ path, message }` (at most 20).
 
 Codes: `VALIDATION_ERROR`, `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `FORBIDDEN`, `NOT_FOUND`, `RATE_LIMITED`, `INTERNAL_ERROR`, `EMAIL_TAKEN`, `INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `EMAIL_NOT_VERIFIED`, `CODE_INVALID`, `CODE_EXPIRED`, `TOO_MANY_ATTEMPTS`, `REFRESH_TOKEN_REUSED`, `RESET_TOKEN_INVALID`, `EXAM_INVALID`, `LIMIT_REACHED`, `CODE_NOT_FOUND`, `EXAM_NOT_OPEN`, `EXAM_CLOSED`, `SESSION_FULL`, `NAME_TAKEN`, `PARTICIPANT_REPLACED`, `SESSION_PAUSED`, `DEADLINE_PASSED`, `ATTEMPT_SUBMITTED`, `QUESTION_NOT_IN_EXAM`, `RESPONSE_INVALID`, `INVALID_TRANSITION`, `NO_STUDENTS`, `IMPORT_FILE_INVALID`, `IMPORT_FAILED`.
 
 ## Configuration (`apps/api/src/config/env.ts`)
 
-`process.env` is read only here, validated with zod at boot; the process exits with a clear message if anything is missing. Production refuses example secrets and non-https origins. `.env.example` documents every variable.
+`process.env` is read only here, validated with zod at boot; the process exits with a clear message if anything is missing. Every problem is listed at once, by variable name and never with its value. `NODE_ENV` has no default, so production checks can't be skipped by accident. Production refuses example or short secrets, the local database password, non-https origins and `EMAIL_TRANSPORT=smtp`, and requires the `S3_*` values. Outside production the API also loads `apps/api/.env`; variables already set win. `.env.example` documents every variable.
 
 | Variable | Example / default | Notes |
 | --- | --- | --- |
@@ -545,6 +545,7 @@ Codes: `VALIDATION_ERROR`, `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `FORBIDDEN`, `NOT
 | `IMPORT_PYTHON_BIN` | `/opt/venv/bin/python` | |
 | `IMPORT_MAX_MEMORY_KB` | `300000` | |
 | `LOG_LEVEL` | `info` | |
+| `RENDER_GIT_COMMIT` | `dev` when unset | Set by Render. The `release` in health answers and logs |
 
 Web (`apps/web`, Vercel): `API_ORIGIN` (server-only, used by `rewrites()`), `NEXT_PUBLIC_SOCKET_URL`, `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_APP_NAME`, `NEXT_PUBLIC_SENTRY_DSN`.
 
@@ -552,8 +553,8 @@ Web (`apps/web`, Vercel): `API_ORIGIN` (server-only, used by `rewrites()`), `NEX
 
 ## Operations: health, logs, errors, shutdown
 
-- **Health:** `GET /api/health` answers `200 { ok: true, release, uptimeSec, db: 'up'|'down'|'unknown' }` from **in-process state only** (last DB result seen by the app). It never queries Postgres, so the keep-awake ping and Render's health check don't keep Neon awake. `GET /api/health/ready` (not pinged on a schedule) runs `SELECT 1` and is used by the deploy workflow once after a deploy. During shutdown both answer 503.
-- **Logs:** `nestjs-pino`, JSON in production, pretty in dev. Every line has `service`, `env`, `release` (`RENDER_GIT_COMMIT`), `reqId`. `Authorization`, `Cookie`, `Set-Cookie`, `password`, `token`, `code` and `response` (student answers) fields are redacted. Student names are not logged; participant ids are.
+- **Health:** `GET /api/health` answers `200 { ok: true, release, uptimeSec, db: 'up'|'down'|'unknown' }` from **in-process state only** (last DB result seen by the app). It never queries Postgres, so the keep-awake ping and Render's health check don't keep Neon awake. `GET /api/health/ready` (not pinged on a schedule) runs `SELECT 1` (until Prisma is added it answers `db: 'unknown'`) and is used by the deploy workflow once after a deploy. During shutdown both answer 503.
+- **Logs:** `nestjs-pino`, JSON in production, pretty in dev. Every line has `service`, `env`, `release` (`RENDER_GIT_COMMIT`), `reqId`. `Authorization`, `Cookie`, `Set-Cookie`, `password`, `token`, `code` and `response` (student answers) fields are redacted, down to three levels of nesting. System error codes are logged as `errorCode`, because `code` is redacted. Request lines hold the method, path and status, never headers, IP addresses or query strings; health checks are not logged. A well-formed incoming `X-Request-Id` is kept, any other is replaced. Student names are not logged; participant ids are.
 - **Errors:** Sentry (`@sentry/nestjs`), off without `SENTRY_DSN`. Reports 5xx, socket `INTERNAL_ERROR`, job failures, unhandled rejections. `sendDefaultPii: false`; events are scrubbed to method, route template and user/participant id.
 - **Process:** unhandled rejection → logged, keep running; uncaught exception → log fatal, exit 1, Render restarts. Boot recovery (The clock) makes a restart safe mid-exam.
 - **Graceful shutdown** on SIGTERM: health → 503; stop accepting sockets; stop the scheduler and job runner (an in-flight import is marked `queued` again); emit `server:restarting` so clients show "Reconnecting…" without alarm; close Socket.IO and HTTP; disconnect Prisma; flush Sentry (2 s) and logs; exit. Hard stop after 10 s (Render waits 30 s).

@@ -109,7 +109,7 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Cloudflare R2 (pr
 
 - HTTPS only. HSTS `max-age=63072000; includeSubDomains` (preload once a real domain is used).
 - Web (`next.config.ts` headers): **CSP** `default-src 'self'; script-src 'self' 'nonce-…'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.r2.cloudflarestorage.com; font-src 'self'; connect-src 'self' <SOCKET_URL> wss://<socket-host> https://*.r2.cloudflarestorage.com https://*.ingest.sentry.io; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=(), fullscreen=(self)`. Fonts are self-hosted by `next/font`, so no Google Fonts origin.
-- API: `helmet` defaults, `x-powered-by` off, JSON only, body limit 256 kB.
+- API: `helmet` defaults with the HSTS value above, `x-powered-by` off, JSON only, body limit 256 kB.
 - Cookies: `__Host-` prefix where the path allows (`__Host-gr_si`); others `Secure; HttpOnly; SameSite=Lax`.
 
 ### Rate limits

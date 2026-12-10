@@ -53,6 +53,7 @@ gradify/
 ├── apps/
 │   ├── api/                          # @gradify/api — NestJS 11
 │   │   ├── Dockerfile                # node 22 slim + tesseract + python venv (workers/import)
+│   │   ├── webpack.config.js         # nest build: bundles packages/shared into dist/main.js
 │   │   ├── render.yaml               # one free web service, healthCheckPath /api/health
 │   │   ├── prisma/
 │   │   │   ├── schema.prisma
@@ -62,6 +63,7 @@ gradify/
 │   │   └── src/
 │   │       ├── main.ts               # bootstrap: helmet, CORS, cookies, pino, Socket.IO adapter, shutdown hooks
 │   │       ├── app.module.ts
+│   │       ├── app.setup.ts          # middleware in order, shared by main.ts and the tests
 │   │       ├── config/env.ts         # reads and validates env vars at boot (only place that reads process.env)
 │   │       ├── prisma/               # PrismaService, transaction helper
 │   │       ├── common/

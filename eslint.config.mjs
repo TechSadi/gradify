@@ -35,6 +35,16 @@ export default defineConfig(
     files: ['**/*.{js,cjs,mjs}'],
     languageOptions: { globals: globals.node },
   },
+  {
+    files: ['apps/api/src/**/*.ts'],
+    ignores: ['apps/api/src/config/env.ts'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        { object: 'process', property: 'env', message: 'Read it in config/env.ts and inject ENV.' },
+      ],
+    },
+  },
   // Keep last: turns off every rule that conflicts with Prettier.
   prettier,
 );
