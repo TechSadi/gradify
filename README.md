@@ -59,7 +59,7 @@ The web app runs on <http://localhost:3000> and the API on <http://localhost:400
 To check the API, open <http://localhost:4000/api/health>. The same path on port 3000 checks that the web
 app reaches it. Colours and components are at <http://localhost:3000/dev/design-system>.
 
-> **Setup in progress.** The web app has no real screens yet, and `e2e` has nothing to run. The demo
+> **Setup in progress.** Every page opens, but only shows a placeholder, and `e2e` has nothing to run. The demo
 > teacher has no password yet, so it can't be used to sign in.
 
 ## Commands

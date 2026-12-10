@@ -16,6 +16,8 @@ const buttonVariants = cva(
       },
       size: {
         default: 'h-[46px] px-[18px] md:h-[42px]',
+        /** The main action of a form or a message card. */
+        lg: 'h-[46px] px-[22px] text-[15px] font-bold',
         icon: 'size-11 md:size-10',
       },
     },

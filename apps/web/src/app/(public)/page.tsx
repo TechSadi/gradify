@@ -1,12 +1,12 @@
-import { Logo } from '@/components/brand/Logo';
+import { NotBuiltYet } from '@/components/common/NotBuiltYet';
+import { APP_NAME } from '@/config';
 
 /** Placeholder until the homepage is built. */
 export default function HomePage() {
   return (
-    <main className="flex min-h-dvh items-center justify-center p-4">
-      <h1>
-        <Logo size={48} />
-      </h1>
-    </main>
+    <>
+      <h1 className="text-center text-page-title-sm md:text-page-title">{APP_NAME}</h1>
+      <NotBuiltYet />
+    </>
   );
 }

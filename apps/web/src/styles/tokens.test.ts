@@ -47,8 +47,8 @@ function contrast(a: string, b: string): number {
 
 describe('tokens.css', () => {
   it('finds the token tables in DESIGN-NOTES.md', () => {
-    // 41 colours in section 3.1 and 7 in 3.2. Fewer means a row no longer parses.
-    expect(documented.length).toBeGreaterThanOrEqual(48);
+    // 46 colours in section 3.1 and 9 in 3.2. Fewer means a row no longer parses.
+    expect(documented.length).toBeGreaterThanOrEqual(55);
   });
 
   it.each(documented)('$name matches DESIGN-NOTES.md', ({ name, light: l, dark: d }) => {
@@ -97,7 +97,13 @@ describe.each([
     ['--danger-text', '--danger-soft'],
     ['--info-text', '--info-soft'],
     ['--sidebar-foreground', '--sidebar'],
+    ['--sidebar-sub', '--sidebar'],
     ['--sidebar-muted', '--sidebar'],
+    ['--sidebar-foreground', '--sidebar-card'],
+    ['--sidebar-muted', '--sidebar-card'],
+    ['--accent-on-navy', '--sidebar-active'],
+    ['--navbar-foreground', '--navbar'],
+    ['--navbar-sub', '--navbar'],
     ['--sidebar-active-foreground', '--sidebar-active'],
   ])('%s on %s is readable (4.5:1)', (text, ground) => {
     expect(ratio(text, ground)).toBeGreaterThanOrEqual(4.5);

@@ -7,6 +7,8 @@ const apiOrigin = readApiOrigin();
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
+  // Ships TypeScript source, so Next.js compiles it.
+  transpilePackages: ['@gradify/shared'],
   // `pnpm lint` at the root covers this app.
   eslint: { ignoreDuringBuilds: true },
   // Makes the API same-origin for the browser, so its cookies are first-party.

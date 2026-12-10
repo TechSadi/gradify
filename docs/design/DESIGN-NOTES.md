@@ -51,7 +51,7 @@ Colours are inspired by exam.net, the builder layout by Wayground, the dashboard
 
 ### 2.2 Teacher app (login required)
 
-All teacher routes sit in the `(teacher)` route group and share the **App shell** (§4.2).
+All teacher routes sit in the `(teacher)` route group. They use the **App shell** (§4.2), in the nested group `(shell)`, except four full-width screens in `(focus)`: the exam builder (#11), preview, live classroom (#15) and results (#16). Those have their own header with a back link and no sidebar or bottom tab bar.
 
 | # | Screen (board) | Route | Sidebar item | Notes |
 | --- | --- | --- | --- | --- |
@@ -140,6 +140,11 @@ Every colour is a CSS variable. Components use **semantic tokens only** (e.g. `b
 | `--segment-active` | `#FFFFFF` | `#3A465B` | Selected item in a segmented control |
 | `--ring` | `#1592CC` | `#1EA7E1` | Focus ring. `--sky` on cream is only 2.6:1; a focus ring needs 3:1 |
 | `--navbar` | `#2C3648` | `#111722` | Public navbar, join screen stage |
+| `--navbar-foreground` | `#E6EBF2` | `#E6EBF2` | Teacher sign in link |
+| `--navbar-sub` | `#C9D1DD` | `#C9D1DD` | Navbar links, text on the auth panel and stage |
+| `--navbar-border` | `#4A566B` | `#4A566B` | Theme button on navy |
+| `--navbar-outline` | `#8C99AD` | `#8C99AD` | Teacher sign up button |
+| `--accent-on-navy` | `#7DD3F5` | `#7DD3F5` | Avatar initials in the sidebar, ticks on the auth panel |
 | `--draft-dot` | `#A39A8A` | `#7F8BA0` | Dot in the "Draft" pill |
 | `--scheduled-dot` | `#3B82F6` | `#60A5FA` | Dot in the "Scheduled" pill |
 | `--live-dot` | `#10B981` | `#10B981` | Dot in the "Live" pill |
@@ -156,6 +161,8 @@ Every colour is a CSS variable. Components use **semantic tokens only** (e.g. `b
 | `--sidebar-active-foreground` | `#FFFFFF` | `#CDEEFF` |
 | `--sidebar-card` | `#354155` | `#1F2735` (plan meter card) |
 | `--sidebar-border` | `#3E4A5E` | `#313C50` |
+| `--sidebar-sub` | `#C9D1DD` | `#B3BDCC` (links that are not active) |
+| `--sidebar-track` | `#4A566B` | `#2B3547` (plan meter track) |
 
 Public navbar background: `#2C3648` light, `#111722` dark.
 
@@ -248,14 +255,15 @@ shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these h
 └──────────────┴────────────────────────────────────────────────────┘
 ```
 
+- The builder, preview, live classroom and results don't use the shell (§2.2).
 - Sidebar: `padding 22px 14px`, items 2 px apart, active item uses `--sidebar-active` background. The plan meter card shows "Free plan · 41% · 412 of 1,000 attempts this month" (the highest-used limit).
-- Page header: page title 32/700 (`letter-spacing -0.03em`), primary action on the right (**New exam** navy pill, **Import PDF / Word** secondary pill).
+- Page header: page title 32/700 on the dashboard, 28/700 on the other pages, 24/700 on phones (`letter-spacing -0.03em`), theme switch, primary action on the right (**New exam** navy pill, **Import PDF / Word** secondary pill).
 - Tables: header row on `--surface` with `--foreground-sub` text, rows separated by 1 px `--border`, 13–14 px text, row hover `--surface`. Whole row clickable where it opens something.
 
 ### 4.3 Teacher app on tablet and phone
 
 - **768–1023 px:** sidebar collapses to an icon rail (64 px) with tooltips.
-- **< 768 px (designed at 390 px):** no sidebar. Slim **top bar** (logo, theme switch, avatar) + **bottom tab bar** with 5 items: **Home, Exams, Sessions, Analytics, Settings** (Lucide: `House`, `FileText`, `Radio`, `BarChart3`, `Settings`). Bottom bar respects `env(safe-area-inset-bottom)`.
+- **< 768 px (designed at 390 px):** no sidebar. Slim **top bar** (logo, theme switch, avatar) + **bottom tab bar** with 5 items: **Home, Exams, Sessions, Analytics, Settings** (Lucide: `House`, `FileText`, `Radio`, `BarChart3`, `Settings`). The active tab is `--sky-text`: `--sky` on white is only 2.7:1. Bottom bar respects `env(safe-area-inset-bottom)`.
 - Cards stack in one column. Stat cards become a 2 × 2 grid.
 - Wide tables keep their columns and **scroll sideways** inside their card (`overflow-x: auto`), with the first column sticky.
 - Live classroom roster on phone keeps only **name, status, monitoring flag**.
@@ -311,7 +319,7 @@ Font: **Plus Jakarta Sans** (weights 400, 500, 600, 700, 800) via `next/font/goo
 | --- | --- | --- | --- |
 | Hero line 1 | 34 / 500 (mobile 23) | normal | "Online exams," |
 | Hero line 2 | 52 / 500 (mobile 32) | normal | "made simple for teachers" |
-| Page title | 32 / 700 (mobile 24) | −0.03em | "Good evening, Dr. Ndiaye" |
+| Page title | 32 / 700 (28 on pages other than the dashboard, mobile 24) | −0.03em | "Good evening, Dr. Ndiaye" |
 | Question (student) | 28 / 700 (mobile 21) | −0.02em | "Which traversal is in order?" |
 | Section heading | 20–22 / 700 | −0.02em | "Score distribution" |
 | Card title | 16 / 700 | 0 | "Publish checklist" |

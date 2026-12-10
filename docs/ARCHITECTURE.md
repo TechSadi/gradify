@@ -481,7 +481,7 @@ Production uses the Resend HTTPS API (Render blocks SMTP). Development sends ove
 ## Web client (`apps/web`)
 
 - **Rendering:** public pages (`/`, legal pages) are static (SSG). Auth, teacher and student pages are client components inside server layouts; data comes from the API via TanStack Query. No server-side data fetching with user credentials in v1 (keeps auth in one place).
-- **Route groups:** `(public)`, `(auth)`, `(teacher)` (app shell + `RequireTeacher`), `(student)` (no shell, minimal JS). Routes are listed in DESIGN-NOTES §2.
+- **Route groups:** `(public)`, `(auth)`, `(teacher)` (`RequireTeacher`, split into `(shell)` with the app shell and `(focus)` for full-width screens), `(student)` (no shell, minimal JS). Routes are listed in DESIGN-NOTES §2.
 - **Student bundle budget:** `/join`, `/exam/*` under 120 KB gzipped JS on first load (no charting, no shadcn components they don't use, `next/dynamic` for dialogs). Tested in CI with `@next/bundle-analyzer` output check. Works on slow 3G and cheap Android phones.
 - **API client** (`lib/api.ts`): typed `fetch` wrapper, parses `{ error }`, throws `ApiError(code, message)`, refreshes once on 401. Response bodies are validated with the shared zod schemas in development only.
 - **Socket client** (`lib/socket.ts`): one socket per tab, created after auth or join; reconnection with backoff (max 10 s); exposes `emitWithAck(event, payload, timeoutMs = 8000)`. A `ConnectionBanner` shows "Connection lost, reconnecting…" after 3 s disconnected (DESIGN-NOTES errors · Offline).

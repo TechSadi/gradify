@@ -1,9 +1,13 @@
 'use client';
 
-import { Copy, Ellipsis, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Copy, Ellipsis, FileText, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Logo } from '@/components/brand/Logo';
+import { EmptyState } from '@/components/common/EmptyState';
+import { StatCard } from '@/components/common/StatCard';
+import { StatusPill } from '@/components/common/StatusPill';
+import { UsageMeter } from '@/components/common/UsageMeter';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -73,16 +77,10 @@ export function Components({ theme }: { theme: string }) {
       </Sample>
 
       <Sample title="Badge">
-        <Badge dot>Draft</Badge>
-        <Badge variant="info" dot>
-          Scheduled
-        </Badge>
-        <Badge variant="success" dot>
-          Live
-        </Badge>
-        <Badge variant="amber" dot>
-          Closed
-        </Badge>
+        <StatusPill status="draft" />
+        <StatusPill status="scheduled" />
+        <StatusPill status="live" />
+        <StatusPill status="closed" />
         <Badge variant="warning">0:48 left</Badge>
         <Badge variant="danger">Wrong code</Badge>
         <Badge variant="sky">From PDF</Badge>
@@ -153,6 +151,42 @@ export function Components({ theme }: { theme: string }) {
             <Button>Publish</Button>
             <Button variant="secondary">Preview</Button>
           </CardFooter>
+        </Card>
+      </Sample>
+
+      <Sample title="Stat card">
+        <StatCard label="Average score" value="71%" trend="+4 pts" isPositive />
+        <StatCard label="Attempts this month" value="412" trend="of 1,000" />
+      </Sample>
+
+      <Sample title="Usage meter">
+        <div className="flex w-full flex-col gap-5">
+          <UsageMeter label="Published exams this month" used={8} limit={20} />
+          <UsageMeter label="Student attempts this month" used={412} limit={1_000} isHighlighted />
+          <div className="max-w-[212px]">
+            <UsageMeter
+              variant="compact"
+              label="Free plan"
+              used={412}
+              limit={1_000}
+              unit="attempts this month"
+            />
+          </div>
+        </div>
+      </Sample>
+
+      <Sample title="Empty state">
+        <Card className="w-full">
+          <EmptyState
+            icon={FileText}
+            title="No exams yet"
+            description="Your exams will be listed here."
+          >
+            <Button>
+              <Plus aria-hidden="true" />
+              New exam
+            </Button>
+          </EmptyState>
         </Card>
       </Sample>
 

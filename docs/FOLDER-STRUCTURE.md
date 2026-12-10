@@ -126,27 +126,29 @@ gradify/
 │           ├── middleware.ts         # signed-in hint redirects only
 │           ├── config.ts             # APP_NAME, APP_URL, SOCKET_URL (validated; only place that reads process.env)
 │           ├── env.d.ts              # types of those variables
-│           ├── test/                 # Vitest setup
+│           ├── test/                 # Vitest setup, expectAccessible (axe)
 │           ├── app/
 │           │   ├── layout.tsx        # fonts, theme script, providers
 │           │   ├── not-found.tsx     # 404 screen
 │           │   ├── error.tsx
 │           │   ├── (public)/         # page.tsx (homepage), privacy/, terms/
 │           │   ├── (auth)/           # signup/, signin/, forgot-password/, reset-password/, verify-email/
-│           │   ├── (teacher)/        # layout.tsx (app shell + RequireTeacher)
-│           │   │   ├── dashboard/
-│           │   │   ├── exams/        # page.tsx, new/, [examId]/edit|import|import/[jobId]|publish|preview
-│           │   │   ├── sessions/     # page.tsx, [sessionId]/live|results|submissions
-│           │   │   ├── analytics/
-│           │   │   └── settings/
+│           │   ├── (teacher)/        # layout.tsx (RequireTeacher)
+│           │   │   ├── (shell)/      # layout.tsx (app shell: sidebar, top bar, tab bar)
+│           │   │   │   ├── dashboard/  analytics/  settings/
+│           │   │   │   ├── exams/    # page.tsx, new/, [examId]/import|import/[jobId]|publish
+│           │   │   │   └── sessions/ # page.tsx, [sessionId]/submissions
+│           │   │   └── (focus)/      # full-width screens without the shell
+│           │   │       ├── exams/    # [examId]/edit|preview
+│           │   │       └── sessions/ # [sessionId]/live|results
 │           │   ├── (student)/        # join/, j/[code]/, exam/[code]/ (page, lobby/, done/)
 │           │   └── dev/design-system/ # living style guide, not in production
 │           ├── styles/               # tokens.css (light + dark), globals.css
 │           ├── components/
 │           │   ├── ui/               # shadcn/ui: Button, Input, Card, Dialog, Tabs, Switch, Badge, Table, Sonner…
-│           │   ├── layout/           # Sidebar, TopBar, MobileTabBar, PublicNavbar, AuthSplit
+│           │   ├── layout/           # Sidebar, TopBar, MobileTabBar, navigation.ts, PageContainer, PageHeader, FocusHeader, PublicNavbar, ExamCodeField, AuthSplit, Stage, SkipLink
 │           │   ├── brand/            # Logo
-│           │   └── common/           # ThemeProvider, ThemeToggle, StatusPill, StatCard, EmptyState, UsageMeter, ConnectionBanner, QrCode
+│           │   └── common/           # ThemeProvider, ThemeToggle, Avatar, StatusPill, StatCard, EmptyState, MessageCard, UsageMeter, ConnectionBanner, QrCode
 │           ├── features/             # one folder per feature: components, hooks, api, messages.ts
 │           │   ├── home/  auth/  dashboard/  exams/  builder/  import/  publish/
 │           │   ├── sessions/  live/  results/  submissions/  settings/

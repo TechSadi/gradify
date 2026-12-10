@@ -17,6 +17,11 @@
   --track: #efe8dc;
   --segment-active: #ffffff;
   --navbar: #2c3648;
+  --navbar-foreground: #e6ebf2;
+  --navbar-sub: #c9d1dd;
+  --navbar-border: #4a566b;
+  --navbar-outline: #8c99ad;
+  --accent-on-navy: #7dd3f5;
 
   --foreground: #253041;
   --foreground-sub: #4a5568;
@@ -65,6 +70,8 @@
   --sidebar-active-foreground: #ffffff;
   --sidebar-card: #354155;
   --sidebar-border: #3e4a5e;
+  --sidebar-sub: #c9d1dd;
+  --sidebar-track: #4a566b;
 }
 
 .dark {
@@ -80,6 +87,11 @@
   --track: #313c50;
   --segment-active: #3a465b;
   --navbar: #111722;
+  --navbar-foreground: #e6ebf2;
+  --navbar-sub: #c9d1dd;
+  --navbar-border: #4a566b;
+  --navbar-outline: #8c99ad;
+  --accent-on-navy: #7dd3f5;
 
   --foreground: #eaeef4;
   --foreground-sub: #b3bdcc;
@@ -128,6 +140,8 @@
   --sidebar-active-foreground: #cdeeff;
   --sidebar-card: #1f2735;
   --sidebar-border: #313c50;
+  --sidebar-sub: #b3bdcc;
+  --sidebar-track: #2b3547;
 }
 
 /* The same in both themes. */
