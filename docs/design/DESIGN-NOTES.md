@@ -267,6 +267,7 @@ shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these h
 - Mobile: drop the navy panel; logo above the form.
 - Inputs: 46 px tall, 12 px radius, 1.5 px `--input-border`, label 13/600 above, error text 13 px `--danger-text` below. Focus = 2 px sky ring.
 - Google button first, then an "or" divider, then email form.
+- New-password placeholder: "At least 10 characters". The mockups say 8, but the minimum is 10 (SECURITY.md).
 
 ### 4.6 Student screens
 

@@ -47,7 +47,7 @@ A message over 64 KB (`MAX_SOCKET_PAYLOAD_BYTES`, Socket.IO's `maxHttpBufferSize
 { ok: false, error: { code, message } }
 ```
 
-Codes every event can return: `VALIDATION_ERROR` (message names the first problem), `RATE_LIMITED`, `INTERNAL_ERROR` ("Something went wrong.", the real error is only logged), `FORBIDDEN` (wrong kind of identity for this event, e.g. a student sending a teacher command). Handlers add their own codes. Payloads are strict: unknown fields are rejected. Ids are UUIDs.
+Codes every event can return: `VALIDATION_ERROR` (message names the first problem), `RATE_LIMITED`, `INTERNAL_ERROR` ("Something went wrong.", the real error is only logged), `FORBIDDEN` (wrong kind of identity for this event, e.g. a student sending a teacher command). Handlers add their own codes. Payloads are strict: unknown fields are rejected. Ids are UUIDs. Every time in a payload or an ack (`serverNow`, `endsAt`, `deadlineAt`, `joinedAt`, `savedAt`…) is a number: epoch milliseconds.
 
 "Owner" means the teacher who owns the session (`exam_sessions.ownerId = socket.data.userId`), checked from the database on every command, never from client data. "This participant" means `socket.data.participantId`, and the attempt must belong to it.
 

@@ -1,0 +1,64 @@
+/** Product-wide limits and timings. Plan-dependent limits are in plans.ts. */
+
+// Sessions and joining
+export const JOIN_CODE_LENGTH = 6;
+export const MAX_STUDENTS_PER_SESSION = 150;
+export const MIN_STUDENT_NAME_LENGTH = 2;
+export const MAX_STUDENT_NAME_LENGTH = 60;
+/** How long "Let them continue on another device" stays open. */
+export const REJOIN_WINDOW_MIN = 10;
+
+// Teacher accounts
+export const MIN_PASSWORD_LENGTH = 10;
+export const MAX_PASSWORD_LENGTH = 128;
+export const MIN_TEACHER_NAME_LENGTH = 2;
+export const MAX_TEACHER_NAME_LENGTH = 100;
+export const MAX_DISPLAY_TITLE_LENGTH = 100;
+export const MAX_SCHOOL_LENGTH = 150;
+export const MAX_EMAIL_LENGTH = 254;
+export const EMAIL_CODE_LENGTH = 6;
+export const EMAIL_CODE_RESEND_COOLDOWN_SEC = 60;
+/** 32 random bytes in base64url. */
+export const RESET_TOKEN_LENGTH = 43;
+
+// Exams and questions
+export const MIN_MCQ_OPTIONS = 2;
+export const MAX_MCQ_OPTIONS = 6;
+export const MAX_OPTION_ID_LENGTH = 20;
+export const MAX_ACCEPTED_ANSWERS = 10;
+export const MAX_ACCEPTED_ANSWER_LENGTH = 100;
+export const MIN_QUESTION_POINTS = 1;
+export const MAX_QUESTION_POINTS = 100;
+export const MIN_TIME_LIMIT_SEC = 60;
+export const MAX_TIME_LIMIT_SEC = 28_800;
+
+// Taking an exam
+export const MAX_BLANK_ANSWER_LENGTH = 500;
+export const AUTOSAVE_DEBOUNCE_MS = 400;
+export const MAX_TIME_SPENT_MS = 3_600_000;
+/** Default time after the deadline during which saves already on their way still count. */
+export const GRACE_SEC = 5;
+export const MAX_GRACE_SEC = 30;
+
+// Sockets
+export const SOCKET_ACK_TIMEOUT_MS = 8_000;
+export const CLOCK_PING_INTERVAL_MS = 60_000;
+export const MAX_SOCKET_PAYLOAD_BYTES = 64 * 1024;
+export const MAX_SOCKETS_PER_TEACHER = 10;
+export const MAX_SOCKETS_PER_STUDENT = 3;
+/** Longest duration a monitoring event may report. */
+export const MAX_INTEGRITY_DURATION_MS = 86_400_000;
+
+export interface RateLimit {
+  max: number;
+  windowMs: number;
+}
+
+// Per identity (teacher or participant), across all of their sockets
+export const ANSWER_SAVE_RATE_LIMIT: RateLimit = { max: 20, windowMs: 5_000 };
+export const INTEGRITY_RATE_LIMIT: RateLimit = { max: 20, windowMs: 10_000 };
+export const CLOCK_RATE_LIMIT: RateLimit = { max: 5, windowMs: 10_000 };
+export const ATTEMPT_WATCH_RATE_LIMIT: RateLimit = { max: 10, windowMs: 10_000 };
+export const LIVE_WATCH_RATE_LIMIT: RateLimit = { max: 20, windowMs: 10_000 };
+export const SESSION_COMMAND_RATE_LIMIT: RateLimit = { max: 10, windowMs: 10_000 };
+export const REJOIN_RATE_LIMIT: RateLimit = { max: 10, windowMs: 60_000 };
