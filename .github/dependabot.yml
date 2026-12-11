@@ -16,13 +16,18 @@ updates:
     groups:
       npm-minor-and-patch:
         update-types: [minor, patch]
-    # The docs fix Next.js 15 and Node 22, so moving to a new major is a decision, not an update.
+    # The docs fix Next.js 15, NestJS 11 and Node 22, so a new major is a decision, not an update.
     ignore:
       - dependency-name: next
         update-types: ['version-update:semver-major']
       - dependency-name: '@next/eslint-plugin-next'
         update-types: ['version-update:semver-major']
       - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@nestjs/*'
+        update-types: ['version-update:semver-major']
+      # Remove this once typescript-eslint and Next.js support TypeScript 7.
+      - dependency-name: typescript
         update-types: ['version-update:semver-major']
 
   - package-ecosystem: pip
