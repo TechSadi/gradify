@@ -16,3 +16,7 @@ allowBuilds:
   esbuild: false
   protobufjs: false
   ssh2: false
+
+overrides:
+  # Next.js 15 pins 8.4.31, which has known vulnerabilities. Remove this once Next.js pins 8.5.23 or newer.
+  'next>postcss': 8.5.34

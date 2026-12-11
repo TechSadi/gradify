@@ -113,6 +113,12 @@ the web app, or uses the one already running on port 3000.
 | `pnpm e2e`                     | Playwright end-to-end tests                         |
 | `pnpm py:test` / `py:lint`     | Test or lint the import worker                      |
 
+## Checks on GitHub
+
+Every push and pull request runs lint, type checks, unit, integration, import worker and Playwright tests
+(`.github/workflows/ci.yml`). It also fails when a production dependency has a known high or critical
+vulnerability; `pnpm audit --prod` shows the details. Dependabot proposes updates every week.
+
 ## Where things are
 
 | Folder            | What it holds                                            |
