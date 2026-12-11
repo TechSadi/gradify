@@ -15,9 +15,9 @@ Teacher / student browser│                                                    
    ├──────────────▶ Vercel (Next.js app, apps/web) ── rewrite /api/* ──▶ Render web service (Docker, apps/api) ──▶ Neon Postgres
    │                                                                     │  NestJS: REST + Socket.IO + job runner     │
    │  wss  (Socket.IO, straight to Render; Vercel can't proxy WebSockets)│  + deadline scheduler                      ├─▶ Upstash Redis (rate limits)
-   └──────────────────────────────────────────────────────────────────▶ │  spawns: python -m gradify_import (per job) ├─▶ Cloudflare R2 (uploads, backups)
+   └──────────────────────────────────────────────────────────────────▶ │  spawns: python -m gradify_import (per job) ├─▶ Backblaze B2 (uploads, backups)
    │  https PUT (presigned, uploads only)                                                                            └─▶ Resend (email, HTTPS API)
-   └──────────────▶ Cloudflare R2
+   └──────────────▶ Backblaze B2
 ```
 
 - **One TypeScript codebase**, one database, one backend process. A small Python program handles document import and OCR, started as a child process per job.
@@ -55,7 +55,7 @@ Decided 2026-12-09: the first launch runs entirely on free tiers. Move to paid h
 | Keep-awake | cron-job.org (or UptimeRobot) hitting `GET /api/health` every 10 min | Free | `/api/health` must **not** query Postgres (see Operations), or Neon never sleeps. |
 | Database | Neon Free | 100 CU-hours per month (≈ 400 h at the 0.25 CU default), scales to zero after 5 min idle (cannot be disabled), 0.5–1 GB storage per project, 6 h restore history | The DB must be able to sleep when nobody is using Gradify. No idle polling: background loops run only while an exam is open. Cold start on first query after sleep adds ~0.5–1 s. |
 | Redis | Upstash Redis Free | 500K commands per month, 250 MB | Used only for auth and join rate limits and lockout counters (a few commands per request). **Not** used for Socket.IO, presence, autosave or job queues. If `REDIS_URL` is unset (dev, tests) the same interface falls back to memory. |
-| Object storage | Cloudflare R2 | 10 GB, 1M writes / 10M reads per month, free egress | Private buckets. Uploads go browser → R2 with a presigned PUT. Nightly DB dumps go here. |
+| Object storage | Backblaze B2 (S3-compatible API) | 10 GB; free egress up to 3x the average stored; upload, download and list calls free (checked 2026-12-11) | Private buckets. Uploads go browser → B2 with a presigned PUT. Nightly DB dumps go here. B2 keeps old versions: a delete without a version ID only hides the file. Code that deletes files must delete every version, and each bucket needs a lifecycle rule that removes hidden files after 1 day. |
 | Email | Resend Free | Small daily quota | Verification codes, password reset links, two optional notifications. |
 | Errors, uptime | Sentry Free, UptimeRobot Free | Small-team limits | Off when DSN is unset. |
 
@@ -144,7 +144,7 @@ Argon2id via `@node-rs/argon2` (`memoryCost 19456 KiB, timeCost 2, parallelism 1
 | `POST /api/auth/password/change` | Signed in. `{ currentPassword, newPassword }`. | 401 `INVALID_CREDENTIALS` |
 | `GET /api/auth/google/start` | Redirects to Google with `state` + PKCE `code_verifier` (both in a short-lived HttpOnly cookie `gr_oauth`, 10 min). `?next=` is validated by `safeNextPath`. | — |
 | `GET /api/auth/google/callback` | Exchanges the code, verifies the ID token (`aud`, `iss`, `exp`, `email_verified`). Links to an existing user with the same verified email, or creates a verified user. Sets refresh cookie, redirects to `next` or `/dashboard`. | Redirects to `/signin?error=google` |
-| `DELETE /api/users/me` | `{ confirmEmail }` must equal the account email (and `password` if the account has one). Deletes the user and everything they own (exams, versions, sessions, participants, attempts, answers, imports, files in R2) in one transaction plus an R2 cleanup job. Audit rows keep `actorId` null-ed. | 400, 401 |
+| `DELETE /api/users/me` | `{ confirmEmail }` must equal the account email (and `password` if the account has one). Deletes the user and everything they own (exams, versions, sessions, participants, attempts, answers, imports, files in B2) in one transaction plus an B2 cleanup job. Audit rows keep `actorId` null-ed. | 400, 401 |
 
 The Google redirect URI is `APP_URL/api/auth/google/callback`, which goes through the Vercel rewrite, so the cookie is set on the app's own domain.
 
@@ -383,7 +383,7 @@ Events go over the socket as `integrity:event { attemptId, type, at, durationMs?
 ```
 Teacher browser                     API (Node)                                  Python child process
   │ POST /api/imports/upload-url ─▶ checks limits, makes key, presigned PUT (5 min)
-  │ PUT file ─────────────────────────────────────────────────▶ R2 (private bucket)
+  │ PUT file ─────────────────────────────────────────────────▶ B2 (private bucket)
   │ POST /api/imports {key,name} ─▶ HEAD object: size ≤ 20 MB; download to /tmp;
   │                                 magic bytes = %PDF or PK(docx with word/document.xml);
   │                                 SHA-256; duplicate-file check; job status=queued;
@@ -403,9 +403,9 @@ Teacher browser                     API (Node)                                  
   - DOCX: `python-docx` paragraphs, numbering and tables; images inside DOCX are ignored in v1.
 - **Parsing** (`gradify_import/parse.py`, golden-file tested): splits on question numbering (`1.`, `1)`, `Q1`, `Question 1`), detects options (`A.`/`a)`/`(a)`/`i.`–`iv.` lines or inline), True/False patterns, blanks (`____`, `……`, `[blank]`), and an answer key section (`Answers`, `Answer key`, `1. B` lists) to fill `proposedCorrect`. Each draft gets `confidence` (0–1) and `flags`. **No correct answer is ever guessed**: without an answer key, `proposedCorrect` is null and the draft is flagged `no_answer`.
 - **Duplicates:** drafts whose normalized stem matches another draft or an existing question in the exam get `duplicate`.
-- **Review screen:** original page on the left (page images rendered by the worker on demand: `GET /api/imports/:id/pages/:n.png` spawns a quick render, caches the PNG in R2 under the job, signed URL 10 min), drafts on the right with flags, Edit / Remove, "Approve all remaining", "Add N questions to exam". Approving validates the draft like any question. Nothing is published by importing.
+- **Review screen:** original page on the left (page images rendered by the worker on demand: `GET /api/imports/:id/pages/:n.png` spawns a quick render, caches the PNG in B2 under the job, signed URL 10 min), drafts on the right with flags, Edit / Remove, "Approve all remaining", "Add N questions to exam". Approving validates the draft like any question. Nothing is published by importing.
 - **Failure:** a crash, timeout or unreadable file sets `status = failed` with a teacher-readable `error` ("We couldn't read this file. Try exporting it again as PDF."). The job and drafts stay listed; nothing disappears. A failed job can be retried once.
-- **Original file privacy:** only the owner can get its signed URL; students never see it. Files are deleted from R2 30 days after the job finishes (lifecycle rule) or when the exam is deleted.
+- **Original file privacy:** only the owner can get its signed URL; students never see it. Files are deleted from B2 30 days after the job finishes (lifecycle rule) or when the exam is deleted.
 
 ## Results, analytics and exports (`modules/results`, `modules/analytics`, `modules/exports`)
 
@@ -452,7 +452,7 @@ No Redis queue on the free tier (Upstash's 500K commands a month would be eaten 
 | Import jobs | `JobRunner`: `import_jobs` is the queue. `wake()` on enqueue and at boot claims the oldest `queued` job with `UPDATE … SET status='processing' WHERE id = (SELECT id … FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`. Concurrency 1 (memory). Jobs stuck in `processing` for > 10 min at boot are re-queued once, then failed. No polling when the queue is empty. |
 | Emails | Sent inline after the transaction commits (`EmailService.send`, 3 retries with backoff, failures logged to Sentry). Not critical-path. |
 | Cleanups (expired refresh tokens, email codes, old exports, history > 12 months) | `MaintenanceService` runs once on boot and then every 6 h **only while the process is awake**. Each is a single bounded `DELETE … WHERE … LIMIT 1000`. |
-| Nightly backup | GitHub Actions scheduled workflow at 02:00 UTC: `pg_dump` (Neon direct URL) → gzip → age-encrypt → R2 `gradify-backups/YYYY/MM/DD.sql.gz.age`, keep 30 days. Monthly restore drill into a Neon branch. |
+| Nightly backup | GitHub Actions scheduled workflow at 02:00 UTC: `pg_dump` (Neon direct URL) → gzip → age-encrypt → B2 `gradify-backups/YYYY/MM/DD.sql.gz.age`, keep 30 days. Monthly restore drill into a Neon branch. |
 
 `JobRunner` and `DeadlineScheduler` sit behind interfaces (`JobQueue`, `Scheduler`) so BullMQ on a paid Redis can replace them when Gradify scales out.
 
@@ -513,7 +513,7 @@ Production uses the Resend HTTPS API (Render blocks SMTP). Development sends ove
 | `email` | Templates and sending | — |
 | `jobs` | Job runner, maintenance | — |
 
-Each module folder holds `*.module.ts`, `*.controller.ts`, `*.service.ts`, `*.serializer.ts`, `*.service.spec.ts`, `*.e2e-spec.ts`.
+Each module folder holds `*.module.ts`, `*.controller.ts`, `*.service.ts`, `*.serializer.ts`, `*.service.spec.ts`. Integration tests are in `apps/api/test/integration/*.int-spec.ts`.
 
 ## Errors
 
