@@ -6,11 +6,14 @@ The target layout of the repo. Claude Code builds it in milestone 0 (setup); mos
 gradify/
 ├── CLAUDE.md                         # rules Claude Code reads every session (see below)
 ├── README.md                         # what it is, how to run it locally
-├── package.json                      # root scripts: dev, build, test, lint, typecheck, db:*, e2e
+├── package.json                      # root scripts: dev, build, test, test:int, lint, typecheck, format, db:*, e2e, py:*
 ├── pnpm-workspace.yaml               # apps/*, packages/*, e2e
 ├── turbo.json                        # task pipeline and caching
 ├── tsconfig.base.json                # strict TypeScript settings shared by every workspace
-├── .eslintrc.cjs / .prettierrc       # one lint and format config for the repo
+├── eslint.config.mjs / .prettierrc   # one lint and format config for the repo (ESLint flat config)
+├── .prettierignore / .editorconfig   # what Prettier skips; editor defaults
+├── .gitignore / .nvmrc               # ignored files; Node 22
+├── pnpm-lock.yaml                    # exact dependency versions, always committed
 ├── docker-compose.yml                # local Postgres 16 + Redis 7 (Mailpit for emails)
 ├── .env.example                      # every env var, documented, no secrets
 ├── .github/
@@ -50,17 +53,23 @@ gradify/
 ├── apps/
 │   ├── api/                          # @gradify/api — NestJS 11
 │   │   ├── Dockerfile                # node 22 slim + tesseract + python venv (workers/import)
+│   │   ├── webpack.config.js         # nest build: bundles packages/shared into dist/main.js
 │   │   ├── render.yaml               # one free web service, healthCheckPath /api/health
+│   │   ├── prisma.config.ts          # Prisma command line: schema path, migration URL
 │   │   ├── prisma/
 │   │   │   ├── schema.prisma
-│   │   │   ├── migrations/           # incl. 0002_append_only.sql (versions + audit triggers)
-│   │   │   └── seed.ts               # mockup demo data (Dr. A. Ndiaye, 38 students…)
-│   │   ├── test/                     # Testcontainers setup, factories, socket helpers
+│   │   │   ├── migrations/           # incl. 0002_append_only (versions + audit triggers)
+│   │   │   ├── reset.ts              # empties the local database
+│   │   │   ├── seed.ts               # mockup demo data (Dr. A. Ndiaye, 38 students…)
+│   │   │   └── seed/                 # the demo data itself
+│   │   ├── test/                     # integration/*.int-spec.ts, support/ (Testcontainers setup, factories, socket helpers)
 │   │   └── src/
 │   │       ├── main.ts               # bootstrap: helmet, CORS, cookies, pino, Socket.IO adapter, shutdown hooks
 │   │       ├── app.module.ts
+│   │       ├── app.setup.ts          # middleware in order, shared by main.ts and the tests
 │   │       ├── config/env.ts         # reads and validates env vars at boot (only place that reads process.env)
-│   │       ├── prisma/               # PrismaService, transaction helper
+│   │       ├── generated/prisma/     # Prisma client, generated, not committed
+│   │       ├── prisma/               # PrismaService with the transaction and purge helpers
 │   │       ├── common/
 │   │       │   ├── guards/           # AuthGuard (teacher), StudentGuard, VerifiedEmailGuard, RateLimitGuard
 │   │       │   ├── pipes/            # ZodValidationPipe
@@ -105,7 +114,9 @@ gradify/
 │   │           └── ids.ts            # uuidv7, join codes
 │   └── web/                          # @gradify/web — Next.js 15 App Router
 │       ├── next.config.ts            # rewrites /api/* → API_ORIGIN, security headers, CSP
-│       ├── tailwind.config.ts
+│       ├── tailwind.config.ts        # maps tokens.css to Tailwind names
+│       ├── postcss.config.mjs
+│       ├── vitest.config.ts
 │       ├── components.json           # shadcn/ui config
 │       ├── public/
 │       │   ├── favicon.svg
@@ -113,37 +124,43 @@ gradify/
 │       │   └── sounds/one-minute.mp3
 │       └── src/
 │           ├── middleware.ts         # signed-in hint redirects only
-│           ├── config.ts             # APP_NAME, APP_URL, SOCKET_URL (validated)
+│           ├── config.ts             # APP_NAME, APP_URL, SOCKET_URL (validated; only place that reads process.env)
+│           ├── env.d.ts              # types of those variables
+│           ├── test/                 # Vitest setup, expectAccessible (axe)
 │           ├── app/
 │           │   ├── layout.tsx        # fonts, theme script, providers
 │           │   ├── not-found.tsx     # 404 screen
 │           │   ├── error.tsx
 │           │   ├── (public)/         # page.tsx (homepage), privacy/, terms/
 │           │   ├── (auth)/           # signup/, signin/, forgot-password/, reset-password/, verify-email/
-│           │   ├── (teacher)/        # layout.tsx (app shell + RequireTeacher)
-│           │   │   ├── dashboard/
-│           │   │   ├── exams/        # page.tsx, new/, [examId]/edit|import|import/[jobId]|publish|preview
-│           │   │   ├── sessions/     # page.tsx, [sessionId]/live|results|submissions
-│           │   │   ├── analytics/
-│           │   │   └── settings/
+│           │   ├── (teacher)/        # layout.tsx (RequireTeacher)
+│           │   │   ├── (shell)/      # layout.tsx (app shell: sidebar, top bar, tab bar)
+│           │   │   │   ├── dashboard/  analytics/  settings/
+│           │   │   │   ├── exams/    # page.tsx, new/, [examId]/import|import/[jobId]|publish
+│           │   │   │   └── sessions/ # page.tsx, [sessionId]/submissions
+│           │   │   └── (focus)/      # full-width screens without the shell
+│           │   │       ├── exams/    # [examId]/edit|preview
+│           │   │       └── sessions/ # [sessionId]/live|results
 │           │   ├── (student)/        # join/, j/[code]/, exam/[code]/ (page, lobby/, done/)
 │           │   └── dev/design-system/ # living style guide, not in production
 │           ├── styles/               # tokens.css (light + dark), globals.css
 │           ├── components/
 │           │   ├── ui/               # shadcn/ui: Button, Input, Card, Dialog, Tabs, Switch, Badge, Table, Sonner…
-│           │   ├── layout/           # Sidebar, TopBar, MobileTabBar, PublicNavbar, AuthSplit
+│           │   ├── layout/           # Sidebar, TopBar, MobileTabBar, navigation.ts, PageContainer, PageHeader, FocusHeader, PublicNavbar, ExamCodeField, AuthSplit, Stage, SkipLink
 │           │   ├── brand/            # Logo
-│           │   └── common/           # StatusPill, StatCard, EmptyState, UsageMeter, ConnectionBanner, QrCode
+│           │   └── common/           # ThemeProvider, ThemeToggle, Avatar, StatusPill, StatCard, EmptyState, MessageCard, UsageMeter, ConnectionBanner, QrCode
 │           ├── features/             # one folder per feature: components, hooks, api, messages.ts
 │           │   ├── home/  auth/  dashboard/  exams/  builder/  import/  publish/
 │           │   ├── sessions/  live/  results/  submissions/  settings/
 │           │   ├── join/
 │           │   └── exam/             # useAttempt, useAnswer, offlineQueue, useServerClock, TimerPill, monitoring/
-│           ├── lib/                  # api.ts, socket.ts, auth/, theme, sound.ts, format.ts (dates, durations)
+│           ├── lib/                  # api.ts, socket.ts, auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations)
 │           └── hooks/
+├── scripts/
+│   └── py.mjs                        # runs pytest and ruff with the worker's venv (py:test, py:lint)
 ├── workers/
-│   └── import/                       # Python 3.12 package gradify_import (run by the API, never on its own server)
-│       ├── pyproject.toml            # pymupdf, python-docx, pytesseract, pillow; pytest
+│   └── import/                       # Python (3.12 or newer) package gradify_import (run by the API, never on its own server)
+│       ├── pyproject.toml            # pymupdf, python-docx, pytesseract, pillow; pytest, ruff
 │       ├── gradify_import/
 │       │   ├── __main__.py           # CLI: --in, --max-ocr-pages, --render-page; JSON lines to stdout
 │       │   ├── extract_pdf.py
@@ -156,15 +173,15 @@ gradify/
 │           └── golden/               # expected drafts per fixture
 └── e2e/                              # @gradify/e2e — Playwright tests (own workspace package)
     ├── playwright.config.ts          # desktop Chromium + mobile WebKit (390 px)
-    ├── tests/                        # teacher-*.spec.ts, student-*.spec.ts, live.spec.ts, a11y.spec.ts
+    ├── tests/                        # smoke.spec.ts, teacher-*.spec.ts, student-*.spec.ts, live.spec.ts, a11y.spec.ts
     └── load/                         # k6 scripts: live-150.js, autosave-burst.js
 ```
 
 ## Naming rules
 
 - Packages are `@gradify/<name>` internally; renaming the product only touches `APP_NAME` and copy, not package names.
-- Files: `kebab-case` for routes (Next.js folders), `camelCase.ts` for modules and hooks, `PascalCase.tsx` for React components, NestJS's `<feature>.<kind>.ts` (`exams.service.ts`).
-- Tests sit next to the code: `*.test.ts` (Vitest, shared), `*.spec.ts` (Jest unit, API), `*.e2e-spec.ts` (API integration), `e2e/tests/*.spec.ts` (Playwright).
+- Files: `kebab-case` for routes (Next.js folders), `camelCase.ts` for modules and hooks, `PascalCase.tsx` for React components (except `components/ui/`, which keeps the lowercase names shadcn/ui generates and imports), NestJS's `<feature>.<kind>.ts` (`exams.service.ts`).
+- Tests sit next to the code: `*.test.ts(x)` (Vitest, shared and web), `*.spec.ts` (Jest unit, API), `*.e2e-spec.ts` (API integration), `e2e/tests/*.spec.ts` (Playwright).
 - One feature per folder on both sides (`apps/api/src/modules/<feature>`, `apps/web/src/features/<feature>`), so a pull request for one feature touches one folder per side plus `packages/shared`.
 
 ## What goes in `CLAUDE.md`

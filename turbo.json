@@ -1,0 +1,39 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "globalDependencies": ["tsconfig.base.json"],
+  "tasks": {
+    "db:generate": {
+      "inputs": ["prisma/schema.prisma", "prisma.config.ts", "package.json"],
+      "outputs": ["src/generated/**"]
+    },
+    "dev": {
+      "dependsOn": ["db:generate"],
+      "cache": false,
+      "persistent": true
+    },
+    "build": {
+      "dependsOn": ["^build", "db:generate"],
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
+    },
+    "lint": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/eslint.config.mjs"]
+    },
+    "//#lint:root": {},
+    "typecheck": {
+      "dependsOn": ["^typecheck", "db:generate"]
+    },
+    "test": {
+      "dependsOn": ["^test", "db:generate"],
+      "outputs": ["coverage/**"]
+    },
+    "test:int": {
+      "dependsOn": ["db:generate"],
+      "passThroughEnv": ["DOCKER_HOST", "TESTCONTAINERS_*"],
+      "cache": false
+    },
+    "e2e": {
+      "passThroughEnv": ["CI", "PLAYWRIGHT_*"],
+      "cache": false
+    }
+  }
+}

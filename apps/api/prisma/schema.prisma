@@ -1,0 +1,582 @@
+// The data model, explained in docs/ARCHITECTURE.md, Data model.
+// Prisma can't express the check constraints, the partial unique index on join codes, the
+// deferrable question order or the append-only triggers. They are only in the migrations.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Plan {
+  free
+
+  @@map("plan")
+}
+
+enum Theme {
+  light
+  dark
+  system
+
+  @@map("theme")
+}
+
+enum OauthProvider {
+  google
+
+  @@map("oauth_provider")
+}
+
+enum EmailCodePurpose {
+  verify_email
+
+  @@map("email_code_purpose")
+}
+
+enum ExamStatus {
+  draft
+  published
+  archived
+
+  @@map("exam_status")
+}
+
+enum QuestionType {
+  mcq
+  true_false
+  fill_blank
+
+  @@map("question_type")
+}
+
+enum QuestionSource {
+  manual
+  import
+
+  @@map("question_source")
+}
+
+enum SessionMode {
+  live
+  scheduled
+
+  @@map("session_mode")
+}
+
+enum SessionState {
+  lobby
+  running
+  paused
+  scheduled
+  open
+  ended
+
+  @@map("session_state")
+}
+
+enum SessionEndReason {
+  teacher
+  time
+  window_closed
+
+  @@map("session_end_reason")
+}
+
+enum AttemptStatus {
+  not_started
+  in_progress
+  submitted
+  voided
+
+  @@map("attempt_status")
+}
+
+enum SubmitReason {
+  student
+  time_up
+  teacher_ended
+  window_closed
+  violations
+
+  @@map("submit_reason")
+}
+
+enum IntegrityEventType {
+  tab_hidden
+  window_blur
+  fullscreen_exit
+  fullscreen_unsupported
+  copy_blocked
+  paste_blocked
+  context_menu_blocked
+  multiple_devices
+  reconnected
+
+  @@map("integrity_event_type")
+}
+
+enum ImportStatus {
+  uploaded
+  queued
+  processing
+  review
+  done
+  failed
+
+  @@map("import_status")
+}
+
+enum ImportStage {
+  reading
+  ocr
+  finding_questions
+  matching_key
+
+  @@map("import_stage")
+}
+
+enum ImportDraftStatus {
+  pending
+  approved
+  removed
+
+  @@map("import_draft_status")
+}
+
+enum ActorType {
+  teacher
+  student
+  system
+
+  @@map("actor_type")
+}
+
+// ---------------------------------------------------------------------------
+// Teachers and sign-in
+// ---------------------------------------------------------------------------
+
+/// Teachers only. Students have no account.
+model User {
+  id                   String    @id @default(uuid(7)) @db.Uuid
+  email                String    @unique @db.Citext
+  emailVerifiedAt      DateTime? @map("email_verified_at") @db.Timestamptz(3)
+  /// Null for Google-only accounts. PrismaService leaves it out of every result by default.
+  passwordHash         String?   @map("password_hash")
+  name                 String
+  displayTitle         String?   @map("display_title")
+  school               String?
+  avatarKey            String?   @map("avatar_key")
+  plan                 Plan      @default(free)
+  theme                Theme     @default(system)
+  notifyResultsReady   Boolean   @default(true) @map("notify_results_ready")
+  notifyImportFinished Boolean   @default(true) @map("notify_import_finished")
+  notifyUsage80        Boolean   @default(true) @map("notify_usage_80")
+  sessionVersion       Int       @default(0) @map("session_version")
+  lastLoginAt          DateTime? @map("last_login_at") @db.Timestamptz(3)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  deletedAt            DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  oauthAccounts     OauthAccount[]
+  refreshTokens     RefreshToken[]
+  emailCodes        EmailCode[]
+  passwordResets    PasswordReset[]
+  exams             Exam[]
+  publishedVersions ExamVersion[]
+  sessions          ExamSession[]
+  importJobs        ImportJob[]
+  usageCounters     UsageCounter[]
+
+  @@map("users")
+}
+
+model OauthAccount {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  userId         String        @map("user_id") @db.Uuid
+  provider       OauthProvider
+  providerUserId String        @map("provider_user_id")
+  email          String        @db.Citext
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerUserId])
+  @@index([userId])
+  @@map("oauth_accounts")
+}
+
+model RefreshToken {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  familyId   String    @map("family_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  persistent Boolean
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt     DateTime? @map("used_at") @db.Timestamptz(3)
+  ip         String?   @db.Inet
+  userAgent  String?   @map("user_agent")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model EmailCode {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  purpose   EmailCodePurpose
+  codeHash  String           @map("code_hash")
+  attempts  Int              @default(0)
+  expiresAt DateTime         @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime?        @map("used_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@map("email_codes")
+}
+
+model PasswordReset {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_resets")
+}
+
+// ---------------------------------------------------------------------------
+// Exams
+// ---------------------------------------------------------------------------
+
+/// The editable draft. What students take is an ExamVersion.
+model Exam {
+  id                    String     @id @default(uuid(7)) @db.Uuid
+  ownerId               String     @map("owner_id") @db.Uuid
+  title                 String
+  course                String?
+  instructions          String?
+  timeLimitSec          Int        @map("time_limit_sec")
+  status                ExamStatus @default(draft)
+  /// Goes up on every edit.
+  draftRevision         Int        @default(0) @map("draft_revision")
+  lastPublishedRevision Int?       @map("last_published_revision")
+  currentVersionId      String?    @map("current_version_id") @db.Uuid
+  /// The session settings used last, offered again at the next publish.
+  defaultSettings       Json       @default("{}") @map("default_settings")
+  createdAt             DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  owner          User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  currentVersion ExamVersion?  @relation("CurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
+  versions       ExamVersion[] @relation("ExamVersions")
+  questions      Question[]
+  sessions       ExamSession[]
+  importJobs     ImportJob[]
+
+  @@index([ownerId, updatedAt])
+  @@index([currentVersionId])
+  @@map("exams")
+}
+
+model Question {
+  id               String         @id @default(uuid(7)) @db.Uuid
+  examId           String         @map("exam_id") @db.Uuid
+  position         Int
+  type             QuestionType
+  stem             String
+  /// `[{ id, text }]`. Ids never change, so shuffling can't change what an answer means.
+  options          Json           @default("[]")
+  /// Null until the teacher chooses the answer. Never sent to students.
+  correct          Json?
+  matchRules       Json           @default("{\"caseSensitive\": false, \"ignoreAccents\": true, \"ignorePunctuation\": false}") @map("match_rules")
+  points           Int            @default(1)
+  explanation      String?
+  source           QuestionSource @default(manual)
+  importConfidence Float?         @map("import_confidence")
+  importDraftId    String?        @map("import_draft_id") @db.Uuid
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  exam           Exam          @relation(fields: [examId], references: [id], onDelete: Cascade)
+  importDraft    ImportDraft?  @relation("QuestionSourceDraft", fields: [importDraftId], references: [id], onDelete: SetNull)
+  approvedDrafts ImportDraft[] @relation("DraftQuestion")
+
+  /// Deferrable (see the migration), so questions can swap places in one transaction.
+  @@unique([examId, position])
+  @@index([importDraftId])
+  @@map("questions")
+}
+
+/// Immutable: a trigger rejects every UPDATE, and DELETE outside a purge (0002_append_only).
+model ExamVersion {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  examId        String   @map("exam_id") @db.Uuid
+  versionNo     Int      @map("version_no")
+  snapshot      Json
+  totalPoints   Int      @map("total_points")
+  questionCount Int      @map("question_count")
+  /// SHA-256 of the canonical snapshot.
+  contentHash   String   @map("content_hash")
+  publishedAt   DateTime @default(now()) @map("published_at") @db.Timestamptz(3)
+  publishedBy   String   @map("published_by") @db.Uuid
+
+  exam          Exam          @relation("ExamVersions", fields: [examId], references: [id], onDelete: Cascade)
+  publisher     User          @relation(fields: [publishedBy], references: [id], onDelete: Cascade)
+  currentOfExam Exam[]        @relation("CurrentVersion")
+  sessions      ExamSession[]
+  attempts      Attempt[]
+
+  @@unique([examId, versionNo])
+  @@index([publishedBy])
+  @@map("exam_versions")
+}
+
+// ---------------------------------------------------------------------------
+// Sessions and attempts
+// ---------------------------------------------------------------------------
+
+model ExamSession {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  examId         String            @map("exam_id") @db.Uuid
+  versionId      String            @map("version_id") @db.Uuid
+  ownerId        String            @map("owner_id") @db.Uuid
+  mode           SessionMode
+  /// Unique while the session has not ended: a partial index in the migration.
+  joinCode       String            @map("join_code")
+  state          SessionState
+  opensAt        DateTime?         @map("opens_at") @db.Timestamptz(3)
+  closesAt       DateTime?         @map("closes_at") @db.Timestamptz(3)
+  timeLimitSec   Int               @map("time_limit_sec")
+  startedAt      DateTime?         @map("started_at") @db.Timestamptz(3)
+  /// Live sessions: the deadline everyone shares, set by the server.
+  endsAt         DateTime?         @map("ends_at") @db.Timestamptz(3)
+  pausedAt       DateTime?         @map("paused_at") @db.Timestamptz(3)
+  pausedTotalSec Int               @default(0) @map("paused_total_sec")
+  endedAt        DateTime?         @map("ended_at") @db.Timestamptz(3)
+  endedReason    SessionEndReason? @map("ended_reason")
+  settings       Json
+  maxStudents    Int               @map("max_students")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  exam         Exam          @relation(fields: [examId], references: [id], onDelete: Cascade)
+  version      ExamVersion   @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  owner        User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  participants Participant[]
+  attempts     Attempt[]
+  stats        SessionStats?
+
+  @@index([ownerId, state])
+  @@index([state, closesAt])
+  @@index([examId])
+  @@index([versionId])
+  @@map("exam_sessions")
+}
+
+/// A student in one session.
+model Participant {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  sessionId          String    @map("session_id") @db.Uuid
+  name               String
+  /// The name normalized, so the same name can't join twice.
+  nameKey            String    @map("name_key")
+  tokenHash          String    @unique @map("token_hash")
+  rejoinAllowedUntil DateTime? @map("rejoin_allowed_until") @db.Timestamptz(3)
+  joinedAt           DateTime  @default(now()) @map("joined_at") @db.Timestamptz(3)
+  lastSeenAt         DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  /// HMAC of the address, for abuse only.
+  ipHash             String?   @map("ip_hash")
+  userAgentShort     String?   @map("user_agent_short")
+
+  session ExamSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  attempt Attempt?
+
+  @@unique([sessionId, nameKey])
+  @@map("participants")
+}
+
+model Attempt {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  participantId  String        @unique @map("participant_id") @db.Uuid
+  sessionId      String        @map("session_id") @db.Uuid
+  versionId      String        @map("version_id") @db.Uuid
+  questionOrder  Json          @map("question_order")
+  optionOrders   Json          @map("option_orders")
+  status         AttemptStatus @default(not_started)
+  startedAt      DateTime?     @map("started_at") @db.Timestamptz(3)
+  /// Set only by the server.
+  deadlineAt     DateTime?     @map("deadline_at") @db.Timestamptz(3)
+  submittedAt    DateTime?     @map("submitted_at") @db.Timestamptz(3)
+  submitReason   SubmitReason? @map("submit_reason")
+  submitKey      String?       @unique @map("submit_key") @db.Uuid
+  /// Wide enough for 200 questions of 100 points.
+  score          Decimal?      @db.Decimal(7, 2)
+  maxScore       Decimal       @map("max_score") @db.Decimal(7, 2)
+  durationSec    Int?          @map("duration_sec")
+  violationCount Int           @default(0) @map("violation_count")
+
+  participant     Participant      @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  session         ExamSession      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  version         ExamVersion      @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  answers         Answer[]
+  integrityEvents IntegrityEvent[]
+
+  @@index([status, deadlineAt])
+  @@index([sessionId, status])
+  @@index([versionId])
+  @@map("attempts")
+}
+
+model Answer {
+  attemptId     String   @map("attempt_id") @db.Uuid
+  /// A question in the attempt's version snapshot. Not a foreign key: the teacher may have
+  /// deleted the draft question since.
+  questionId    String   @map("question_id") @db.Uuid
+  response      Json
+  clientSeq     Int      @map("client_seq")
+  savedAt       DateTime @default(now()) @map("saved_at") @db.Timestamptz(3)
+  timeSpentMs   Int      @default(0) @map("time_spent_ms")
+  isCorrect     Boolean? @map("is_correct")
+  pointsAwarded Decimal? @map("points_awarded") @db.Decimal(7, 2)
+
+  attempt Attempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@id([attemptId, questionId])
+  @@map("answers")
+}
+
+model IntegrityEvent {
+  id         String             @id @default(uuid(7)) @db.Uuid
+  attemptId  String             @map("attempt_id") @db.Uuid
+  type       IntegrityEventType
+  at         DateTime           @db.Timestamptz(3)
+  durationMs Int?               @map("duration_ms")
+  details    Json               @default("{}")
+
+  attempt Attempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@index([attemptId, at])
+  @@map("integrity_events")
+}
+
+/// Analytics cache, rebuilt when a session ends.
+model SessionStats {
+  sessionId  String   @id @map("session_id") @db.Uuid
+  computedAt DateTime @map("computed_at") @db.Timestamptz(3)
+  data       Json
+
+  session ExamSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@map("session_stats")
+}
+
+// ---------------------------------------------------------------------------
+// Import
+// ---------------------------------------------------------------------------
+
+/// Also the job queue.
+model ImportJob {
+  id         String       @id @default(uuid(7)) @db.Uuid
+  ownerId    String       @map("owner_id") @db.Uuid
+  examId     String       @map("exam_id") @db.Uuid
+  fileKey    String       @map("file_key")
+  fileName   String       @map("file_name")
+  fileHash   String       @map("file_hash")
+  fileSize   Int          @map("file_size")
+  mime       String
+  status     ImportStatus @default(uploaded)
+  stage      ImportStage?
+  progress   Int          @default(0)
+  pageCount  Int?         @map("page_count")
+  ocrPages   Int          @default(0) @map("ocr_pages")
+  error      String?
+  attempts   Int          @default(0)
+  startedAt  DateTime?    @map("started_at") @db.Timestamptz(3)
+  finishedAt DateTime?    @map("finished_at") @db.Timestamptz(3)
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  owner  User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  exam   Exam          @relation(fields: [examId], references: [id], onDelete: Cascade)
+  drafts ImportDraft[]
+
+  @@index([ownerId])
+  @@index([examId])
+  @@index([status, createdAt])
+  @@map("import_jobs")
+}
+
+/// Becomes a question only when the teacher approves it.
+model ImportDraft {
+  id              String            @id @default(uuid(7)) @db.Uuid
+  jobId           String            @map("job_id") @db.Uuid
+  position        Int
+  page            Int
+  bbox            Json?
+  rawText         String            @map("raw_text")
+  proposedType    QuestionType      @map("proposed_type")
+  stem            String
+  options         Json              @default("[]")
+  /// Only from an answer key in the file, never a guess.
+  proposedCorrect Json?             @map("proposed_correct")
+  confidence      Float
+  flags           String[]          @default([])
+  status          ImportDraftStatus @default(pending)
+  questionId      String?           @map("question_id") @db.Uuid
+
+  job       ImportJob  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  question  Question?  @relation("DraftQuestion", fields: [questionId], references: [id], onDelete: SetNull)
+  questions Question[] @relation("QuestionSourceDraft")
+
+  @@index([jobId, position])
+  @@index([questionId])
+  @@map("import_drafts")
+}
+
+// ---------------------------------------------------------------------------
+// Limits and audit
+// ---------------------------------------------------------------------------
+
+model UsageCounter {
+  userId         String @map("user_id") @db.Uuid
+  /// `YYYY-MM`, in UTC.
+  period         String
+  examsPublished Int    @default(0) @map("exams_published")
+  attempts       Int    @default(0)
+  ocrPages       Int    @default(0) @map("ocr_pages")
+  storageBytes   BigInt @default(0) @map("storage_bytes")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, period])
+  @@map("usage_counters")
+}
+
+/// Append-only: a trigger rejects UPDATE and DELETE outside a purge (0002_append_only).
+/// No foreign keys: the record outlives what it describes.
+model AuditLog {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  actorType  ActorType @map("actor_type")
+  actorId    String?   @map("actor_id") @db.Uuid
+  action     String
+  targetType String    @map("target_type")
+  targetId   String    @map("target_id")
+  ip         String?   @db.Inet
+  userAgent  String?   @map("user_agent")
+  at         DateTime  @default(now()) @db.Timestamptz(3)
+  metadata   Json      @default("{}")
+
+  @@index([actorId])
+  @@index([at])
+  @@map("audit_logs")
+}

@@ -51,7 +51,7 @@ Colours are inspired by exam.net, the builder layout by Wayground, the dashboard
 
 ### 2.2 Teacher app (login required)
 
-All teacher routes sit in the `(teacher)` route group and share the **App shell** (§4.2).
+All teacher routes sit in the `(teacher)` route group. They use the **App shell** (§4.2), in the nested group `(shell)`, except four full-width screens in `(focus)`: the exam builder (#11), preview, live classroom (#15) and results (#16). Those have their own header with a back link and no sidebar or bottom tab bar.
 
 | # | Screen (board) | Route | Sidebar item | Notes |
 | --- | --- | --- | --- | --- |
@@ -107,13 +107,14 @@ Every colour is a CSS variable. Components use **semantic tokens only** (e.g. `b
 | `--card` | `#FFFFFF` | `#1F2735` | Cards, tables, dialogs |
 | `--surface` | `#F4EFE6` | `#263042` | Table header rows, subtle panels, segmented-control track |
 | `--border` | `#E8E1D4` | `#313C50` | 1 px warm borders |
+| `--input` | `#FFFFFF` | `#1B2230` | Text input background |
 | `--input-border` | `#D9D0C0` | `#3A465B` | Text inputs (1.5 px) |
 | `--foreground` | `#253041` | `#EAEEF4` | Main text |
 | `--foreground-sub` | `#4A5568` | `#B3BDCC` | Secondary text, body copy |
 | `--muted-foreground` | `#667085` | `#93A0B4` | Labels, hints, meta |
 | `--primary` | `#2C3648` (navy) | `#0B7AB0` | Primary buttons, sidebar (light) |
 | `--primary-foreground` | `#FFFFFF` | `#FFFFFF` | Text on primary |
-| `--sky` | `#1EA7E1` | `#1EA7E1` | Selection, focus ring, links, toggles "on", chart bars |
+| `--sky` | `#1EA7E1` | `#1EA7E1` | Selection, toggles "on", chart bars, active tab underline. Text links use `--sky-text` |
 | `--sky-strong` | `#1592CC` | `#1EA7E1` | Selected answer border + letter badge |
 | `--sky-soft` | `#E6F6FC` | `#173447` | Selected answer background, soft buttons, active nav (light) |
 | `--sky-soft-border` | `#BEE7F7` | `#23506B` | Soft button border |
@@ -129,12 +130,25 @@ Every colour is a CSS variable. Components use **semantic tokens only** (e.g. `b
 | `--warning-text` | `#9A3412` | `#FDBA74` | Text on warning-soft |
 | `--warning-border` | `#FDBA74` | `#7A3B12` | Question card with a problem |
 | `--danger` | `#DC2626` | `#F87171` | **End exam now**, delete account |
+| `--danger-solid` | `#DC2626` | `#DC2626` | Danger button background. White text on the dark `--danger` is only 2.8:1 |
 | `--danger-soft` | `#FDECEC` | `#3A1D1D` | Wrong-code error icon bg |
 | `--danger-text` | `#B42318` | `#FCA5A5` | Error text |
 | `--info-soft` | `#EAF2FF` | `#1C2A44` | "Scheduled" pill, "Not open yet" |
 | `--info-text` | `#1D4ED8` | `#9CC2FF` | Text on info-soft |
 | `--neutral-soft` | `#F1EBE0` | `#2B3547` | "Draft" pill, "No events" chip |
 | `--track` | `#EFE8DC` | `#313C50` | Progress bar track, toggle "off" |
+| `--segment-active` | `#FFFFFF` | `#3A465B` | Selected item in a segmented control |
+| `--ring` | `#1592CC` | `#1EA7E1` | Focus ring. `--sky` on cream is only 2.6:1; a focus ring needs 3:1 |
+| `--navbar` | `#2C3648` | `#111722` | Public navbar, join screen stage |
+| `--navbar-foreground` | `#E6EBF2` | `#E6EBF2` | Teacher sign in link |
+| `--navbar-sub` | `#C9D1DD` | `#C9D1DD` | Navbar links, text on the auth panel and stage |
+| `--navbar-border` | `#4A566B` | `#4A566B` | Theme button on navy |
+| `--navbar-outline` | `#8C99AD` | `#8C99AD` | Teacher sign up button |
+| `--accent-on-navy` | `#7DD3F5` | `#7DD3F5` | Avatar initials in the sidebar, ticks on the auth panel |
+| `--draft-dot` | `#A39A8A` | `#7F8BA0` | Dot in the "Draft" pill |
+| `--scheduled-dot` | `#3B82F6` | `#60A5FA` | Dot in the "Scheduled" pill |
+| `--live-dot` | `#10B981` | `#10B981` | Dot in the "Live" pill |
+| `--closed-dot` | `#F2A541` | `#F2A541` | Dot in the "Closed" pill |
 
 ### 3.2 Sidebar tokens (teacher app shell)
 
@@ -147,6 +161,8 @@ Every colour is a CSS variable. Components use **semantic tokens only** (e.g. `b
 | `--sidebar-active-foreground` | `#FFFFFF` | `#CDEEFF` |
 | `--sidebar-card` | `#354155` | `#1F2735` (plan meter card) |
 | `--sidebar-border` | `#3E4A5E` | `#313C50` |
+| `--sidebar-sub` | `#C9D1DD` | `#B3BDCC` (links that are not active) |
+| `--sidebar-track` | `#4A566B` | `#2B3547` (plan meter track) |
 
 Public navbar background: `#2C3648` light, `#111722` dark.
 
@@ -165,7 +181,7 @@ Pill shape: `padding 3px 10px`, `border-radius 9999px`, `12px / 600`, 6 px dot w
 
 ### 3.4 Tailwind wiring
 
-Use shadcn/ui's CSS-variable approach. Store colours as hex in `tokens.css` and map them in `tailwind.config.ts`:
+Use shadcn/ui's CSS-variable approach. Store colours as hex in `tokens.css` and map them in `tailwind.config.ts`. The app uses Tailwind 4, which loads that file through `@config` in `globals.css`. Our colours **replace** Tailwind's palette, so `bg-red-500` and the like don't exist. A test compares `tokens.css` with the tables in 3.1 and 3.2: change both together. Light values also apply to `.light` and dark ones to `.dark` on any element, so one page can show both themes.
 
 ```css
 /* apps/web/src/styles/tokens.css (excerpt) */
@@ -239,14 +255,15 @@ shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these h
 └──────────────┴────────────────────────────────────────────────────┘
 ```
 
+- The builder, preview, live classroom and results don't use the shell (§2.2).
 - Sidebar: `padding 22px 14px`, items 2 px apart, active item uses `--sidebar-active` background. The plan meter card shows "Free plan · 41% · 412 of 1,000 attempts this month" (the highest-used limit).
-- Page header: page title 32/700 (`letter-spacing -0.03em`), primary action on the right (**New exam** navy pill, **Import PDF / Word** secondary pill).
-- Tables: header row on `--surface`, rows separated by 1 px `--border`, 13–14 px text, row hover `--surface`. Whole row clickable where it opens something.
+- Page header: page title 32/700 on the dashboard, 28/700 on the other pages, 24/700 on phones (`letter-spacing -0.03em`), theme switch, primary action on the right (**New exam** navy pill, **Import PDF / Word** secondary pill).
+- Tables: header row on `--surface` with `--foreground-sub` text, rows separated by 1 px `--border`, 13–14 px text, row hover `--surface`. Whole row clickable where it opens something.
 
 ### 4.3 Teacher app on tablet and phone
 
 - **768–1023 px:** sidebar collapses to an icon rail (64 px) with tooltips.
-- **< 768 px (designed at 390 px):** no sidebar. Slim **top bar** (logo, theme switch, avatar) + **bottom tab bar** with 5 items: **Home, Exams, Sessions, Analytics, Settings** (Lucide: `House`, `FileText`, `Radio`, `BarChart3`, `Settings`). Bottom bar respects `env(safe-area-inset-bottom)`.
+- **< 768 px (designed at 390 px):** no sidebar. Slim **top bar** (logo, theme switch, avatar) + **bottom tab bar** with 5 items: **Home, Exams, Sessions, Analytics, Settings** (Lucide: `House`, `FileText`, `Radio`, `BarChart3`, `Settings`). The active tab is `--sky-text`: `--sky` on white is only 2.7:1. Bottom bar respects `env(safe-area-inset-bottom)`.
 - Cards stack in one column. Stat cards become a 2 × 2 grid.
 - Wide tables keep their columns and **scroll sideways** inside their card (`overflow-x: auto`), with the first column sticky.
 - Live classroom roster on phone keeps only **name, status, monitoring flag**.
@@ -265,8 +282,9 @@ shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these h
 
 - Desktop: split screen. Left = navy panel with logo, a short tagline ("Assessments made simple for teachers.", "Good to see you again.", "Locked out? It happens.", "One last step."), three ✓ benefit lines and "Are you a student? Join an exam with your code →". Right = form card on cream with "← Back to home".
 - Mobile: drop the navy panel; logo above the form.
-- Inputs: 46 px tall, 12 px radius, 1.5 px `--input-border`, label 13/600 above, error text 13 px `--danger-text` below. Focus = 2 px sky ring.
+- Inputs: 46 px tall, 12 px radius, 1.5 px `--input-border`, label 13/600 above, error text 13 px `--danger-text` below. Focus = 2 px `--ring`.
 - Google button first, then an "or" divider, then email form.
+- New-password placeholder: "At least 10 characters". The mockups say 8, but the minimum is 10 (SECURITY.md).
 
 ### 4.6 Student screens
 
@@ -301,7 +319,7 @@ Font: **Plus Jakarta Sans** (weights 400, 500, 600, 700, 800) via `next/font/goo
 | --- | --- | --- | --- |
 | Hero line 1 | 34 / 500 (mobile 23) | normal | "Online exams," |
 | Hero line 2 | 52 / 500 (mobile 32) | normal | "made simple for teachers" |
-| Page title | 32 / 700 (mobile 24) | −0.03em | "Good evening, Dr. Ndiaye" |
+| Page title | 32 / 700 (28 on pages other than the dashboard, mobile 24) | −0.03em | "Good evening, Dr. Ndiaye" |
 | Question (student) | 28 / 700 (mobile 21) | −0.02em | "Which traversal is in order?" |
 | Section heading | 20–22 / 700 | −0.02em | "Score distribution" |
 | Card title | 16 / 700 | 0 | "Publish checklist" |
@@ -319,8 +337,8 @@ Font: **Plus Jakarta Sans** (weights 400, 500, 600, 700, 800) via `next/font/goo
 | Button — primary | 42 px tall (mobile 46), `padding 0 18px`, pill, `--primary` bg, white 14/600 text |
 | Button — secondary | Same size, `--card` bg, 1 px `--border`, `--foreground` text |
 | Button — soft | `--sky-soft` bg, 1 px `--sky-soft-border`, `--sky-text` text |
-| Button — danger | `--danger` bg, white text (End exam now, Delete account confirm) |
-| Segmented control / tabs | Track `--surface`, items 32–34 px, 8–9 px radius, selected item `--card` + shadow |
+| Button — danger | `--danger-solid` bg, white text (End exam now, Delete account confirm) |
+| Segmented control / tabs | Track `--surface`, items 32–34 px (44 px on phones), 8–9 px radius, selected item `--segment-active` + shadow, other items `--foreground-sub` (muted text on `--surface` is only 4.3:1) |
 | Underline tabs | Results page: 40 px, 2 px bottom border `--sky` on active |
 | Switch | 40 × 24 track, 18 px white knob; on = `--sky`, off = `--track` |
 | Input | 46 px, 12 px radius, 1.5 px `--input-border`, 15/500 text |
@@ -390,7 +408,7 @@ Working logo from the mockups: a **32 × 32 sky-blue tile** (`#1EA7E1`, 10 px ra
 ## 11. Accessibility checklist (WCAG 2.2 AA)
 
 - All text meets 4.5:1 (large text 3:1) in both themes. The token pairs above were chosen for this; check any new pair.
-- Full keyboard use: answer options are a `radiogroup`; arrow keys move, Space/Enter selects. Focus ring 2 px `--sky` with 2 px offset, never removed.
+- Full keyboard use: answer options are a `radiogroup`; arrow keys move, Space/Enter selects. Focus ring 2 px `--ring` with 2 px offset, never removed.
 - Screen reader labels on icon buttons, timer (`aria-live="polite"` only at 5 min, 1 min, 0), save status (`aria-live="polite"`).
 - Charts have a text alternative (the table on the Questions tab).
 - Forms: labels tied to inputs, errors linked with `aria-describedby`.

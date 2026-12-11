@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import { deleteAccountSchema, updateUserSchema, userSchema } from './user';
+
+const user = {
+  id: '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5b',
+  email: 'a.ndiaye@example.edu',
+  emailVerified: true,
+  name: 'Dr. Aminata Ndiaye',
+  displayTitle: 'Lecturer',
+  school: null,
+  avatarUrl: null,
+  plan: 'free',
+  theme: 'system',
+  notifyResultsReady: true,
+  notifyImportFinished: true,
+  notifyUsage80: true,
+  hasPassword: true,
+  googleLinked: false,
+};
+
+describe('userSchema', () => {
+  it('accepts the fields the web app needs', () => {
+    expect(userSchema.parse(user)).toEqual(user);
+  });
+
+  it.each(['passwordHash', 'sessionVersion'])('refuses %s', (key) => {
+    expect(userSchema.safeParse({ ...user, [key]: 'x' }).success).toBe(false);
+  });
+});
+
+describe('updateUserSchema', () => {
+  const accepts = (body: object) => updateUserSchema.safeParse(body).success;
+
+  it('accepts one changed field at a time', () => {
+    expect(accepts({ name: 'Aminata Ndiaye' })).toBe(true);
+    expect(accepts({ theme: 'dark' })).toBe(true);
+    expect(accepts({ notifyUsage80: false })).toBe(true);
+  });
+
+  it('clears the display title and school when they are emptied', () => {
+    expect(updateUserSchema.parse({ displayTitle: ' ', school: null })).toEqual({
+      displayTitle: null,
+      school: null,
+    });
+  });
+
+  it('refuses an empty update and fields teachers cannot change here', () => {
+    expect(accepts({})).toBe(false);
+    for (const body of [{ email: 'b@example.edu' }, { plan: 'pro' }, { emailVerified: true }]) {
+      expect(accepts(body)).toBe(false);
+    }
+  });
+
+  it('refuses values outside the limits', () => {
+    expect(accepts({ theme: 'blue' })).toBe(false);
+    expect(accepts({ displayTitle: 'a'.repeat(101) })).toBe(false);
+    expect(accepts({ school: 'a'.repeat(151) })).toBe(false);
+  });
+});
+
+describe('deleteAccountSchema', () => {
+  it('needs the email; the password is only for accounts that have one', () => {
+    expect(deleteAccountSchema.safeParse({ confirmEmail: user.email }).success).toBe(true);
+    expect(deleteAccountSchema.safeParse({ confirmEmail: user.email, password: 'x' }).success).toBe(
+      true,
+    );
+    expect(deleteAccountSchema.safeParse({ password: 'x' }).success).toBe(false);
+  });
+});

@@ -1,0 +1,52 @@
+# Local development services only. Production uses Neon, Upstash and Resend.
+# Ports listen on 127.0.0.1 so nothing is reachable from the network.
+name: gradify
+
+services:
+  postgres:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_USER: gradify
+      POSTGRES_PASSWORD: gradify
+      POSTGRES_DB: gradify
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # -h: the temporary server used during first-time setup only listens on the
+      # socket, so checking over TCP waits for the real one.
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'gradify', '-d', 'gradify']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Rate-limit counters only, so nothing is kept between restarts.
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--save', '', '--appendonly', 'no']
+    # The image declares a /data volume; tmpfs avoids leaving anonymous volumes behind.
+    tmpfs:
+      - /data
+    ports:
+      - '127.0.0.1:6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Catches every email sent in development. Inbox: http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - '127.0.0.1:1025:1025'
+      - '127.0.0.1:8025:8025'
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres-data:

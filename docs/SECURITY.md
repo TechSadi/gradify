@@ -81,7 +81,7 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Cloudflare R2 (pr
 | Exam paper / answer key PDFs: owner only, audited | `modules/exports` |
 | Server-authoritative deadlines; saves after `deadlineAt + graceSec` refused; pause handled server-side | `modules/attempts`, `realtime/deadlineScheduler.ts` |
 | Idempotent submit (`submitKey`, row lock); autosave guarded by `clientSeq` | `attempts.service.finalize`, `saveAnswer` |
-| Immutable versions and append-only audit log enforced by DB triggers | `prisma/migrations/0002_append_only.sql` |
+| Immutable versions and append-only audit log enforced by DB triggers | `prisma/migrations/0002_append_only` |
 | Monitoring is evidence, not a verdict; students are told what's monitored before starting | `features/exam/monitoring`, copy in DESIGN-NOTES |
 
 ### Input validation and output encoding (ASVS V5)
@@ -108,8 +108,11 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Cloudflare R2 (pr
 ### Transport, headers and browser hardening (ASVS V9, V14)
 
 - HTTPS only. HSTS `max-age=63072000; includeSubDomains` (preload once a real domain is used).
-- Web (`next.config.ts` headers): **CSP** `default-src 'self'; script-src 'self' 'nonce-…'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.r2.cloudflarestorage.com; font-src 'self'; connect-src 'self' <SOCKET_URL> wss://<socket-host> https://*.r2.cloudflarestorage.com https://*.ingest.sentry.io; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=(), fullscreen=(self)`. Fonts are self-hosted by `next/font`, so no Google Fonts origin.
-- API: `helmet` defaults, `x-powered-by` off, JSON only, body limit 256 kB.
+- Web (`apps/web/src/lib/securityHeaders.ts`, sent by `next.config.ts`): HSTS as above, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=(), fullscreen=(self)`, and the **CSP** below. Fonts are self-hosted by `next/font`, so no Google Fonts origin.
+  - Enforced now: `frame-ancestors 'none'` (browsers ignore it in a report-only policy).
+  - Report-only now: `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.backblazeb2.com; font-src 'self'; connect-src 'self' <SOCKET_URL> wss://<socket-host> https://*.backblazeb2.com https://*.ingest.sentry.io; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com`. Development adds `'unsafe-eval'`, which Next.js needs there.
+  - **Before launch (milestone 7):** enforce the full policy and replace `'unsafe-inline'` in `script-src`. A nonce has to change on every request, so it comes from `middleware.ts`, not `next.config.ts`, and makes pages dynamic; hashes keep the public pages static. Pick one then.
+- API: `helmet` defaults with the HSTS value above, `x-powered-by` off, JSON only, body limit 256 kB.
 - Cookies: `__Host-` prefix where the path allows (`__Host-gr_si`); others `Secure; HttpOnly; SameSite=Lax`.
 
 ### Rate limits

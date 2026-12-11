@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+import { render, screen, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { expectAccessible } from '@/test/axe';
+import { FocusHeader } from './FocusHeader';
+import { MobileTabBar } from './MobileTabBar';
+import { PageHeader } from './PageHeader';
+import { Sidebar } from './Sidebar';
+import { TopBar } from './TopBar';
+
+const usePathname = vi.hoisted(() => vi.fn<() => string>());
+vi.mock('next/navigation', () => ({ usePathname }));
+
+const teacher = { name: 'Ms B. Test', title: 'Teacher', initials: 'BT' };
+const HREFS = ['/dashboard', '/exams', '/sessions', '/analytics', '/settings'];
+
+beforeEach(() => usePathname.mockReturnValue('/exams/new'));
+
+const links = () =>
+  within(screen.getByRole('navigation', { name: 'Main' })).getAllByRole('link') as HTMLElement[];
+const current = () =>
+  links()
+    .filter((link) => link.getAttribute('aria-current'))
+    .map((link) => link.textContent);
+
+describe('Sidebar', () => {
+  const sidebar = <Sidebar teacher={teacher} attempts={{ used: 250, limit: 1_000 }} />;
+
+  it('links to the five sections and marks the current one', () => {
+    render(sidebar);
+    expect(links().map((link) => link.textContent)).toEqual([
+      'Overview',
+      'Exams',
+      'Sessions',
+      'Analytics',
+      'Settings',
+    ]);
+    expect(links().map((link) => link.getAttribute('href'))).toEqual(HREFS);
+    expect(current()).toEqual(['Exams']);
+  });
+
+  it('shows the plan usage and the teacher', async () => {
+    const { container } = render(sidebar);
+    expect(screen.getByRole('complementary', { name: 'Sidebar' })).toBeDefined();
+    expect(screen.getByText('Free plan')).toBeDefined();
+    expect(screen.getByText('25%')).toBeDefined();
+    expect(screen.getByText('250 of 1,000 attempts this month')).toBeDefined();
+    expect(screen.getByText('Ms B. Test')).toBeDefined();
+    expect(screen.getByText('Teacher')).toBeDefined();
+    await expectAccessible(container);
+  });
+});
+
+describe('MobileTabBar', () => {
+  it('calls the dashboard Home and marks the current tab', async () => {
+    usePathname.mockReturnValue('/dashboard');
+    const { container } = render(<MobileTabBar />);
+    expect(links().map((link) => link.textContent)).toEqual([
+      'Home',
+      'Exams',
+      'Sessions',
+      'Analytics',
+      'Settings',
+    ]);
+    expect(links().map((link) => link.getAttribute('href'))).toEqual(HREFS);
+    expect(current()).toEqual(['Home']);
+    await expectAccessible(container);
+  });
+});
+
+describe('TopBar', () => {
+  it('has the logo, the theme button and the teacher', async () => {
+    const { container } = render(<TopBar teacher={teacher} />);
+    expect(screen.getByRole('link', { name: 'Test Name' }).getAttribute('href')).toBe('/dashboard');
+    expect(screen.getByRole('button', { name: /^Switch to/ })).toBeDefined();
+    expect(screen.getByRole('img', { name: 'Ms B. Test' })).toBeDefined();
+    await expectAccessible(container);
+  });
+});
+
+describe('PageHeader', () => {
+  it('has the title, the line above it, the actions and the theme button', async () => {
+    const { container } = render(
+      <PageHeader title="Create a new exam" eyebrow="Exams / New exam">
+        <button type="button">Save</button>
+      </PageHeader>,
+    );
+    expect(screen.getByRole('heading', { level: 1, name: 'Create a new exam' })).toBeDefined();
+    expect(screen.getByText('Exams / New exam')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDefined();
+    expect(screen.getByRole('button', { name: /^Switch to/ })).toBeDefined();
+    await expectAccessible(container);
+  });
+});
+
+describe('FocusHeader', () => {
+  it('leads back to the overview', async () => {
+    const { container } = render(<FocusHeader title="Exam builder" />);
+    expect(screen.getByRole('heading', { level: 1, name: 'Exam builder' })).toBeDefined();
+    const back = screen.getByRole('link', { name: 'Back to overview' });
+    expect(back.getAttribute('href')).toBe('/dashboard');
+    await expectAccessible(container);
+  });
+});

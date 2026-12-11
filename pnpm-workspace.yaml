@@ -1,0 +1,22 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+  - 'e2e'
+
+# Install scripts are refused unless allowed here.
+allowBuilds:
+  # Downloads the engine that runs migrations.
+  '@prisma/engines': true
+  # Only checks the Node version.
+  prisma: false
+  # The rest only matter on platforms without a prebuilt binary, or are optional.
+  '@parcel/watcher': false
+  '@swc/core': false
+  cpu-features: false
+  esbuild: false
+  protobufjs: false
+  ssh2: false
+
+overrides:
+  # Next.js 15 pins 8.4.31, which has known vulnerabilities. Remove this once Next.js pins 8.5.23 or newer.
+  'next>postcss': 8.5.34

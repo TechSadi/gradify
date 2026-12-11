@@ -1,0 +1,95 @@
+'use client';
+
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { Logo } from '@/components/brand/Logo';
+import { Avatar } from '@/components/common/Avatar';
+import { UsageMeter } from '@/components/common/UsageMeter';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
+import { activeItem, NAV_ITEMS } from './navigation';
+import type { ShellTeacher } from './types';
+
+interface SidebarProps {
+  teacher: ShellTeacher;
+  /** Attempts this month. */
+  attempts: { used: number; limit: number };
+}
+
+/** Full width from 1024 px, icons only from 768 px, hidden on phones (MobileTabBar). */
+export function Sidebar({ teacher, attempts }: SidebarProps) {
+  const active = activeItem(usePathname());
+  return (
+    <aside
+      aria-label="Sidebar"
+      className="sticky top-0 hidden h-dvh w-16 shrink-0 flex-col overflow-y-auto border-r border-sidebar-border bg-sidebar px-2.5 py-[22px] text-sidebar-foreground md:flex lg:w-60 lg:px-3.5"
+    >
+      <Link
+        href="/dashboard"
+        className="mb-6 flex w-fit rounded-segment p-0.5 max-lg:mx-auto lg:ml-2"
+      >
+        {/* The rail has room for the tile only; the name stays for screen readers. */}
+        <Logo
+          size={30}
+          variant="onDark"
+          className="max-lg:gap-0! max-lg:[&>span:last-child]:sr-only"
+        />
+      </Link>
+
+      <p className="px-3 pb-2 text-[11px] font-semibold tracking-[0.12em] text-sidebar-muted uppercase max-lg:hidden">
+        Workspace
+      </p>
+      <nav aria-label="Main">
+        <ul className="flex flex-col gap-0.5">
+          {NAV_ITEMS.map((item) => (
+            <li key={item.href}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Link
+                    href={item.href}
+                    aria-current={item === active ? 'page' : undefined}
+                    className={cn(
+                      'flex items-center gap-3 rounded-segment px-3 py-[9px] text-body leading-[18px] transition-colors duration-150 focus-visible:-outline-offset-2 max-lg:h-11 max-lg:justify-center max-lg:px-0',
+                      item === active
+                        ? 'bg-sidebar-active font-semibold text-sidebar-active-foreground'
+                        : 'text-sidebar-sub hover:bg-sidebar-active/50 hover:text-sidebar-foreground',
+                    )}
+                  >
+                    <item.icon
+                      aria-hidden="true"
+                      className="size-[18px] shrink-0"
+                      strokeWidth={1.8}
+                    />
+                    <span className="max-lg:sr-only">{item.label}</span>
+                  </Link>
+                </TooltipTrigger>
+                <TooltipContent side="right" className="lg:hidden">
+                  {item.label}
+                </TooltipContent>
+              </Tooltip>
+            </li>
+          ))}
+        </ul>
+      </nav>
+
+      <div className="mt-auto pt-6 max-lg:hidden">
+        <UsageMeter
+          variant="compact"
+          label="Free plan"
+          used={attempts.used}
+          limit={attempts.limit}
+          unit="attempts this month"
+        />
+      </div>
+      <div className="flex items-center gap-2.5 pt-3.5 max-lg:mt-auto max-lg:justify-center lg:px-2">
+        <Avatar {...teacher} isDecorative />
+        <div className="min-w-0 text-[13px] leading-normal max-lg:sr-only">
+          <p className="truncate font-semibold">{teacher.name}</p>
+          {teacher.title && (
+            <p className="truncate text-[12px] text-sidebar-muted">{teacher.title}</p>
+          )}
+        </div>
+      </div>
+    </aside>
+  );
+}

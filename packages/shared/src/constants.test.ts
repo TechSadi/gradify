@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import * as constants from './constants';
+
+describe('constants', () => {
+  it('match the values decided in the docs', () => {
+    expect(constants).toMatchObject({
+      JOIN_CODE_LENGTH: 6,
+      MAX_STUDENTS_PER_SESSION: 150,
+      MIN_PASSWORD_LENGTH: 10,
+      MAX_PASSWORD_LENGTH: 128,
+      EMAIL_CODE_LENGTH: 6,
+      EMAIL_CODE_RESEND_COOLDOWN_SEC: 60,
+      MIN_STUDENT_NAME_LENGTH: 2,
+      MAX_STUDENT_NAME_LENGTH: 60,
+      MIN_MCQ_OPTIONS: 2,
+      MAX_MCQ_OPTIONS: 6,
+      MAX_ACCEPTED_ANSWERS: 10,
+      MAX_ACCEPTED_ANSWER_LENGTH: 100,
+      MIN_QUESTION_POINTS: 1,
+      MAX_QUESTION_POINTS: 100,
+      MAX_BLANK_ANSWER_LENGTH: 500,
+      MIN_TIME_LIMIT_SEC: 60,
+      MAX_TIME_LIMIT_SEC: 28_800,
+      AUTOSAVE_DEBOUNCE_MS: 400,
+      GRACE_SEC: 5,
+      MAX_GRACE_SEC: 30,
+      REJOIN_WINDOW_MIN: 10,
+      SOCKET_ACK_TIMEOUT_MS: 8_000,
+      CLOCK_PING_INTERVAL_MS: 60_000,
+      MAX_SOCKET_PAYLOAD_BYTES: 65_536,
+      MAX_SOCKETS_PER_TEACHER: 10,
+      MAX_SOCKETS_PER_STUDENT: 3,
+    });
+  });
+
+  it('match the rate limit table in SOCKET-EVENTS.md', () => {
+    expect(constants.ANSWER_SAVE_RATE_LIMIT).toEqual({ max: 20, windowMs: 5_000 });
+    expect(constants.INTEGRITY_RATE_LIMIT).toEqual({ max: 20, windowMs: 10_000 });
+    expect(constants.CLOCK_RATE_LIMIT).toEqual({ max: 5, windowMs: 10_000 });
+    expect(constants.ATTEMPT_WATCH_RATE_LIMIT).toEqual({ max: 10, windowMs: 10_000 });
+    expect(constants.LIVE_WATCH_RATE_LIMIT).toEqual({ max: 20, windowMs: 10_000 });
+    expect(constants.SESSION_COMMAND_RATE_LIMIT).toEqual({ max: 10, windowMs: 10_000 });
+    expect(constants.REJOIN_RATE_LIMIT).toEqual({ max: 10, windowMs: 60_000 });
+  });
+});

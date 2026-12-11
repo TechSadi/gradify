@@ -1,0 +1,25 @@
+import type { ReactNode } from 'react';
+import { MobileTabBar } from '@/components/layout/MobileTabBar';
+import { Sidebar } from '@/components/layout/Sidebar';
+import { SkipLink } from '@/components/layout/SkipLink';
+import { TopBar } from '@/components/layout/TopBar';
+import { SAMPLE_ATTEMPTS, SAMPLE_TEACHER } from '../sampleTeacher';
+
+/** The app shell (docs/design/DESIGN-NOTES.md section 4.2). */
+export default function ShellLayout({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-h-dvh flex-col md:flex-row">
+      <SkipLink />
+      <TopBar teacher={SAMPLE_TEACHER} />
+      <Sidebar teacher={SAMPLE_TEACHER} attempts={SAMPLE_ATTEMPTS} />
+      <main
+        id="main"
+        tabIndex={-1}
+        className="min-w-0 flex-1 px-4 pt-4 pb-6 outline-none md:px-8 md:pt-[30px] md:pb-14 lg:px-11"
+      >
+        {children}
+      </main>
+      <MobileTabBar />
+    </div>
+  );
+}
