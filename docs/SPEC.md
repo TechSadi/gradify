@@ -47,7 +47,7 @@ Gradify is a web app where a teacher creates an exam in minutes (or imports an e
 - **150 students per session** on the free plan.
 - **Published versions are immutable.** Editing after publishing creates a new version; students who already started are unaffected.
 - **English only** in v1. Strings are kept per feature so translation can come later.
-- **Free hosting** for the first launch (Vercel, one Render service kept awake, Neon, Upstash, R2). Move to paid hosting before charging for Pro.
+- **Free hosting** for the first launch (Vercel, one Render service kept awake, Neon, Upstash, B2). Move to paid hosting before charging for Pro.
 - **Look:** Style C · Navy & cream, light and dark themes, following the device by default with a sun/moon override.
 - **Built solo with Claude Code.** Target: a lecturer demo in about 2 weeks, full v1 in about 8 part-time weeks.
 
@@ -168,7 +168,7 @@ A Next.js web app on Vercel and one NestJS backend on a single Render service (R
 ```
 Next.js (Vercel) ──/api/* rewrite──▶ NestJS on Render (REST + Socket.IO + jobs) ──▶ Neon Postgres
 browser ─────────── wss (direct) ──▶          │ spawns python import/OCR per job ──▶ Upstash Redis (rate limits)
-browser ─── presigned PUT ─────────▶ Cloudflare R2 (uploads, backups)           ──▶ Resend (email)
+browser ─── presigned PUT ─────────▶ Backblaze B2 (uploads, backups)            ──▶ Resend (email)
 ```
 
 | Layer | Choice |
@@ -177,7 +177,7 @@ browser ─── presigned PUT ─────────▶ Cloudflare R2 (up
 | API | NestJS 11 on Node 22, Prisma, Socket.IO, zod (shared schemas), Argon2id, pino, ExcelJS, pdfmake |
 | Database | PostgreSQL (Neon), JSONB for question content and version snapshots |
 | Import worker | Python 3.12 or newer: PyMuPDF, python-docx, Tesseract (pytesseract), run as a sandboxed child process |
-| Storage / email / errors | Cloudflare R2, Resend, Sentry |
+| Storage / email / errors | Backblaze B2, Resend, Sentry |
 | Repo | pnpm + Turborepo monorepo: `apps/web`, `apps/api`, `workers/import`, `packages/shared`, `e2e` |
 
 **The rules that matter most:**
@@ -232,13 +232,13 @@ OWASP ASVS Level 2 from milestone 1. Argon2id passwords, short-lived access toke
 
 ## Build plan
 
-Each milestone ends with something a teacher can use, and every screen must match the mockups in both themes and on a phone. Work one small feature per pull request: plan → tests → code → `/code-review` and `/security-review` → Sadibou tries it as a teacher and as a student on a phone → merge.
+Each milestone ends with something a teacher can use, and every screen must match the mockups in both themes and on a phone. Each milestone is one branch and one pull request, with one commit per feature: plan → tests → code → commit. When the milestone is done: `/code-review` and `/security-review` → Sadibou tries it as a teacher and as a student on a phone → merge.
 
 0. **Setup (day 1).** Monorepo per `docs/FOLDER-STRUCTURE.md`, `CLAUDE.md`, Docker Compose (Postgres, Redis), CI, env validation, Prisma schema and seed, design tokens, fonts, Logo, app shell, theme.
 1. **Foundations (days 1–3).** Homepage, auth (sign up, verify, sign in, Google, forgot/reset), dashboard shell with empty states, settings profile tab, security headers, logging, Sentry, health.
 2. **Core exam engine (days 3–7).** Create exam, builder with all three question types, validation and Publish checklist, preview, publish (scheduled mode first), join page, student exam with autosave, server timer, 1-minute sound, auto-submit, idempotent submit, score screen, grading.
 3. **Live and scheduled (days 7–10).** Live classroom (lobby, roster rows, start/pause/resume/end), Socket.IO gateway, sessions page, scheduled windows and boot recovery, randomization, error states, offline queue, reconnect banner. **Gate: demo to lecturers and run one real class quiz (~week 2).**
-4. **Import and OCR (week 3–4).** Upload to R2, Python worker in the Docker image, processing screen, side-by-side review, flags, approve into exam. **Gate: lecturers use it in their courses.**
+4. **Import and OCR (week 3–4).** Upload to B2, Python worker in the Docker image, processing screen, side-by-side review, flags, approve into exam. **Gate: lecturers use it in their courses.**
 5. **Analytics and exports (week 5).** Results tabs, distribution, question stats, submissions list + details pop-up, Excel and PDF exports, exam paper/answer key PDF.
 6. **Monitoring and limits (week 6).** Off/Standard/Strict, integrity events and reports, flags in roster and submissions, usage counters, meters, soft blocks, emails, audit log.
 7. **Hardening and launch (weeks 7–8).** Load test 150 students per session on the free stack, security pass and fixes (`docs/SECURITY.md` checklist), accessibility pass, backup restore drill, privacy policy and terms, `docs/DEPLOY.md`, production deploy.

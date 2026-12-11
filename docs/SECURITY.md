@@ -22,7 +22,7 @@ Attackers we design for: a curious or motivated **student** with dev tools; a **
 ```
 REST:      browser ──https──▶ Vercel (Next.js + rewrite /api/*) ──https──▶ Render proxy ──▶ NestJS
 Socket.IO: browser ──wss──────────────────────────────────────────────────▶ Render proxy ──▶ Socket.IO
-Uploads:   browser ──https PUT (presigned, 5 min)──▶ Cloudflare R2 (private)
+Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (private)
 ```
 
 - **REST goes through Vercel's `/api/*` rewrite**, so for the browser the API is same-origin.
@@ -67,7 +67,7 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Cloudflare R2 (pr
 - **Student scope:** student endpoints and socket handlers take the participant and session **from the token only**, never from the payload, and every query filters by them.
 - **Socket permissions** are checked from the database on every command (owner of the session, owner of the attempt), never cached from the handshake.
 - **Teachers never receive per-question student answers** (decided). No endpoint, export or socket event returns `answers.response` to a teacher. Analytics return aggregates only.
-- **Authorization matrix test:** `apps/api/test/authz.e2e-spec.ts` creates teacher A, teacher B, student X (session of A) and student Y, then calls **every** route and socket event as each identity and asserts the expected 200/404/401. A new route without a matrix entry fails CI.
+- **Authorization matrix test:** `apps/api/test/integration/authz.int-spec.ts` creates teacher A, teacher B, student X (session of A) and student Y, then calls **every** route and socket event as each identity and asserts the expected 200/404/401. A new route without a matrix entry fails CI.
 - Verified email required for exam, import, session and export routes.
 
 ### Answer secrecy and exam integrity
@@ -101,7 +101,7 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Cloudflare R2 (pr
 | DOCX zip-bomb guard: total uncompressed size ≤ 100 MB, ≤ 1,000 entries | `modules/imports/inspect.ts` |
 | Processing in a child process with a clean environment (no secrets, no DB URL), non-root user, memory/CPU limits (`prlimit`), 5 min wall clock, temp dir deleted afterwards, stdout size cap; output validated with zod before it touches the DB | `lib/importProcess.ts` |
 | PDF JavaScript, embedded files and links are never executed or followed (PyMuPDF text/image extraction only) | `workers/import` |
-| Originals only downloadable by their owner via 10-min signed URLs with `Content-Disposition: attachment`; deleted 30 days after the job | `modules/imports`, R2 lifecycle |
+| Originals only downloadable by their owner via 10-min signed URLs with `Content-Disposition: attachment`; deleted 30 days after the job | `modules/imports`, B2 lifecycle |
 | Monthly OCR and storage caps | `modules/limits` |
 | Malware scanning (ClamAV) | **Not on the free tier** (needs ~1 GB RAM). See Accepted risks |
 
@@ -140,7 +140,7 @@ Upstash budget: about 2 commands per limited request. Autosave and other socket 
 - Teachers: name, email, optional title/school/photo.
 - Logs redact `Authorization`, `Cookie`, `Set-Cookie`, `password`, `token`, `code`, answer `response` fields, and never include student names (participant ids only). Sentry has `sendDefaultPii: false` and scrubs query strings and URL fragments.
 - Retention: attempts and results 12 months (free), import originals 30 days, refresh tokens deleted on expiry, audit logs 12 months.
-- Account deletion deletes everything the teacher owns, including students' attempts in their sessions and files in R2.
+- Account deletion deletes everything the teacher owns, including students' attempts in their sessions and files in B2 (every version: a plain S3 delete on B2 only hides the file).
 - Privacy policy and terms (milestone 7) written for GDPR-style expectations and for the possibility that students are minors.
 - Results history export for teachers = the Excel export.
 
@@ -153,7 +153,7 @@ Upstash budget: about 2 commands per limited request. Autosave and other socket 
 ### Secrets and supply chain (ASVS V10, V14)
 
 - Secrets only in env vars (Render, Vercel, GitHub environments), read only in `config/env.ts`; production refuses example values and non-https origins. `.env` is gitignored; GitHub secret scanning and push protection on.
-- Least-privilege credentials: R2 token scoped to the uploads bucket (a separate write-only token for backups); Neon role for the app without superuser; Resend key with sending only.
+- Least-privilege credentials: B2 application key limited to the uploads bucket (a separate write-only key for backups); Neon role for the app without superuser; Resend key with sending only.
 - Dependencies pinned with `pnpm-lock.yaml` and `uv.lock`/`requirements.txt` hashes; Dependabot weekly; `pnpm audit --prod` and `pip-audit` in CI (high/critical fails the build).
 - CI runs Semgrep (`p/owasp-top-ten`, `p/typescript`, `p/nestjs` and custom rules: no `$queryRawUnsafe`, no `dangerouslySetInnerHTML`, no `process.env` outside config).
 - Docker image: slim base, non-root user, no build tools in the final stage.
@@ -164,7 +164,7 @@ Upstash budget: about 2 commands per limited request. Autosave and other socket 
 - Body and payload limits (256 kB REST, 64 KB socket), max sockets per identity, per-event rate limits.
 - Import concurrency 1 and OCR page caps protect memory; exports are streamed.
 - A running exam never fails because of a usage limit.
-- Nightly encrypted backups to R2, monthly restore drill; Neon's 6 h restore window covers mistakes in between.
+- Nightly encrypted backups to B2, monthly restore drill; Neon's 6 h restore window covers mistakes in between.
 
 ## Checklist (fill in during the milestone 7 pass)
 

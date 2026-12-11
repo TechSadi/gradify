@@ -27,9 +27,9 @@ Gradify is an online exam platform for teachers. Students have no accounts.
   (and apps/web/src/config.ts). Never commit .env files.
 - Free-tier rules: /api/health never touches the DB; no idle polling;
   no headless Chromium; one OCR page at a time; Redis only for rate limits.
-- File storage is Backblaze B2 through its S3-compatible API, not Cloudflare
-  R2. Wherever the docs say R2, use B2 with the env vars S3_ENDPOINT,
-  S3_REGION, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_BUCKET_UPLOADS.
+- File storage is Backblaze B2 through its S3-compatible API, with the env
+  vars S3_ENDPOINT, S3_REGION, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY,
+  S3_BUCKET_UPLOADS. A plain delete only hides a file: delete every version.
 - v1 scope is fixed (randomization, exports, analytics, monitoring, OCR are
   in). Do not add features from the "Left for later" list in SPEC.md.
 
@@ -53,14 +53,20 @@ Gradify is an online exam platform for teachers. Students have no accounts.
 
 ## Commands
 - pnpm dev             start web (3000) + api (4000)
+- pnpm build           build every workspace
 - pnpm db:up / db:down start or stop Postgres, Redis, Mailpit in Docker
+- pnpm db:logs         follow the logs of those three
 - pnpm db:migrate      apply Prisma migrations to local DB
 - pnpm db:seed         load demo data
 - pnpm db:reset        empty the local DB, migrate and seed it
 - pnpm db:studio       browse the local DB
 - pnpm lint | pnpm typecheck | pnpm test | pnpm test:int | pnpm e2e
+- pnpm format | pnpm format:check   Prettier: rewrite files, or only check
 - pnpm py:test | pnpm py:lint   import worker (needs its venv, see README)
 
 ## Git
-- One branch per phase (phase-N-name), one commit per sub-step (feat(N.M): ...),
-  one pull request per phase into main.
+- One branch per phase (phase-N-name), one commit per feature or sub-step
+  (feat(N.M): ...), one pull request per phase into main.
+- Before a phase is merged, /code-review and /security-review must have run on
+  the whole branch and their findings must be fixed, or listed in the pull
+  request with the reason. Remind me if I ask to merge without them.

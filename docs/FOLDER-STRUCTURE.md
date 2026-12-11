@@ -13,13 +13,14 @@ gradify/
 ├── eslint.config.mjs / .prettierrc   # one lint and format config for the repo (ESLint flat config)
 ├── .prettierignore / .editorconfig   # what Prettier skips; editor defaults
 ├── .gitignore / .nvmrc               # ignored files; Node 22
+├── .gitattributes                    # LF line endings on every system
 ├── pnpm-lock.yaml                    # exact dependency versions, always committed
 ├── docker-compose.yml                # local Postgres 16 + Redis 7 (Mailpit for emails)
 ├── .env.example                      # every env var, documented, no secrets
 ├── .github/
-│   ├── workflows/ci.yml              # lint + typecheck + unit + integration + e2e smoke + bundle size, every push and PR
+│   ├── workflows/ci.yml              # lint + typecheck + unit + integration + Python + e2e smoke + dependency audit, every push and PR (bundle size later)
 │   ├── workflows/deploy.yml          # main → Render deploy hook → health check → Vercel
-│   ├── workflows/backup.yml          # nightly pg_dump → encrypted → R2
+│   ├── workflows/backup.yml          # nightly pg_dump → encrypted → B2
 │   └── dependabot.yml
 ├── docs/
 │   ├── SPEC.md                       # product spec (source of truth)
@@ -30,7 +31,8 @@ gradify/
 │   ├── DEPLOY.md                     # written in milestone 7
 │   ├── decisions/                    # short notes on choices made (ADRs), 0001-*.md
 │   └── design/
-│       └── DESIGN-NOTES.md           # how to read the mockups, routes, tokens, layout rules
+│       ├── DESIGN-NOTES.md           # how to read the mockups, routes, tokens, layout rules
+│       └── Gradify*.html / *.pdf     # the exported mockups: every screen
 ├── packages/
 │   └── shared/                       # @gradify/shared — TypeScript source, no build step
 │       └── src/
@@ -53,6 +55,7 @@ gradify/
 ├── apps/
 │   ├── api/                          # @gradify/api — NestJS 11
 │   │   ├── Dockerfile                # node 22 slim + tesseract + python venv (workers/import)
+│   │   ├── jest.config.js            # unit tests; jest.int.config.js for integration tests
 │   │   ├── webpack.config.js         # nest build: bundles packages/shared into dist/main.js
 │   │   ├── render.yaml               # one free web service, healthCheckPath /api/health
 │   │   ├── prisma.config.ts          # Prisma command line: schema path, migration URL
@@ -108,7 +111,7 @@ gradify/
 │   │       └── lib/
 │   │           ├── logger.ts
 │   │           ├── keyedLock.ts      # per-session mutex
-│   │           ├── storage/          # R2 client, presign, keys
+│   │           ├── storage/          # B2 client, presign, keys
 │   │           ├── redis.ts          # Upstash client with in-memory fallback
 │   │           ├── importProcess.ts  # spawns the Python worker with limits
 │   │           └── ids.ts            # uuidv7, join codes
@@ -181,8 +184,8 @@ gradify/
 
 - Packages are `@gradify/<name>` internally; renaming the product only touches `APP_NAME` and copy, not package names.
 - Files: `kebab-case` for routes (Next.js folders), `camelCase.ts` for modules and hooks, `PascalCase.tsx` for React components (except `components/ui/`, which keeps the lowercase names shadcn/ui generates and imports), NestJS's `<feature>.<kind>.ts` (`exams.service.ts`).
-- Tests sit next to the code: `*.test.ts(x)` (Vitest, shared and web), `*.spec.ts` (Jest unit, API), `*.e2e-spec.ts` (API integration), `e2e/tests/*.spec.ts` (Playwright).
-- One feature per folder on both sides (`apps/api/src/modules/<feature>`, `apps/web/src/features/<feature>`), so a pull request for one feature touches one folder per side plus `packages/shared`.
+- Tests sit next to the code: `*.test.ts(x)` (Vitest, shared and web), `*.spec.ts` (Jest unit, API). Two kinds have their own folder: `apps/api/test/integration/*.int-spec.ts` (API integration) and `e2e/tests/*.spec.ts` (Playwright).
+- One feature per folder on both sides (`apps/api/src/modules/<feature>`, `apps/web/src/features/<feature>`), so the commit for one feature touches one folder per side plus `packages/shared`.
 
 ## What goes in `CLAUDE.md`
 
@@ -192,7 +195,7 @@ Short and strict. Claude Code reads it on every task:
 2. Non-negotiables: students never receive correct answers, match rules or explanations; the server owns timers and grading; published versions are immutable; every query checks ownership (`ownerId` or participant); teachers never see per-question student answers; OWASP ASVS L2.
 3. Shared types, schemas, events and constants live in `packages/shared`. Never copy them.
 4. Plan first, then tests, then code. Never skip, weaken or delete a failing test to make CI green.
-5. One feature per pull request. Run `/code-review` and `/security-review` before asking for a merge.
+5. One pull request per phase, one commit per feature. Run `/code-review` and `/security-review` and fix what they find before merging.
 6. Secrets only in env vars, read only in `config/env.ts`. Never commit `.env`.
 7. Every screen must match the Style C mockups in light, dark and at 390 px. Use tokens, never raw hex.
 8. Never hard-code the product name; use `APP_NAME`.
