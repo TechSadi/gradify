@@ -15,6 +15,7 @@ import request from 'supertest';
 import { z } from 'zod';
 import { AppModule } from './app.module';
 import { configureApp } from './app.setup';
+import { Public } from './common/decorators/public.decorator';
 import { AppError } from './common/errors/appError';
 import { ZodValidationPipe } from './common/pipes/zodValidation.pipe';
 import { parseEnv } from './config/env';
@@ -25,6 +26,8 @@ import { PrismaService } from './prisma/prisma.service';
 const ORIGIN = 'http://localhost:3000';
 const INTERNAL = { error: { code: 'INTERNAL_ERROR', message: 'Something went wrong.' } };
 
+// These routes test the HTTP plumbing, not sign-in.
+@Public()
 @Controller('test')
 class TestController {
   @Get('app-error')
@@ -293,6 +296,25 @@ describe('HTTP setup', () => {
 
       expect(kept.headers['x-request-id']).toBe('abcd-1234');
       expect(replaced.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
+    });
+  });
+
+  describe('global rate limit', () => {
+    it('allows 300 requests a minute per IP address, then answers 429', async () => {
+      const from = (ip: string) => http().get('/api/test/ip').set('X-Forwarded-For', ip);
+      for (let i = 0; i < 300; i++) await from('1.2.3.4').expect(200);
+
+      const res = await from('1.2.3.4').expect(429);
+
+      expect(res.body.error.code).toBe('RATE_LIMITED');
+      expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+      await from('5.6.7.8').expect(200);
+    });
+
+    it('leaves health checks out', async () => {
+      for (let i = 0; i < 305; i++) {
+        await http().get('/api/health').set('X-Forwarded-For', '1.2.3.4').expect(200);
+      }
     });
   });
 

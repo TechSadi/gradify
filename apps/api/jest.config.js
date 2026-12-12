@@ -15,5 +15,7 @@ module.exports = {
         module: { type: 'commonjs' },
       },
     ],
+    // Same as the webpack asset/source rule.
+    '^.+\\.txt$': '<rootDir>/test/support/textTransform.js',
   },
 };

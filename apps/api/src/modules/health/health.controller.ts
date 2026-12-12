@@ -1,9 +1,12 @@
 import { Controller, Get, Header, HttpStatus, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { Public } from '../../common/decorators/public.decorator';
+import { SkipGlobalRateLimit } from '../../common/decorators/rateLimit.decorator';
 import { HealthService, type HealthStatus } from './health.service';
 
+// Uptime checks every few minutes; they never reach the database or Redis.
 @Public()
+@SkipGlobalRateLimit()
 @Controller('health')
 export class HealthController {
   constructor(private readonly health: HealthService) {}

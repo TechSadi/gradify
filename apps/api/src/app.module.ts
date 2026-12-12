@@ -4,7 +4,10 @@ import { LoggerModule } from 'nestjs-pino';
 import type { Logger } from 'pino';
 import { AllExceptionsFilter } from './common/filters/allExceptions.filter';
 import { ENV, type Env } from './config/env';
+import { RedisModule } from './lib/redis';
+import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/health/health.module';
+import { UsersModule } from './modules/users/users.module';
 import { PrismaModule } from './prisma/prisma.module';
 
 // Global so that every feature module can inject ENV.
@@ -18,7 +21,10 @@ export class AppModule {
         // configureApp mounts the request logger, ahead of every other middleware.
         LoggerModule.forRoot({ pinoHttp: { logger }, useExisting: true }),
         PrismaModule,
+        RedisModule,
         HealthModule,
+        AuthModule,
+        UsersModule,
       ],
       providers: [
         { provide: ENV, useValue: env },

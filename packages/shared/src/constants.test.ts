@@ -30,7 +30,22 @@ describe('constants', () => {
       MAX_SOCKET_PAYLOAD_BYTES: 65_536,
       MAX_SOCKETS_PER_TEACHER: 10,
       MAX_SOCKETS_PER_STUDENT: 3,
+      TEACHER_TOKEN_TYPE: 'teacher',
+      REFRESH_COOKIE: 'gr_refresh',
+      SIGNED_IN_COOKIE: 'gr_si',
+      SESSION_REFRESH_TTL_HOURS: 12,
     });
+  });
+
+  it('match the sign-in lockout and REST limits in SECURITY.md', () => {
+    expect(constants.SIGN_IN_LOCKOUT).toEqual({
+      maxFailures: 5,
+      windowMs: 900_000,
+      lockMs: 900_000,
+    });
+    expect(constants.GLOBAL_IP_RATE_LIMIT).toEqual({ max: 300, windowMs: 60_000 });
+    expect(constants.SIGN_UP_RATE_LIMIT).toEqual({ max: 5, windowMs: 3_600_000 });
+    expect(constants.SIGN_IN_RATE_LIMIT).toEqual({ max: 10, windowMs: 60_000 });
   });
 
   it('match the rate limit table in SOCKET-EVENTS.md', () => {

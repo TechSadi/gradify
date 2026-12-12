@@ -113,15 +113,15 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
   - Report-only now: `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.backblazeb2.com; font-src 'self'; connect-src 'self' <SOCKET_URL> wss://<socket-host> https://*.backblazeb2.com https://*.ingest.sentry.io; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com`. Development adds `'unsafe-eval'`, which Next.js needs there.
   - **Before launch (milestone 7):** enforce the full policy and replace `'unsafe-inline'` in `script-src`. A nonce has to change on every request, so it comes from `middleware.ts`, not `next.config.ts`, and makes pages dynamic; hashes keep the public pages static. Pick one then.
 - API: `helmet` defaults with the HSTS value above, `x-powered-by` off, JSON only, body limit 256 kB.
-- Cookies: `__Host-` prefix where the path allows (`__Host-gr_si`); others `Secure; HttpOnly; SameSite=Lax`.
+- Cookies: `gr_refresh` and `gr_pt_<sessionId>` are `Secure; HttpOnly; SameSite=Lax` with a narrow `Path`. The signed-in hint `gr_si` is `Secure; SameSite=Lax; Path=/` and not HttpOnly; it holds no secret and grants nothing, so it has no `__Host-` prefix (decided).
 
 ### Rate limits
 
-REST limits use a sliding window in Upstash Redis keyed by IP (from `TRUST_PROXY_HOPS`) and, where noted, by account; memory fallback in dev. Socket limits are in `docs/SOCKET-EVENTS.md`.
+REST limits use a sliding window keyed by IP (`req.ip`, from `TRUST_PROXY_HOPS`) and, where noted, by account. Route limits and the sign-in lockout count in Upstash Redis (`lib/redis.ts`, ioredis over `rediss://`, one script call per check), with a memory fallback when `REDIS_URL` is unset or Redis fails. The global per-IP limit counts in memory only (single instance; keeps ordinary requests off the Upstash budget), and `/api/health` is exempt from it. Store keys hold a SHA-256 of the IP or email, never the value. A refused request gets 429 `RATE_LIMITED` with `Retry-After`. Socket limits are in `docs/SOCKET-EVENTS.md`.
 
 | Endpoint | Limit |
 | --- | --- |
-| Global per IP (everything) | 300 / min |
+| Global per IP (everything but `/api/health`, in memory) | 300 / min |
 | `POST /api/auth/signup` | 5 / hour / IP |
 | `POST /api/auth/signin` | 10 / min / IP, plus account lockout (5 failures / 15 min) |
 | `POST /api/auth/password/forgot` | 5 / hour / IP, 3 / hour / email |

@@ -33,6 +33,9 @@ describe('AppError', () => {
     ['REFRESH_TOKEN_REUSED', 401],
     ['RESET_TOKEN_INVALID', 400],
     ['INVALID_CREDENTIALS', 401],
+    ['ACCOUNT_LOCKED', 423],
+    ['TOKEN_EXPIRED', 401],
+    ['EMAIL_NOT_VERIFIED', 403],
   ] as const)('%s answers %i', (code, status) => {
     expect(new AppError(code).status).toBe(status);
   });

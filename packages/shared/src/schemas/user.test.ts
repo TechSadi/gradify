@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deleteAccountSchema, updateUserSchema, userSchema } from './user';
+import { authResponseSchema, deleteAccountSchema, updateUserSchema, userSchema } from './user';
 
 const user = {
   id: '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5b',
@@ -25,6 +25,19 @@ describe('userSchema', () => {
 
   it.each(['passwordHash', 'sessionVersion'])('refuses %s', (key) => {
     expect(userSchema.safeParse({ ...user, [key]: 'x' }).success).toBe(false);
+  });
+});
+
+describe('authResponseSchema', () => {
+  it('pairs an access token with the user', () => {
+    expect(authResponseSchema.safeParse({ accessToken: 'a.b.c', user }).success).toBe(true);
+  });
+
+  it('refuses anything else, such as a refresh token', () => {
+    expect(
+      authResponseSchema.safeParse({ accessToken: 'a.b.c', user, refreshToken: 'x' }).success,
+    ).toBe(false);
+    expect(authResponseSchema.safeParse({ accessToken: '', user }).success).toBe(false);
   });
 });
 

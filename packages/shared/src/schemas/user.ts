@@ -27,6 +27,13 @@ export const userSchema = z.strictObject({
 });
 export type UserDTO = z.infer<typeof userSchema>;
 
+/** Body of sign-up, sign-in and refresh. The refresh token travels only in its cookie. */
+export const authResponseSchema = z.strictObject({
+  accessToken: z.string().min(1),
+  user: userSchema,
+});
+export type AuthResponse = z.infer<typeof authResponseSchema>;
+
 /** Optional profile text: sending an empty string or null clears it. */
 const clearableText = (maxLength: number) =>
   z

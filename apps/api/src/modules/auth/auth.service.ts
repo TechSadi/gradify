@@ -1,0 +1,129 @@
+import type { SignInInput, SignUpInput, UserDTO } from '@gradify/shared';
+import { Injectable } from '@nestjs/common';
+import { AppError } from '../../common/errors/appError';
+import { Prisma } from '../../generated/prisma/client';
+import { PrismaService, type Tx } from '../../prisma/prisma.service';
+import { toUserDTO } from '../users/users.serializer';
+import { type ActiveUser, UsersService } from '../users/users.service';
+import { BreachedPasswords } from './breached';
+import { LockoutService } from './lockout';
+import { PasswordService } from './password';
+import { type ClientInfo, type IssuedRefreshToken, RefreshTokenService } from './refresh';
+import { TokensService } from './tokens';
+
+/** A signed-in teacher: the body for the client and the refresh token for its cookie. */
+export interface AuthSession {
+  accessToken: string;
+  user: UserDTO;
+  refreshToken: IssuedRefreshToken;
+}
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly users: UsersService,
+    private readonly passwords: PasswordService,
+    private readonly breached: BreachedPasswords,
+    private readonly tokens: TokensService,
+    private readonly refreshTokens: RefreshTokenService,
+    private readonly lockout: LockoutService,
+  ) {}
+
+  /** Creates an unverified teacher and signs them in for this browser session. */
+  async signUp(input: SignUpInput, client: ClientInfo): Promise<AuthSession> {
+    this.breached.assertNotBreached(input.password);
+    if (
+      await this.prisma.user.findUnique({ where: { email: input.email }, select: { id: true } })
+    ) {
+      throw new AppError('EMAIL_TAKEN');
+    }
+    const passwordHash = await this.passwords.hash(input.password);
+
+    try {
+      return await this.prisma.transaction(async (tx) => {
+        const { id } = await tx.user.create({
+          data: {
+            name: input.name,
+            email: input.email,
+            school: input.school ?? null,
+            passwordHash,
+            lastLoginAt: new Date(),
+          },
+          select: { id: true },
+        });
+        // Sign-up has no "Keep me signed in": a session family.
+        const refreshToken = await this.refreshTokens.issue(tx, id, { persistent: false }, client);
+        return this.session(await this.mustFind(id, tx), refreshToken);
+      });
+    } catch (error) {
+      // Two sign-ups with one email at the same moment.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new AppError('EMAIL_TAKEN', { cause: error });
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * One answer for an unknown email, a wrong password and an account without a password,
+   * with the same Argon2 work in each case.
+   */
+  async signIn(input: SignInInput, client: ClientInfo): Promise<AuthSession> {
+    await this.lockout.assertNotLocked(input.email);
+
+    const user = await this.prisma.user.findFirst({
+      where: { email: input.email, deletedAt: null },
+      select: { id: true, passwordHash: true },
+    });
+    const valid = user?.passwordHash
+      ? await this.passwords.verify(user.passwordHash, input.password)
+      : await this.passwords.verifyDummy(input.password);
+
+    if (!user || !valid) {
+      await this.lockout.recordFailure(input.email);
+      throw new AppError('INVALID_CREDENTIALS');
+    }
+    await this.lockout.clear(input.email);
+
+    return this.prisma.transaction(async (tx) => {
+      await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+      const refreshToken = await this.refreshTokens.issue(
+        tx,
+        user.id,
+        { persistent: input.keepSignedIn },
+        client,
+      );
+      return this.session(await this.mustFind(user.id, tx), refreshToken);
+    });
+  }
+
+  async refresh(raw: string | undefined, client: ClientInfo): Promise<AuthSession> {
+    const { userId, token } = await this.refreshTokens.rotate(raw, client);
+    const user = await this.users.findActive(userId);
+    if (!user) throw new AppError('UNAUTHENTICATED');
+    return this.session(user, token);
+  }
+
+  signOut(raw: string | undefined): Promise<void> {
+    return this.refreshTokens.revoke(raw);
+  }
+
+  /** Ends every session: access tokens with the old version and all refresh tokens stop working. */
+  async signOutAll(userId: string): Promise<void> {
+    await this.prisma.transaction(async (tx) => {
+      await tx.user.update({ where: { id: userId }, data: { sessionVersion: { increment: 1 } } });
+      await this.refreshTokens.revokeAll(tx, userId);
+    });
+  }
+
+  private session(user: ActiveUser, refreshToken: IssuedRefreshToken): AuthSession {
+    return { accessToken: this.tokens.signAccess(user), user: toUserDTO(user), refreshToken };
+  }
+
+  private async mustFind(id: string, tx: Tx): Promise<ActiveUser> {
+    const user = await this.users.findActive(id, tx);
+    if (!user) throw new AppError('UNAUTHENTICATED');
+    return user;
+  }
+}

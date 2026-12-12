@@ -1,0 +1,33 @@
+import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { AuthGuard } from '../../common/guards/auth.guard';
+import { RateLimitGuard } from '../../common/guards/rateLimit.guard';
+import { VerifiedEmailGuard } from '../../common/guards/verifiedEmail.guard';
+import { UsersModule } from '../users/users.module';
+import { AuthController } from './auth.controller';
+import { AuthService } from './auth.service';
+import { BreachedPasswords } from './breached';
+import { LockoutService } from './lockout';
+import { PasswordService } from './password';
+import { RefreshTokenService } from './refresh';
+import { TokensService } from './tokens';
+
+@Module({
+  imports: [UsersModule],
+  controllers: [AuthController],
+  providers: [
+    AuthService,
+    // The bundled list; the constructor argument is for tests.
+    { provide: BreachedPasswords, useFactory: () => new BreachedPasswords() },
+    LockoutService,
+    PasswordService,
+    RefreshTokenService,
+    TokensService,
+    // Global guards, in this order: limit first, then who you are, then whether you're verified.
+    { provide: APP_GUARD, useClass: RateLimitGuard },
+    { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useClass: VerifiedEmailGuard },
+  ],
+  exports: [TokensService],
+})
+export class AuthModule {}

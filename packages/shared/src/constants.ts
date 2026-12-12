@@ -21,6 +21,18 @@ export const EMAIL_CODE_RESEND_COOLDOWN_SEC = 60;
 /** 32 random bytes in base64url. */
 export const RESET_TOKEN_LENGTH = 43;
 
+// Teacher sessions
+/** The `typ` claim of a teacher access token. */
+export const TEACHER_TOKEN_TYPE = 'teacher';
+/** HttpOnly rotating refresh token, sent only to /api/auth. */
+export const REFRESH_COOKIE = 'gr_refresh';
+/** Signed-in hint for Next.js middleware. Grants nothing. */
+export const SIGNED_IN_COOKIE = 'gr_si';
+/** Server-side cap of a refresh token family without "Keep me signed in". */
+export const SESSION_REFRESH_TTL_HOURS = 12;
+/** 5 failed sign-ins per account within 15 min lock the account for 15 min. */
+export const SIGN_IN_LOCKOUT = { maxFailures: 5, windowMs: 15 * 60_000, lockMs: 15 * 60_000 };
+
 // Exams and questions
 export const MIN_MCQ_OPTIONS = 2;
 export const MAX_MCQ_OPTIONS = 6;
@@ -53,6 +65,11 @@ export interface RateLimit {
   max: number;
   windowMs: number;
 }
+
+// REST, per IP (SECURITY.md, Rate limits)
+export const GLOBAL_IP_RATE_LIMIT: RateLimit = { max: 300, windowMs: 60_000 };
+export const SIGN_UP_RATE_LIMIT: RateLimit = { max: 5, windowMs: 3_600_000 };
+export const SIGN_IN_RATE_LIMIT: RateLimit = { max: 10, windowMs: 60_000 };
 
 // Per identity (teacher or participant), across all of their sockets
 export const ANSWER_SAVE_RATE_LIMIT: RateLimit = { max: 20, windowMs: 5_000 };
