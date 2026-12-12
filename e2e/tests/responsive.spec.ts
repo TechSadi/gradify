@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
+import { signIn } from './accounts';
 import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
 
 // Every screen built so far, at every width in CLAUDE.md's UI rules.
-const ROUTES = [
+const PUBLIC_ROUTES = [
   '/',
   '/privacy',
   '/terms',
@@ -16,6 +17,12 @@ const ROUTES = [
   '/exam/482913',
   '/exam/482913/lobby',
   '/exam/482913/done',
+  '/no-such-page',
+  '/dev/design-system',
+];
+
+// Behind sign-in (middleware.ts).
+const TEACHER_ROUTES = [
   '/dashboard',
   '/exams',
   '/exams/new',
@@ -29,8 +36,6 @@ const ROUTES = [
   '/exams/sample/preview',
   '/sessions/sample/live',
   '/sessions/sample/results',
-  '/no-such-page',
-  '/dev/design-system',
 ];
 
 test.describe('no sideways scroll', () => {
@@ -41,7 +46,7 @@ test.describe('no sideways scroll', () => {
     test.slow();
   });
 
-  for (const route of ROUTES) {
+  for (const route of PUBLIC_ROUTES) {
     test(route, async ({ page }) => {
       for (const width of WIDTHS) {
         await page.setViewportSize({ width, height: 900 });
@@ -50,6 +55,23 @@ test.describe('no sideways scroll', () => {
       }
     });
   }
+
+  // One test and one sign-in: sign-in is rate limited, and the refresh cookie rotates on
+  // every page load, so the pages are visited one after another in the same browser.
+  test('teacher pages', async ({ page }) => {
+    test.setTimeout(10 * 60_000);
+    await signIn(page);
+    for (const route of TEACHER_ROUTES) {
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(route);
+        // Still signed in (not sent to /signin), and past the loading state.
+        await expect(page).toHaveURL(route);
+        await expect(page.getByRole('main')).toBeVisible();
+        await test.step(`${route} at ${width} px`, () => expectNoSidewaysScroll(page));
+      }
+    }
+  });
 });
 
 test.describe('app shell', () => {
@@ -63,8 +85,9 @@ test.describe('app shell', () => {
     { width: 1024, tabBar: false, sidebar: true, labels: true },
   ];
 
-  for (const { width, tabBar, sidebar, labels } of cases) {
-    test(`at ${width} px`, async ({ page }) => {
+  test('at 390, 768 and 1024 px', async ({ page }) => {
+    await signIn(page);
+    for (const { width, tabBar, sidebar, labels } of cases) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto('/dashboard');
       const aside = page.getByRole('complementary', { name: 'Sidebar' });
@@ -74,6 +97,6 @@ test.describe('app shell', () => {
         visible: tabBar,
       });
       if (sidebar) await expect(aside.getByText('Workspace')).toBeVisible({ visible: labels });
-    });
-  }
+    }
+  });
 });

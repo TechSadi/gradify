@@ -7,6 +7,7 @@ import { Avatar } from '@/components/common/Avatar';
 import { UsageMeter } from '@/components/common/UsageMeter';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { AccountMenu } from './AccountMenu';
 import { activeItem, NAV_ITEMS } from './navigation';
 import type { ShellTeacher } from './types';
 
@@ -14,10 +15,11 @@ interface SidebarProps {
   teacher: ShellTeacher;
   /** Attempts this month. */
   attempts: { used: number; limit: number };
+  onSignOut: () => void;
 }
 
 /** Full width from 1024 px, icons only from 768 px, hidden on phones (MobileTabBar). */
-export function Sidebar({ teacher, attempts }: SidebarProps) {
+export function Sidebar({ teacher, attempts, onSignOut }: SidebarProps) {
   const active = activeItem(usePathname());
   return (
     <aside
@@ -81,14 +83,24 @@ export function Sidebar({ teacher, attempts }: SidebarProps) {
           unit="attempts this month"
         />
       </div>
-      <div className="flex items-center gap-2.5 pt-3.5 max-lg:mt-auto max-lg:justify-center lg:px-2">
-        <Avatar {...teacher} isDecorative />
-        <div className="min-w-0 text-[13px] leading-normal max-lg:sr-only">
-          <p className="truncate font-semibold">{teacher.name}</p>
-          {teacher.title && (
-            <p className="truncate text-[12px] text-sidebar-muted">{teacher.title}</p>
-          )}
-        </div>
+      <div className="pt-3.5 max-lg:mt-auto">
+        <AccountMenu teacher={teacher} onSignOut={onSignOut} side="top" align="start">
+          <button
+            type="button"
+            aria-label={`Account menu, ${teacher.name}`}
+            className="flex min-h-11 w-full items-center gap-2.5 rounded-segment text-left transition-colors duration-150 hover:bg-sidebar-active/50 focus-visible:-outline-offset-2 max-lg:justify-center lg:px-2 lg:py-1.5"
+          >
+            <Avatar {...teacher} isDecorative />
+            <span className="min-w-0 text-[13px] leading-normal max-lg:sr-only">
+              <span className="block truncate font-semibold">{teacher.name}</span>
+              {teacher.title && (
+                <span className="block truncate text-[12px] text-sidebar-muted">
+                  {teacher.title}
+                </span>
+              )}
+            </span>
+          </button>
+        </AccountMenu>
       </div>
     </aside>
   );

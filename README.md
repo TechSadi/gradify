@@ -92,7 +92,10 @@ pnpm --filter @gradify/e2e exec playwright install chromium webkit
 ```
 
 `pnpm e2e` then opens the site in desktop Chromium and in WebKit at phone size (390 px wide). It starts
-the web app, or uses the one already running on port 3000.
+the web app and the API, or uses the ones already running on ports 3000 and 4000. The sign-in tests need
+the database: run `pnpm db:up` and `pnpm db:migrate` first. Before the tests it empties the local Redis
+(rate-limit counters only) and creates the test teacher `e2e.teacher@example.com`. Locally the tests run
+one at a time, because the dev servers, Docker and two browsers share one machine.
 
 ## Commands
 

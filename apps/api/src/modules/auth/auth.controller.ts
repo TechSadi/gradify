@@ -27,15 +27,19 @@ import { RateLimit } from '../../common/decorators/rateLimit.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zodValidation.pipe';
 import { ENV, type Env } from '../../config/env';
 import { type AuthSession, AuthService } from './auth.service';
-import { clearAuthCookies, setAuthCookies } from './cookies';
+import { clearAuthCookies, isSecureAppUrl, setAuthCookies } from './cookies';
 import type { ClientInfo } from './refresh';
 
 @Controller('auth')
 export class AuthController {
+  private readonly secureCookies: boolean;
+
   constructor(
     private readonly auth: AuthService,
-    @Inject(ENV) private readonly env: Pick<Env, 'REFRESH_TOKEN_TTL_DAYS'>,
-  ) {}
+    @Inject(ENV) private readonly env: Pick<Env, 'REFRESH_TOKEN_TTL_DAYS' | 'APP_URL'>,
+  ) {
+    this.secureCookies = isSecureAppUrl(env.APP_URL);
+  }
 
   @Public()
   @RateLimit('signup', SIGN_UP_RATE_LIMIT)
@@ -75,7 +79,7 @@ export class AuthController {
       return this.respond(res, await this.auth.refresh(refreshCookie(req), clientOf(req)));
     } catch (error) {
       // A refresh that fails leaves the browser signed out.
-      clearAuthCookies(res);
+      clearAuthCookies(res, this.secureCookies);
       throw error;
     }
   }
@@ -85,7 +89,7 @@ export class AuthController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async signOut(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
     await this.auth.signOut(refreshCookie(req));
-    clearAuthCookies(res);
+    clearAuthCookies(res, this.secureCookies);
   }
 
   @AllowUnverified()
@@ -96,11 +100,14 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
     await this.auth.signOutAll(user.id);
-    clearAuthCookies(res);
+    clearAuthCookies(res, this.secureCookies);
   }
 
   private respond(res: Response, session: AuthSession): AuthResponse {
-    setAuthCookies(res, session.refreshToken, this.env.REFRESH_TOKEN_TTL_DAYS);
+    setAuthCookies(res, session.refreshToken, {
+      ttlDays: this.env.REFRESH_TOKEN_TTL_DAYS,
+      secure: this.secureCookies,
+    });
     return { accessToken: session.accessToken, user: session.user };
   }
 }

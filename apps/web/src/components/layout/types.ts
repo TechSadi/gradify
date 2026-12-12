@@ -3,4 +3,5 @@ export interface ShellTeacher {
   /** Such as "Lecturer". */
   title?: string;
   initials: string;
+  email: string;
 }

@@ -120,7 +120,7 @@ Only teachers have accounts (decided). Built in milestone 1 (`modules/auth`, `mo
 ### Tokens and cookies
 
 - **Access token:** JWT (HS256, `ACCESS_TOKEN_TTL_SECONDS`, default 900 = 15 min), claims `{ sub: userId, typ: 'teacher', sv: sessionVersion }`. Kept **in memory only** in the web app (never localStorage). Sent as `Authorization: Bearer` on REST and in the socket handshake.
-- **Refresh token:** 32 random bytes in cookie `gr_refresh` (`HttpOnly; Secure; SameSite=Lax; Path=/api/auth`). The DB stores only its SHA-256 hash in `refresh_tokens` (`userId`, `familyId`, `tokenHash`, `persistent`, `expiresAt`, `usedAt`, `userAgent`, `ip`). Rotated on every refresh. Reusing an already-used token revokes the whole family (theft detection). Lifetime: 30 days from last refresh when "Keep me signed in" is ticked (`persistent`), otherwise a session cookie with a 12 h server-side cap.
+- **Refresh token:** 32 random bytes in cookie `gr_refresh` (`HttpOnly; Secure; SameSite=Lax; Path=/api/auth`; `Secure` is set whenever `APP_URL` is https, which production requires, and left off for local http, where WebKit drops Secure cookies). The DB stores only its SHA-256 hash in `refresh_tokens` (`userId`, `familyId`, `tokenHash`, `persistent`, `expiresAt`, `usedAt`, `userAgent`, `ip`). Rotated on every refresh. Reusing an already-used token revokes the whole family (theft detection). Lifetime: 30 days from last refresh when "Keep me signed in" is ticked (`persistent`), otherwise a session cookie with a 12 h server-side cap.
 - **Signed-in hint:** cookie `gr_si=1` (`Path=/`, not HttpOnly, no secret) lets Next.js `middleware.ts` redirect signed-out visitors away from teacher routes and signed-in ones away from `/signin` without an API call. It grants nothing.
 - `users.sessionVersion` increments on password change, password reset, "Sign out of all devices" and account deletion; access tokens with an older `sv` are refused and all refresh tokens are deleted.
 
@@ -151,7 +151,11 @@ The Google redirect URI is `APP_URL/api/auth/google/callback`, which goes throug
 
 ### Web client (`apps/web/src/lib/auth/`)
 
-- `AuthProvider` holds the access token and user in memory. On page load it calls `/api/auth/refresh` once (single-flight). The API client retries one 401 after a refresh; a second 401 signs out.
+- `session.ts` holds the access token and user in memory (module state, no zod, since it loads on every page). `refreshSession()` is single-flight: the page-load refresh, React strict mode's second effect and parallel 401 retries share one request, because sending a rotated cookie twice would look like theft (`REFRESH_TOKEN_REUSED`).
+- `AuthProvider` sits in the root layout so the token survives the move from `/signin` to the teacher pages. On page load it refreshes once, and **only when `gr_si` is set**, so visitors and students never call the API. Status is `loading`, `signedIn`, `signedOut` or `error` (API unreachable: "We can’t reach the server" with **Try again**, never a redirect loop). Sign-in and sign-up forms (`features/auth`) call the API and store the result with `setSession()`.
+- `lib/api.ts` sends the Bearer token unless `auth: false` (sign in, sign up, sign out). It refreshes and retries once only on 401 `TOKEN_EXPIRED` or `UNAUTHENTICATED`, never on other 401s such as `INVALID_CREDENTIALS`; a second token error signs out. A failed connection throws `NetworkError`.
+- `RequireTeacher` (the `(teacher)` layout) shows a loading state, then the page, or replaces the URL with `/signin?next=<path>` (`/signin` alone after **Sign out**). `middleware.ts` does the same redirects earlier from `gr_si` alone, and sends signed-in visitors from `/signin` and `/signup` to `/dashboard`. `next` always goes through `safeNextPath` (`packages/shared`).
+- Unverified teachers can open the shell until step 1.4 adds the verify-email screen; then `RequireTeacher` sends them to `/verify-email`.
 - The socket client asks `AuthProvider` for a fresh token on every (re)connect, so a `TOKEN_EXPIRED` handshake refreshes and reconnects once.
 
 ---

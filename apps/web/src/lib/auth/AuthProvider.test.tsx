@@ -1,0 +1,99 @@
+// @vitest-environment jsdom
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { errorResponse, jsonResponse, USER } from '@/test/fixtures';
+import { AuthProvider } from './AuthProvider';
+import { clearSession, setSession } from './session';
+import { useAuth } from './useAuth';
+
+const fetchMock = vi.fn<typeof fetch>();
+
+function Probe() {
+  const { status, user, signOut, retry } = useAuth();
+  return (
+    <div>
+      <p data-testid="status">{status}</p>
+      <p data-testid="user">{user?.name ?? '-'}</p>
+      <button onClick={() => void signOut()}>Sign out</button>
+      <button onClick={retry}>Retry</button>
+    </div>
+  );
+}
+
+const renderProvider = () =>
+  render(
+    <AuthProvider>
+      <Probe />
+    </AuthProvider>,
+  );
+const status = () => screen.getByTestId('status').textContent;
+
+beforeEach(() => vi.stubGlobal('fetch', fetchMock));
+afterEach(() => {
+  act(() => clearSession());
+  fetchMock.mockReset();
+  vi.unstubAllGlobals();
+});
+
+describe('AuthProvider', () => {
+  it('never calls the API without the signed-in hint', async () => {
+    renderProvider();
+    await waitFor(() => expect(status()).toBe('signedOut'));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('refreshes once on load when the hint is there', async () => {
+    document.cookie = 'gr_si=1; Path=/';
+    fetchMock.mockResolvedValue(jsonResponse(200, { accessToken: 't', user: USER }));
+
+    renderProvider();
+    expect(status()).toBe('loading');
+
+    await waitFor(() => expect(status()).toBe('signedIn'));
+    expect(screen.getByTestId('user').textContent).toBe('Aminata Ndiaye');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('is signed out when the refresh is refused', async () => {
+    document.cookie = 'gr_si=1; Path=/';
+    fetchMock.mockResolvedValue(errorResponse(401, 'UNAUTHENTICATED'));
+
+    renderProvider();
+    await waitFor(() => expect(status()).toBe('signedOut'));
+  });
+
+  it('reports an error when the API is unreachable, and can retry', async () => {
+    document.cookie = 'gr_si=1; Path=/';
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { accessToken: 't', user: USER }));
+
+    renderProvider();
+    await waitFor(() => expect(status()).toBe('error'));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(status()).toBe('signedIn'));
+  });
+
+  it('follows sign-ins made elsewhere, such as the sign-in form', async () => {
+    renderProvider();
+    await waitFor(() => expect(status()).toBe('signedOut'));
+
+    act(() => setSession({ accessToken: 't', user: USER }));
+    expect(status()).toBe('signedIn');
+  });
+
+  it('signs out through the API and forgets the session even if the call fails', async () => {
+    renderProvider();
+    act(() => setSession({ accessToken: 't', user: USER }));
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+
+    await waitFor(() => expect(status()).toBe('signedOut'));
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/auth/signout',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+});

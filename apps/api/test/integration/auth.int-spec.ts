@@ -103,17 +103,17 @@ describe('Teacher auth', () => {
       expect(res.headers['cache-control']).toBe('no-store');
       expect(tokens.verifyAccess(res.body.accessToken).userId).toBe(res.body.user.id);
 
+      // The test app runs on http://localhost, so no Secure (cookies.spec.ts covers https).
       const cookies = cookiesOf(res);
       expect(cookies['gr_refresh']?.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
       expect(cookies['gr_refresh']?.attributes).toEqual({
         path: '/api/auth',
         httponly: true,
-        secure: true,
         samesite: 'Lax',
       });
       expect(cookies['gr_si']).toEqual({
         value: '1',
-        attributes: { path: '/', secure: true, samesite: 'Lax' },
+        attributes: { path: '/', samesite: 'Lax' },
       });
 
       const user = await db.prisma.user.findUniqueOrThrow({

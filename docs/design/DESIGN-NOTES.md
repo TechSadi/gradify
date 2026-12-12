@@ -298,6 +298,11 @@ shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these h
 - Inputs: 46 px tall, 12 px radius, 1.5 px `--input-border`, label 13/600 above, error text 13 px `--danger-text` below. Focus = 2 px `--ring`.
 - Google button first, then an "or" divider, then email form.
 - New-password placeholder: "At least 10 characters". The mockups say 8, but the minimum is 10 (SECURITY.md).
+- Password strength hint (sign-up, `zxcvbn-ts`, loaded on the first keystroke): four 4 px bars and one 12 px line. Score 0–1: one `--danger` bar, "Weak. Try a longer password or a few unrelated words."; 2: two `--success` bars, "Good. Add a symbol to make it stronger." (or "Good. A few more characters make it stronger." when it has a symbol); 3: three bars, "Strong."; 4: four bars, "Very strong.". The API still enforces the rules.
+- The terms checkbox starts **unticked** (the mockup shows it ticked): consent has to be given. Its error is "Accept the terms to continue.".
+- Wrong credentials, locked out, rate limited and network errors show in a `--danger-soft` alert above the fields, which takes focus. Locked out adds **Reset your password**. A taken email shows under the email field with **Sign in instead**.
+- The Google button is shown but disabled until Google sign-in is built (step 1.6).
+- Teacher shell: the avatar in the phone top bar and the avatar/name block at the bottom of the sidebar open an account menu with the name, the email and **Sign out**.
 
 ### 4.6 Student screens
 

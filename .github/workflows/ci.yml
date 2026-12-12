@@ -85,6 +85,10 @@ jobs:
           cache: true
           require-lockfile: true
       - run: cp .env.example apps/web/.env.local
+      # The auth tests need the API with Postgres, Redis and Mailpit (docker-compose.yml).
+      - run: cp .env.example apps/api/.env
+      - run: pnpm db:up
+      - run: pnpm db:migrate
       - run: pnpm --filter @gradify/e2e exec playwright install --with-deps chromium webkit
       - run: pnpm e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
