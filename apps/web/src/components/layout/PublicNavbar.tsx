@@ -13,7 +13,7 @@ const SECTIONS = [
 export function PublicNavbar() {
   return (
     <header className="bg-navbar text-navbar-foreground">
-      <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-3 px-4 py-3.5 whitespace-nowrap md:px-8 md:py-4 lg:gap-6">
+      <div className="mx-auto flex max-w-public items-center justify-between gap-3 px-4 py-3.5 whitespace-nowrap md:px-8 md:py-4 lg:gap-6">
         <div className="flex items-center gap-8">
           <Link href="/" className="flex min-h-11 items-center">
             <Logo variant="onDark" />

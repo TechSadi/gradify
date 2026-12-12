@@ -3,6 +3,9 @@ import * as z from 'zod/mini';
 
 // The only file that reads process.env (enforced by ESLint).
 
+/** Shown publicly: the Contact link in the footer. */
+export const CONTACT_EMAIL = 'sadibou.dev@gmail.com';
+
 const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
 
 type EnvSource = Record<string, string | undefined>;

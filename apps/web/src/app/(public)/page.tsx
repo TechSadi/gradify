@@ -1,12 +1,17 @@
-import { NotBuiltYet } from '@/components/common/NotBuiltYet';
-import { APP_NAME } from '@/config';
+import { Faq } from '@/features/home/Faq';
+import { Features } from '@/features/home/Features';
+import { Hero } from '@/features/home/Hero';
+import { Steps } from '@/features/home/Steps';
+import { StudentBand } from '@/features/home/StudentBand';
 
-/** Placeholder until the homepage is built. */
 export default function HomePage() {
   return (
     <>
-      <h1 className="text-center text-page-title-sm md:text-page-title">{APP_NAME}</h1>
-      <NotBuiltYet />
+      <Hero />
+      <Steps />
+      <Features />
+      <StudentBand />
+      <Faq />
     </>
   );
 }

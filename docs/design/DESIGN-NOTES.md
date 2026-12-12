@@ -106,9 +106,11 @@ Every colour is a CSS variable. Components use **semantic tokens only** (e.g. `b
 | `--background` | `#FBF8F3` (cream) | `#161C27` | Page ground |
 | `--card` | `#FFFFFF` | `#1F2735` | Cards, tables, dialogs |
 | `--surface` | `#F4EFE6` | `#263042` | Table header rows, subtle panels, segmented-control track |
+| `--band` | `#F4EFE6` | `#1B2230` | Full-width homepage band behind the three steps |
 | `--border` | `#E8E1D4` | `#313C50` | 1 px warm borders |
 | `--input` | `#FFFFFF` | `#1B2230` | Text input background |
 | `--input-border` | `#D9D0C0` | `#3A465B` | Text inputs (1.5 px) |
+| `--outline` | `#A39A8A` | `#56627A` | Outlined button on the homepage (1.5 px) |
 | `--foreground` | `#253041` | `#EAEEF4` | Main text |
 | `--foreground-sub` | `#4A5568` | `#B3BDCC` | Secondary text, body copy |
 | `--muted-foreground` | `#667085` | `#93A0B4` | Labels, hints, meta |
@@ -142,6 +144,7 @@ Every colour is a CSS variable. Components use **semantic tokens only** (e.g. `b
 | `--navbar` | `#2C3648` | `#111722` | Public navbar, join screen stage |
 | `--navbar-foreground` | `#E6EBF2` | `#E6EBF2` | Teacher sign in link |
 | `--navbar-sub` | `#C9D1DD` | `#C9D1DD` | Navbar links, text on the auth panel and stage |
+| `--navbar-muted` | `#A3AEBF` | `#A3AEBF` | Public footer text |
 | `--navbar-border` | `#4A566B` | `#4A566B` | Theme button on navy |
 | `--navbar-outline` | `#8C99AD` | `#8C99AD` | Teacher sign up button |
 | `--accent-on-navy` | `#7DD3F5` | `#7DD3F5` | Avatar initials in the sidebar, ticks on the auth panel |
@@ -231,7 +234,7 @@ shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these h
 6. **Touch targets:** student answer options at least **62 px** tall; any tappable control at least 44 × 44 px on mobile.
 7. **Status = colour + label/icon**, never colour alone (accessibility).
 8. **Theme** follows the device setting by default, with a sun/moon override saved per browser (teachers can also set Light / Dark / System in Settings → Appearance).
-9. **Max content widths:** teacher main area 1100 px; public sections 1240 px (hero inner 1180 px); student exam column 820 px; join and result cards 420–640 px.
+9. **Max content widths:** teacher main area 1100 px; public sections 1240 px of content, plus the page padding (`max-w-public`); student exam column 820 px; join and result cards 420–640 px.
 
 ### 4.2 Teacher app shell (desktop ≥ 1024 px)
 
@@ -273,10 +276,10 @@ shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these h
 - **Navbar:** navy (`#2C3648`, dark `#111722`), height ~64 px. Left: logo. Centre: How it works, Features, FAQ (anchor links). Right: compact "Student exam code" input with arrow button, **Teacher sign up** (white outline/soft), **Teacher sign in**, theme toggle. On mobile the navbar keeps only logo, Sign in and theme toggle; the code field moves into the hero.
 - **Hero:**
   - Wavy navy header shape that dips deeper on the right, with an **amber curved band** under it. Draw it as one SVG behind header + hero (no straight strips). The curve must sweep smoothly across the full width (not flat then curved). Keep the navy band shallow.
-  - Headline in **two sizes, weight 500, normal letter spacing (no extra tracking)**: line 1 "Online exams," at **34 px** (mobile 23 px); line 2 "made simple for teachers" at **52 px** (mobile 32 px).
-  - Sub-copy 16–17 px, then **Create a free teacher account** (navy pill) and **I'm a student, join an exam** (secondary pill), then the hint "Students never need an account. They join with a code."
-  - Hero card on the right: **small (~420 px)** simple dashboard glimpse: "My exams", "+ New exam", three rows (Biology quiz · Live, Chemistry test · Scheduled, Algebra practice · Draft) with skeleton lines. It sits fully on the cream ground and must not touch the navy or amber shapes. **No floating stat numbers.**
-- Sections below: "From question paper to results in three steps" (3 numbered cards), "Everything you need to run fair exams" (6 feature cards with Lucide icons, `minmax(300px,1fr)` grid), student band "Students just need the code" with **Try the student view**, FAQ accordion (4 items, +/− sign), footer (Privacy, Terms, Contact, © 2026 Gradify).
+  - Headline in **two sizes, weight 500, normal letter spacing (no extra tracking)**: line 1 "Online exams," at **34 px** (mobile 23 px); line 2 "made simple for teachers" at **52 px** (mobile 32 px). The HTML export still has an older one-size headline; these sizes win.
+  - Sub-copy 16–17 px, then **Create a free teacher account** (navy pill) and **I'm a student, join an exam** (secondary pill), on phones the exam-code card, then the hint "Students never need an account. They join with a code."
+  - Hero card on the right: **small (~420 px)** simple dashboard glimpse: "My exams", "+ New exam", three rows (Biology quiz · Live, Chemistry test · Scheduled, Algebra practice · Draft) with skeleton lines. Its pill colours are decorative and follow the mockup, not §3.3. It sits fully on the cream ground and must not touch the navy or amber shapes. **No floating stat numbers.**
+- Sections below: "From question paper to results in three steps" (3 numbered cards), "Everything you need to run fair exams" (6 feature cards with Lucide icons, `minmax(300px,1fr)` grid), student band "Students just need the code" with **Try the student view**, FAQ accordion (4 items, +/− sign), footer on every public page (Privacy, Terms, Contact, © 2026 Gradify). Contact opens an email to `CONTACT_EMAIL` in `apps/web/src/config.ts`.
 
 ### 4.5 Auth pages (sign up, sign in, password, verify)
 
