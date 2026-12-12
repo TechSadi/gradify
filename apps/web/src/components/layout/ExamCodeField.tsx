@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation';
 import { useId, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 
+const CODE_FIELD = 'code';
+
 /** Takes a student to the exam. The join page explains a code that is wrong or incomplete. */
 function useExamCode() {
   const id = useId();
@@ -16,14 +18,18 @@ function useExamCode() {
     form: {
       action: '/join',
       'aria-label': 'Join an exam',
-      onSubmit: (event: FormEvent) => {
+      onSubmit: (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
-        const code = value.replace(/\D/g, '');
+        // Read the field, not the state: a code typed before the page finished loading
+        // is in the field but never reached the state.
+        const typed = new FormData(event.currentTarget).get(CODE_FIELD);
+        const code = (typeof typed === 'string' ? typed : value).replace(/\D/g, '');
         router.push(code.length === JOIN_CODE_LENGTH ? `/j/${code}` : '/join');
       },
     },
     input: {
       id,
+      name: CODE_FIELD,
       type: 'text',
       inputMode: 'numeric',
       autoComplete: 'off',

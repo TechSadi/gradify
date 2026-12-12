@@ -232,6 +232,7 @@ shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these h
 4. **Borders:** 1 px warm borders (`--border`). Shadows only on pop-overs, dialogs, dropdowns and the selected segmented item (`0 1px 2px rgba(0,0,0,.08)`).
 5. **Spacing:** 4 px grid. Cards pad 20–24 px. Page padding 32 px desktop, 16 px mobile.
 6. **Touch targets:** student answer options at least **62 px** tall; any tappable control at least 44 × 44 px on mobile.
+   **Widths:** mobile-first; every page works with no sideways scrolling at 360, 390, 768, 1024 and 1440 px. Text never overflows its container.
 7. **Status = colour + label/icon**, never colour alone (accessibility).
 8. **Theme** follows the device setting by default, with a sun/moon override saved per browser (teachers can also set Light / Dark / System in Settings → Appearance).
 9. **Max content widths:** teacher main area 1100 px; public sections 1240 px of content, plus the page padding (`max-w-public`); student exam column 820 px; join and result cards 420–640 px.
@@ -273,7 +274,16 @@ shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these h
 
 ### 4.4 Public pages
 
-- **Navbar:** navy (`#2C3648`, dark `#111722`), height ~64 px. Left: logo. Centre: How it works, Features, FAQ (anchor links). Right: compact "Student exam code" input with arrow button, **Teacher sign up** (white outline/soft), **Teacher sign in**, theme toggle. On mobile the navbar keeps only logo, Sign in and theme toggle; the code field moves into the hero.
+- **Navbar:** navy (`#2C3648`, dark `#111722`), height ~64 px. Left: logo. Centre: How it works, Features, FAQ (anchor links). Right: compact "Student exam code" input with arrow button, **Teacher sign up** (white outline/soft), **Teacher sign in**, theme toggle. When something doesn't fit, it moves into a **menu** (decided 2026-12-12; this replaces the mockup's phone navbar, which had no menu):
+
+  | Width | Bar | Menu panel |
+  | --- | --- | --- |
+  | < 768 px | logo, theme toggle, menu button | How it works, Features, FAQ, Teacher sign up, Teacher sign in |
+  | 768–1023 px | logo, code field, Teacher sign in, theme toggle, menu button | sections + Teacher sign up |
+  | 1024–1180 px | + Teacher sign up | sections |
+  | ≥ 1181 px | everything, no menu button | — |
+
+  The menu button (44 × 44, Lucide `Menu` / `X`, "Open menu" / "Close menu") is a disclosure with `aria-expanded`. The panel drops below the bar on navy, with items at least 44 px tall. It closes on Esc (focus returns to the button), on a link click and on a route change. Below 768 px the code field moves into the hero.
 - **Hero:**
   - Wavy navy header shape that dips deeper on the right, with an **amber curved band** under it. Draw it as one SVG behind header + hero (no straight strips). The curve must sweep smoothly across the full width (not flat then curved). Keep the navy band shallow.
   - Headline in **two sizes, weight 500, normal letter spacing (no extra tracking)**: line 1 "Online exams," at **34 px** (mobile 23 px); line 2 "made simple for teachers" at **52 px** (mobile 32 px). The HTML export still has an older one-size headline; these sizes win.

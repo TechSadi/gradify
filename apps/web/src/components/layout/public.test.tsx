@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CONTACT_EMAIL } from '@/config';
@@ -11,9 +11,16 @@ import { PublicNavbar } from './PublicNavbar';
 import { Stage } from './Stage';
 
 const push = vi.hoisted(() => vi.fn());
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+const pathname = vi.hoisted(() => ({ current: '/' }));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push }),
+  usePathname: () => pathname.current,
+}));
 
-beforeEach(() => push.mockReset());
+beforeEach(() => {
+  push.mockReset();
+  pathname.current = '/';
+});
 
 const hrefOf = (name: string) => screen.getByRole('link', { name }).getAttribute('href');
 
@@ -28,6 +35,76 @@ describe('PublicNavbar', () => {
     expect(hrefOf('Teacher sign in')).toBe('/signin');
     expect(screen.getByRole('button', { name: /^Switch to/ })).toBeDefined();
     await expectAccessible(container);
+  });
+});
+
+describe('PublicNavbar menu', () => {
+  const menuButton = () => screen.getByRole('button', { name: /menu$/ });
+  const panel = () => screen.queryByRole('navigation', { name: 'Menu' });
+
+  it('starts closed', () => {
+    render(<PublicNavbar />);
+    expect(menuButton().getAttribute('aria-expanded')).toBe('false');
+    expect(menuButton().getAttribute('aria-label')).toBe('Open menu');
+    expect(panel()).toBeNull();
+  });
+
+  it('opens with the sections and the teacher pages, and closes again', async () => {
+    const { container } = render(<PublicNavbar />);
+    await userEvent.click(menuButton());
+
+    expect(menuButton().getAttribute('aria-expanded')).toBe('true');
+    expect(menuButton().getAttribute('aria-label')).toBe('Close menu');
+    const open = panel();
+    expect(open).not.toBeNull();
+    expect(menuButton().getAttribute('aria-controls')).toBe(open?.id);
+    const links = within(open as HTMLElement).getAllByRole('link');
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['How it works', '/#how'],
+      ['Features', '/#features'],
+      ['FAQ', '/#faq'],
+      ['Teacher sign up', '/signup'],
+      ['Teacher sign in', '/signin'],
+    ]);
+    await expectAccessible(container);
+
+    await userEvent.click(menuButton());
+    expect(panel()).toBeNull();
+  });
+
+  it('closes on Escape and gives focus back to the button', async () => {
+    render(<PublicNavbar />);
+    await userEvent.click(menuButton());
+    await userEvent.keyboard('{Escape}');
+    expect(panel()).toBeNull();
+    expect(document.activeElement).toBe(menuButton());
+  });
+
+  it('closes when a link is chosen', async () => {
+    render(<PublicNavbar />);
+    await userEvent.click(menuButton());
+    await userEvent.click(within(panel() as HTMLElement).getByRole('link', { name: 'FAQ' }));
+    expect(panel()).toBeNull();
+  });
+
+  it('closes when the page changes', async () => {
+    const { rerender } = render(<PublicNavbar />);
+    await userEvent.click(menuButton());
+    pathname.current = '/privacy';
+    rerender(<PublicNavbar />);
+    expect(panel()).toBeNull();
+  });
+
+  it('closes on a click outside it', async () => {
+    render(
+      <>
+        <PublicNavbar />
+        <p>Outside</p>
+      </>,
+    );
+    await userEvent.click(menuButton());
+    await userEvent.click(screen.getByText('Outside'));
+    expect(panel()).toBeNull();
   });
 });
 
@@ -46,6 +123,14 @@ describe.each([
     await userEvent.type(screen.getByRole('textbox', { name: label }), typed);
     await userEvent.click(screen.getByRole('button', { name: button }));
     expect(push.mock.calls).toEqual([[path]]);
+  });
+
+  it('uses a code typed before the page finished loading', async () => {
+    render(<Field />);
+    // The browser filled the field, but React never saw an input event.
+    screen.getByRole<HTMLInputElement>('textbox', { name: label }).value = '482 913';
+    await userEvent.click(screen.getByRole('button', { name: button }));
+    expect(push.mock.calls).toEqual([['/j/482913']]);
   });
 
   it('only takes digits and spaces', async () => {

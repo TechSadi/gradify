@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 
 test.describe('exam code field', () => {
   test.beforeEach(async ({ page }) => {
@@ -46,9 +47,90 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
     await page.goto('/');
     await expect(page.locator('html')).toHaveClass(new RegExp(`\\b${colorScheme}\\b`));
-    const sidewaysScroll = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    );
-    expect(sidewaysScroll).toBe(0);
+    await expectNoSidewaysScroll(page);
   });
 }
+
+test.describe('on a 390 px phone', () => {
+  test.beforeEach(async ({ page }, testInfo) => {
+    test.skip(!isPhoneProject(testInfo), 'phone layout only');
+    await page.goto('/');
+  });
+
+  test('the navbar menu opens and closes', async ({ page }) => {
+    const button = page.getByRole('button', { name: 'Open menu' });
+    const menu = page.getByRole('navigation', { name: 'Menu' });
+    await expect(menu).toBeHidden();
+
+    await button.click();
+    await expect(menu).toBeVisible();
+    for (const name of ['How it works', 'Features', 'FAQ', 'Teacher sign up', 'Teacher sign in']) {
+      await expect(menu.getByRole('link', { name })).toBeVisible();
+    }
+    await expectNoSidewaysScroll(page);
+
+    await page.getByRole('button', { name: 'Close menu' }).click();
+    await expect(menu).toBeHidden();
+
+    await button.click();
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(button).toBeFocused();
+  });
+
+  test('a menu link goes to its section and closes the menu', async ({ page }) => {
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    await page.getByRole('navigation', { name: 'Menu' }).getByRole('link', { name: 'FAQ' }).click();
+    await expect(page).toHaveURL(/#faq$/);
+    await expect(page.getByRole('navigation', { name: 'Menu' })).toBeHidden();
+  });
+
+  test('the exam code field sits in the hero and works', async ({ page }) => {
+    const form = page.getByRole('form', { name: 'Join an exam' });
+    await expect(form).toHaveCount(1);
+    await expect(page.getByRole('main').getByRole('form', { name: 'Join an exam' })).toBeVisible();
+    await form.getByRole('textbox', { name: 'Student? Enter your exam code' }).fill('482 913');
+    await form.getByRole('button', { name: 'Join' }).click();
+    await expect(page).toHaveURL('/j/482913');
+  });
+
+  test('the headline is in the smaller phone sizes', async ({ page }) => {
+    const sizes = await page
+      .getByRole('heading', { level: 1 })
+      .locator('span')
+      .evaluateAll((spans) => spans.map((span) => getComputedStyle(span).fontSize));
+    expect(sizes).toEqual(['23px', '32px']);
+  });
+});
+
+test.describe('on a 768 px tablet', () => {
+  test.use({ viewport: { width: 768, height: 1024 } });
+
+  test.beforeEach(async ({ page }, testInfo) => {
+    test.skip(isPhoneProject(testInfo), 'desktop browser at tablet width');
+    await page.goto('/');
+  });
+
+  for (const colorScheme of ['light', 'dark'] as const) {
+    test(`nothing scrolls sideways in the ${colorScheme} theme`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+      await page.reload();
+      await expectNoSidewaysScroll(page);
+    });
+  }
+
+  test('the navbar keeps the code field, and the rest is in the menu', async ({ page }) => {
+    const banner = page.getByRole('banner');
+    await expect(banner.getByRole('link', { name: 'Teacher sign in' })).toBeVisible();
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    const menu = page.getByRole('navigation', { name: 'Menu' });
+    await expect(menu.getByRole('link', { name: 'FAQ' })).toBeVisible();
+    await expect(menu.getByRole('link', { name: 'Teacher sign up' })).toBeVisible();
+    await expect(menu.getByRole('link', { name: 'Teacher sign in' })).toBeHidden();
+    await page.keyboard.press('Escape');
+
+    await banner.getByRole('textbox', { name: 'Student exam code' }).fill('482913');
+    await banner.getByRole('button', { name: 'Join exam' }).click();
+    await expect(page).toHaveURL('/j/482913');
+  });
+});

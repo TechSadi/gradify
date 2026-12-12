@@ -5,7 +5,10 @@ import HomePage from '@/app/(public)/page';
 import { PublicNavbar } from '@/components/layout/PublicNavbar';
 import { expectAccessible } from '@/test/axe';
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => '/',
+}));
 
 const hrefOf = (name: string) => screen.getByRole('link', { name }).getAttribute('href');
 const sectionOf = (heading: string) => {

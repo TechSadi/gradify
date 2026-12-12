@@ -51,7 +51,7 @@ export function AuthSplit({ tagline, title, description, children }: AuthSplitPr
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col px-5 py-4 lg:px-10 lg:py-7">
-        <Link href="/" className="mb-3.5 w-fit lg:hidden">
+        <Link href="/" className="mb-2 flex min-h-11 w-fit items-center lg:hidden">
           <Logo />
         </Link>
         <div className="flex items-center justify-between">

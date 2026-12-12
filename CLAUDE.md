@@ -38,6 +38,16 @@ Gradify is an online exam platform for teachers. Students have no accounts.
 - Use semantic tokens (bg-primary, text-muted-foreground), never raw hex.
 - shadcn/ui + Tailwind + Lucide icons. Copy text from the mockups word for word.
 - Keyboard and screen-reader friendly (WCAG 2.2 AA).
+- Every page is responsive and built mobile-first. It must work with no
+  horizontal scrolling at 360, 390, 768, 1024 and 1440 px wide (phone,
+  tablet, laptop, desktop). Follow docs/design/DESIGN-NOTES.md 4.2-4.6 and
+  the mobile screens in the exported mockups in docs/design/.
+- App shell: sidebar on desktop (>= 1024 px), top bar + bottom tab bar on
+  phones. Wide tables become cards or scroll inside their own box on phones.
+  Tap targets at least 44 px. Text never overflows its container.
+- Any step that adds or changes a screen also adds or updates a Playwright
+  check on the 390 px mobile project, including a check that the page has
+  no horizontal scroll.
 
 ## Workflow for every step
 1. Read the docs sections named in the prompt and the related code.

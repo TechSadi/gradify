@@ -39,7 +39,8 @@ export function Hero() {
         </div>
         <p className="mt-4 text-body font-normal text-muted-foreground">{hero.hint}</p>
       </div>
-      <div className="flex justify-center lg:w-[440px] lg:shrink-0 lg:pt-[170px]">
+      {/* Lower below 1280 px, where the narrower wave still dips over the card's corner. */}
+      <div className="flex justify-center lg:w-[440px] lg:shrink-0 lg:pt-[220px] xl:pt-[170px]">
         <DashboardGlimpse />
       </div>
     </section>

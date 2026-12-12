@@ -11,8 +11,8 @@ export function Faq() {
       </h2>
       {faq.items.map(({ question, answer }, index) => (
         <details key={question} name="faq" open={index === 0} className="group border-t">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-1 py-5 text-[17px] font-bold [&::-webkit-details-marker]:hidden">
-            {question}
+          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 px-1 py-5 text-[17px] font-bold [&::-webkit-details-marker]:hidden">
+            <span className="min-w-0 break-words">{question}</span>
             <span
               aria-hidden="true"
               className="text-[22px] leading-none font-medium text-muted-foreground before:content-['+'] group-open:before:content-['−']"
