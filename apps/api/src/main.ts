@@ -7,6 +7,7 @@ import { AppModule } from './app.module';
 import { configureApp } from './app.setup';
 import { type Env, EnvError, loadEnv } from './config/env';
 import { createLogger } from './lib/logger';
+import { flushSentry, initSentry } from './lib/sentry';
 
 // Render waits 30 s before it kills the process.
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -48,16 +49,19 @@ function readEnv(): Env {
 
 const env = readEnv();
 const logger = createLogger(env);
+// Before Nest starts, so that errors during start-up are reported too.
+initSentry(env);
 
+// Sentry's own handlers report both of these; ours log them and decide whether to exit.
 process.on('unhandledRejection', (reason) => {
   logger.error({ err: reason }, 'Unhandled rejection');
 });
 process.on('uncaughtException', (error) => {
   logger.fatal({ err: error }, 'Uncaught exception');
-  process.exit(1);
+  void flushSentry().finally(() => process.exit(1));
 });
 
 bootstrap(env, logger).catch((error: unknown) => {
   logger.fatal({ err: error }, 'The API could not start');
-  process.exit(1);
+  void flushSentry().finally(() => process.exit(1));
 });

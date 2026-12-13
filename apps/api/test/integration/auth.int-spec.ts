@@ -276,6 +276,20 @@ describe('Teacher auth', () => {
       await signIn({ email: email(), keepSignedIn: 'yes' }).expect(400);
       await signIn({ email: email(), extra: true }).expect(400);
     });
+
+    it('refuses another site before any password is checked', async () => {
+      const user = await verifiedTeacher();
+      for (let i = 0; i < 5; i++) {
+        const res = await signIn({ email: user.email, password: 'wrong password' })
+          .set('Origin', 'https://evil.test')
+          .expect(403);
+        expect(res.body.error.code).toBe('FORBIDDEN');
+        expect(cookiesOf(res)).toEqual({});
+      }
+
+      // None of those counted towards the lockout.
+      await signIn({ email: user.email }).expect(200);
+    });
   });
 
   describe('POST /api/auth/refresh', () => {

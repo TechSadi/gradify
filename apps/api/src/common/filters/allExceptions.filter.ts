@@ -1,6 +1,8 @@
 import { type ApiErrorBody, ERROR_MESSAGES, type ErrorCode } from '@gradify/shared';
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import type { AuthenticatedRequest } from '../decorators/currentUser.decorator';
+import { reportError } from '../../lib/sentry';
 import { AppError } from '../errors/appError';
 
 const CODE_BY_STATUS: Record<number, ErrorCode> = {
@@ -19,10 +21,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const { status, body } = toResponse(exception);
 
     if (status >= 500) {
+      const req = http.getRequest<AuthenticatedRequest>();
       // The `code` field is redacted in logs, so the system code gets its own name.
-      http
-        .getRequest<Request>()
-        .log.error({ err: exception, errorCode: systemCode(exception) }, 'Unhandled error');
+      req.log.error({ err: exception, errorCode: systemCode(exception) }, 'Unhandled error');
+      reportError(exception, {
+        method: req.method,
+        route: routeTemplate(req),
+        userId: req.user?.id,
+      });
     }
 
     if (res.headersSent) {
@@ -64,4 +70,11 @@ function systemCode(exception: unknown): string | undefined {
   return exception instanceof Error && 'code' in exception && typeof exception.code === 'string'
     ? exception.code
     : undefined;
+}
+
+/** Express keeps the matched route, such as /api/exams/:examId; unmatched requests have none. */
+function routeTemplate(req: Request): string | undefined {
+  const route: unknown = req.route;
+  if (typeof route !== 'object' || route === null || !('path' in route)) return undefined;
+  return typeof route.path === 'string' ? route.path : undefined;
 }

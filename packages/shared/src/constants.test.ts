@@ -72,4 +72,16 @@ describe('constants', () => {
     expect(constants.SESSION_COMMAND_RATE_LIMIT).toEqual({ max: 10, windowMs: 10_000 });
     expect(constants.REJOIN_RATE_LIMIT).toEqual({ max: 10, windowMs: 60_000 });
   });
+
+  it('lets Sentry collect no request, user or variable data', () => {
+    const { frameContextLines, httpBodies, ...rest } = constants.SENTRY_DATA_COLLECTION;
+    const leaves = Object.values(rest).flatMap((value) =>
+      typeof value === 'object' ? Object.values(value) : [value],
+    );
+
+    expect(httpBodies).toEqual([]);
+    expect(leaves.length).toBeGreaterThan(0);
+    expect(leaves.every((value) => value === false)).toBe(true);
+    expect(frameContextLines).toBe(5);
+  });
 });

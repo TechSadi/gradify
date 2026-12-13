@@ -74,6 +74,7 @@ web (TanStack Query → fetch('/api/...', { credentials: 'include' }))
   → Next.js dev rewrite (local) / Vercel rewrite /api/* (prod)  → Render → NestJS
   → trust proxy (TRUST_PROXY_HOPS) → pino-http logger (X-Request-Id) → helmet → CORS (APP_ORIGIN only)
   → cookie-parser → body limit 256 kB (JSON) → global rate limit guard (per IP)
+  → OriginGuard (POST/PUT/PATCH/DELETE need Origin = APP_ORIGIN; a missing Origin is refused)
   → AuthGuard (teacher JWT) | StudentGuard (student JWT) | Public
   → controller (modules/<feature>/<feature>.controller.ts)  validates params/query/body with the shared zod schema (ZodValidationPipe)
   → service (<feature>.service.ts)                           business logic + Prisma; never sees req/res
@@ -497,7 +498,7 @@ Production uses the Resend HTTPS API (Render blocks SMTP). Development sends ove
 - **Forms:** `react-hook-form` + `@hookform/resolvers/zod` using the shared schemas, so client and server validate identically.
 - **Theme:** `next-themes`, storage key `gr-theme` (DESIGN-NOTES §9).
 - **Sound:** `lib/sound.ts` preloads `one-minute.mp3` on the Start click.
-- **Errors:** route `error.tsx` boundaries ("Something went wrong" + Reload), `not-found.tsx` (404 screen). Sentry on the web reports uncaught errors only, strips query strings and hash (reset tokens travel there).
+- **Errors:** route `error.tsx` boundaries ("Something went wrong" + Reload), `not-found.tsx` (404 screen). Sentry on the web (`@sentry/browser`, `lib/sentry.ts`, started from `src/instrumentation-client.ts`) is downloaded only when `NEXT_PUBLIC_SENTRY_DSN` is set. It reports uncaught errors and the errors `error.tsx` catches, sends no user and no request data, and strips query strings and hash from every address (reset tokens travel there). No tracing.
 - **Config:** `APP_NAME`, `APP_URL`, `NEXT_PUBLIC_SOCKET_URL`, `NEXT_PUBLIC_SENTRY_DSN` from `src/config.ts` (validated with zod at build).
 
 ## API module map (`apps/api/src/modules`)
@@ -567,7 +568,7 @@ Web (`apps/web`, Vercel): `API_ORIGIN` (server-only, used by `rewrites()`), `NEX
 
 - **Health:** `GET /api/health` answers `200 { ok: true, release, uptimeSec, db: 'up'|'down'|'unknown' }` from **in-process state only** (`db` is the result of the last readiness check). It never queries Postgres, so the keep-awake ping and Render's health check don't keep Neon awake. `GET /api/health/ready` (not pinged on a schedule) runs `SELECT 1`, answers 503 with `db: 'down'` when that fails, and is used by the deploy workflow once after a deploy. During shutdown both answer 503.
 - **Logs:** `nestjs-pino`, JSON in production, pretty in dev. Every line has `service`, `env`, `release` (`RENDER_GIT_COMMIT`), `reqId`. `Authorization`, `Cookie`, `Set-Cookie`, `password`, `token`, `code` and `response` (student answers) fields are redacted, down to three levels of nesting. System error codes are logged as `errorCode`, because `code` is redacted. Request lines hold the method, path and status, never headers, IP addresses or query strings; health checks are not logged. A well-formed incoming `X-Request-Id` is kept, any other is replaced. Student names are not logged; participant ids are.
-- **Errors:** Sentry (`@sentry/nestjs`), off without `SENTRY_DSN`. Reports 5xx, socket `INTERNAL_ERROR`, job failures, unhandled rejections. `sendDefaultPii: false`; events are scrubbed to method, route template and user/participant id.
+- **Errors:** Sentry (`@sentry/nestjs`, `lib/sentry.ts`), off without `SENTRY_DSN`, started in `main.ts` before Nest. No tracing. Reports 5xx (from `AllExceptionsFilter`; 4xx never), unhandled rejections and uncaught exceptions (flushed for up to 2 s before the exit), and later socket `INTERNAL_ERROR` and job failures through the same `reportError`. Collects no request or user data (`dataCollection`, Sentry 11's replacement for `sendDefaultPii: false`); events are scrubbed to method, route template and user/participant id, with secret fields redacted at any depth (see SECURITY.md, Privacy).
 - **Process:** unhandled rejection → logged, keep running; uncaught exception → log fatal, exit 1, Render restarts. Boot recovery (The clock) makes a restart safe mid-exam.
 - **Graceful shutdown** on SIGTERM: health → 503; stop accepting sockets; stop the scheduler and job runner (an in-flight import is marked `queued` again); emit `server:restarting` so clients show "Reconnecting…" without alarm; close Socket.IO and HTTP; disconnect Prisma; flush Sentry (2 s) and logs; exit. Hard stop after 10 s (Render waits 30 s).
 - **Deploys:** GitHub Actions on `main`: CI green → Render deploy hook → wait for `/api/health` with the new `release` → `/api/health/ready` → Vercel deploys the web app from the same commit. Never deploy while a session is `running` (the workflow checks `GET /api/internal/active-sessions` with a deploy token and waits or fails). A full step-by-step `docs/DEPLOY.md` is written in milestone 7.

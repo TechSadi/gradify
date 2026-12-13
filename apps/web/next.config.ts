@@ -1,5 +1,5 @@
 import type { NextConfig } from 'next';
-import { IS_PRODUCTION, readApiOrigin, SOCKET_URL } from './src/config';
+import { IS_PRODUCTION, readApiOrigin, SENTRY_DSN, SOCKET_URL } from './src/config';
 import { securityHeaders } from './src/lib/securityHeaders';
 
 const apiOrigin = readApiOrigin();
@@ -17,8 +17,13 @@ const nextConfig: NextConfig = {
   headers: () =>
     Promise.resolve([
       {
-        source: '/:path*',
-        headers: securityHeaders({ socketUrl: SOCKET_URL, isProduction: IS_PRODUCTION }),
+        // Every path but /api/*: the API sends its own headers through the rewrite.
+        source: '/((?!api(?:/|$)).*)',
+        headers: securityHeaders({
+          socketUrl: SOCKET_URL,
+          isProduction: IS_PRODUCTION,
+          sentryDsn: SENTRY_DSN,
+        }),
       },
     ]),
 };

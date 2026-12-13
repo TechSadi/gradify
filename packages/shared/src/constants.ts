@@ -110,3 +110,23 @@ export const ATTEMPT_WATCH_RATE_LIMIT: RateLimit = { max: 10, windowMs: 10_000 }
 export const LIVE_WATCH_RATE_LIMIT: RateLimit = { max: 20, windowMs: 10_000 };
 export const SESSION_COMMAND_RATE_LIMIT: RateLimit = { max: 10, windowMs: 10_000 };
 export const REJOIN_RATE_LIMIT: RateLimit = { max: 10, windowMs: 60_000 };
+
+// Error reports (docs/SECURITY.md, Privacy). Sentry 11 collects headers, cookies, bodies,
+// query strings, user details and local variables unless told not to; both apps turn every
+// category off. Each app checks this against Sentry's ExhaustiveDataCollection type, so a new
+// category added by a Sentry update breaks the build instead of being collected silently.
+export const SENTRY_DATA_COLLECTION = {
+  userInfo: false,
+  cookies: false,
+  httpHeaders: false,
+  httpBodies: [] as never[],
+  urlQueryParams: false,
+  graphQL: { document: false, variables: false },
+  genAI: { inputs: false, outputs: false },
+  mcp: { inputs: false, outputs: false },
+  databaseQueryData: false,
+  queues: false,
+  stackFrameVariables: false,
+  // Lines of our own source around each stack frame; no data.
+  frameContextLines: 5,
+};

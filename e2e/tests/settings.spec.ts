@@ -1,5 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
-import { accountButton, signIn, uniqueEmail } from './accounts';
+import { accountButton, FROM_WEB, signIn, uniqueEmail } from './accounts';
+import { resetSignUpLimit } from './limits';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 import { verificationCode } from './mailpit';
 
@@ -11,13 +12,15 @@ const NEW_PASSWORD = 'a brand new passphrase for e2e';
 /** A verified teacher of its own, made through the API: this test changes and deletes it. */
 async function createTeacher(request: APIRequestContext, name: string) {
   const email = uniqueEmail('settings');
+  resetSignUpLimit();
   const signUp = await request.post('/api/auth/signup', {
+    headers: FROM_WEB,
     data: { name, email, password: PASSWORD, acceptTerms: true },
   });
   expect(signUp.status(), await signUp.text()).toBe(201);
   const { accessToken } = (await signUp.json()) as { accessToken: string };
   const verify = await request.post('/api/auth/verify-email', {
-    headers: { Authorization: `Bearer ${accessToken}` },
+    headers: { ...FROM_WEB, Authorization: `Bearer ${accessToken}` },
     data: { code: await verificationCode(request, email) },
   });
   expect(verify.status(), await verify.text()).toBe(200);
@@ -86,7 +89,7 @@ test('edit the profile, pick a theme, change the password, then delete the accou
   browser,
   request,
 }, testInfo) => {
-  // Sign-up allows 5 an hour per IP, so the full flow runs once; the phone test checks layout.
+  // The full flow runs once, on desktop; the phone test checks layout.
   test.skip(isPhoneProject(testInfo), 'runs on desktop; the phone test above checks layout');
   test.slow();
   const teacher = await createTeacher(request, 'Khady Ba');
@@ -142,6 +145,7 @@ test('edit the profile, pick a theme, change the password, then delete the accou
   await expect(page.getByText('Your account was deleted.')).toBeVisible();
 
   const again = await request.post('/api/auth/signin', {
+    headers: FROM_WEB,
     data: { email: teacher.email, password: NEW_PASSWORD, keepSignedIn: false },
   });
   expect(again.status()).toBe(401);

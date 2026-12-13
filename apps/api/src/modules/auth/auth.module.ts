@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { AuthGuard } from '../../common/guards/auth.guard';
+import { OriginGuard } from '../../common/guards/origin.guard';
 import { RateLimitGuard } from '../../common/guards/rateLimit.guard';
 import { VerifiedEmailGuard } from '../../common/guards/verifiedEmail.guard';
 import { EmailModule } from '../email/email.module';
@@ -31,8 +32,10 @@ import { EmailVerificationService } from './verify';
     GoogleClient,
     googleJwksProvider,
     GoogleAuthService,
-    // Global guards, in this order: limit first, then who you are, then whether you're verified.
+    // Global guards, in this order: limit first, then where the request comes from, then who
+    // you are, then whether you're verified.
     { provide: APP_GUARD, useClass: RateLimitGuard },
+    { provide: APP_GUARD, useClass: OriginGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: VerifiedEmailGuard },
   ],

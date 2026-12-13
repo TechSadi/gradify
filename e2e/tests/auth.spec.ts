@@ -1,5 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
-import { accountButton, E2E_TEACHER, uniqueEmail } from './accounts';
+import { accountButton, E2E_TEACHER, FROM_WEB, uniqueEmail } from './accounts';
+import { resetSignUpLimit } from './limits';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 import { verificationCode } from './mailpit';
 
@@ -21,6 +22,7 @@ const wrongPasswordAlert = (page: Page) =>
 
 /** Signs up through the form; the browser ends on /verify-email. */
 async function signUp(page: Page, name: string, email: string) {
+  resetSignUpLimit();
   await openForm(page, '/signup', 'Create account');
   await page.getByLabel('Full name').fill(name);
   await page.getByLabel('Work or school email').fill(email);
@@ -107,7 +109,7 @@ test('a wrong password shows an error and stays on sign in', async ({ page }) =>
 test('a wrong code shows an error and keeps the teacher on the verify screen', async ({
   page,
 }, testInfo) => {
-  test.skip(!isPhoneProject(testInfo), 'one sign-up is enough (5 per hour per IP)');
+  test.skip(!isPhoneProject(testInfo), 'one browser is enough');
   test.slow();
   const email = uniqueEmail('verify');
   await signUp(page, 'Moussa Sow', email);
@@ -138,11 +140,13 @@ test('a wrong code shows an error and keeps the teacher on the verify screen', a
 test('an unverified teacher who signs in lands on the verify screen', async ({
   page,
 }, testInfo) => {
-  test.skip(!isPhoneProject(testInfo), 'one sign-up is enough (5 per hour per IP)');
+  test.skip(!isPhoneProject(testInfo), 'one browser is enough');
   test.slow();
   const email = uniqueEmail('unverified');
   const password = 'a long passphrase for e2e';
+  resetSignUpLimit();
   const signUp = await page.request.post('/api/auth/signup', {
+    headers: FROM_WEB,
     data: { name: 'Fatou Ba', email, password, acceptTerms: true },
   });
   expect(signUp.status(), await signUp.text()).toBe(201);

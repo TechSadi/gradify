@@ -20,7 +20,20 @@ export function configureApp(
   app.set('trust proxy', env.TRUST_PROXY_HOPS);
   app.use(createHttpLogger(logger));
   app.use(
-    helmet({ strictTransportSecurity: { maxAge: HSTS_MAX_AGE_SEC, includeSubDomains: true } }),
+    helmet({
+      // The API answers JSON and redirects only: nothing may load, frame it or submit to it.
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+          defaultSrc: ["'none'"],
+          baseUri: ["'none'"],
+          formAction: ["'none'"],
+          frameAncestors: ["'none'"],
+        },
+      },
+      strictTransportSecurity: { maxAge: HSTS_MAX_AGE_SEC, includeSubDomains: true },
+      xFrameOptions: { action: 'deny' },
+    }),
   );
   // A list, not a string: a string is sent to every origin that asks.
   app.enableCors({ origin: [env.APP_ORIGIN], credentials: true });

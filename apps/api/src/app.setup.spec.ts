@@ -1,5 +1,6 @@
 import { Writable } from 'node:stream';
 import {
+  All,
   Body,
   Controller,
   ForbiddenException,
@@ -7,10 +8,12 @@ import {
   HttpException,
   Ip,
   Post,
+  Req,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
+import type { Request } from 'express';
 import request from 'supertest';
 import { z } from 'zod';
 import { AppModule } from './app.module';
@@ -20,8 +23,14 @@ import { AppError } from './common/errors/appError';
 import { ZodValidationPipe } from './common/pipes/zodValidation.pipe';
 import { parseEnv } from './config/env';
 import { createLogger } from './lib/logger';
+import { reportError } from './lib/sentry';
 import { HealthService } from './modules/health/health.service';
 import { PrismaService } from './prisma/prisma.service';
+
+jest.mock('./lib/sentry', () => ({
+  ...jest.requireActual<typeof import('./lib/sentry')>('./lib/sentry'),
+  reportError: jest.fn(),
+}));
 
 const ORIGIN = 'http://localhost:3000';
 const INTERNAL = { error: { code: 'INTERNAL_ERROR', message: 'Something went wrong.' } };
@@ -79,6 +88,18 @@ class TestController {
   echo(@Body(new ZodValidationPipe(z.strictObject({ text: z.string() }))) body: unknown) {
     return body;
   }
+
+  @All('any')
+  any() {
+    return { ok: true };
+  }
+
+  // What a careless handler might do: log the whole body and every header.
+  @Post('careless-log')
+  carelessLog(@Req() req: Request) {
+    req.log.warn({ body: req.body as unknown, headers: req.headers }, 'Careless');
+    return { ok: true };
+  }
 }
 
 describe('HTTP setup', () => {
@@ -121,9 +142,14 @@ describe('HTTP setup', () => {
     await app.init();
   });
 
-  afterEach(() => app.close());
+  afterEach(async () => {
+    await app.close();
+    jest.clearAllMocks();
+  });
 
   const http = () => request(app.getHttpServer());
+  /** A state-changing request from our own web app. */
+  const post = (path: string) => http().post(path).set('Origin', ORIGIN);
   const logs = () => lines.map((line) => JSON.parse(line) as Record<string, unknown>);
 
   describe('health', () => {
@@ -215,6 +241,26 @@ describe('HTTP setup', () => {
       );
     });
 
+    it('reports an unknown error to Sentry with the method and route template', async () => {
+      await http().get('/api/test/boom').expect(500);
+
+      expect(reportError).toHaveBeenCalledTimes(1);
+      expect(reportError).toHaveBeenCalledWith(expect.any(Error), {
+        method: 'GET',
+        route: '/api/test/boom',
+        userId: undefined,
+      });
+    });
+
+    it.each(['/api/test/forbidden', '/api/test/app-error', '/api/nope'])(
+      'does not report %s, which is not a server error',
+      async (path) => {
+        await http().get(path);
+
+        expect(reportError).not.toHaveBeenCalled();
+      },
+    );
+
     it.each([
       ['/api/test/forbidden', 403, 'FORBIDDEN'],
       ['/api/test/teapot', 418, 'VALIDATION_ERROR'],
@@ -231,15 +277,11 @@ describe('HTTP setup', () => {
 
   describe('request bodies', () => {
     it('parses JSON', async () => {
-      await http().post('/api/test/echo').send({ text: 'hi' }).expect(201, { text: 'hi' });
+      await post('/api/test/echo').send({ text: 'hi' }).expect(201, { text: 'hi' });
     });
 
     it('rejects broken JSON without echoing it', async () => {
-      const res = await http()
-        .post('/api/test/echo')
-        .type('json')
-        .send('{"text": hunter2')
-        .expect(400);
+      const res = await post('/api/test/echo').type('json').send('{"text": hunter2').expect(400);
 
       expect(res.body).toEqual({
         error: { code: 'VALIDATION_ERROR', message: 'Check the details and try again.' },
@@ -248,12 +290,10 @@ describe('HTTP setup', () => {
     });
 
     it('accepts 250 kB and rejects more than 256 kB', async () => {
-      await http()
-        .post('/api/test/echo')
+      await post('/api/test/echo')
         .send({ text: 'a'.repeat(250 * 1024) })
         .expect(201);
-      const res = await http()
-        .post('/api/test/echo')
+      const res = await post('/api/test/echo')
         .send({ text: 'a'.repeat(257 * 1024) })
         .expect(413);
 
@@ -261,7 +301,7 @@ describe('HTTP setup', () => {
     });
 
     it('only reads JSON', async () => {
-      await http().post('/api/test/echo').type('form').send('text=hi').expect(400);
+      await post('/api/test/echo').type('form').send('text=hi').expect(400);
     });
   });
 
@@ -271,8 +311,20 @@ describe('HTTP setup', () => {
 
       expect(headers['strict-transport-security']).toBe('max-age=63072000; includeSubDomains');
       expect(headers['x-content-type-options']).toBe('nosniff');
-      expect(headers['content-security-policy']).toContain("default-src 'self'");
+      expect(headers['x-frame-options']).toBe('DENY');
+      expect(headers['referrer-policy']).toBe('no-referrer');
+      expect(headers['cross-origin-opener-policy']).toBe('same-origin');
+      expect(headers['cross-origin-resource-policy']).toBe('same-origin');
       expect(headers).not.toHaveProperty('x-powered-by');
+      expect(headers).not.toHaveProperty('content-security-policy-report-only');
+    });
+
+    it('sends a CSP for JSON: nothing may load, frame or submit', async () => {
+      const { headers } = await http().get('/api/health');
+
+      expect(headers['content-security-policy']).toBe(
+        "default-src 'none';base-uri 'none';form-action 'none';frame-ancestors 'none'",
+      );
     });
 
     it('lets only APP_ORIGIN read responses', async () => {
@@ -334,5 +386,62 @@ describe('HTTP setup', () => {
         responseTime: expect.any(Number),
       }),
     ]);
+  });
+
+  describe('Origin check', () => {
+    it('lets our own web app change state', async () => {
+      await post('/api/test/echo').send({ text: 'hi' }).expect(201);
+    });
+
+    it.each([
+      ['another site', 'https://evil.test'],
+      ['an opaque origin', 'null'],
+      ['a lookalike', `${ORIGIN}.evil.test`],
+    ])('refuses a state-changing request from %s', async (_name, origin) => {
+      const res = await http()
+        .post('/api/test/echo')
+        .set('Origin', origin)
+        .send({ text: 'hi' })
+        .expect(403);
+
+      expect(res.body).toEqual({
+        error: { code: 'FORBIDDEN', message: expect.any(String) },
+      });
+    });
+
+    it('refuses a state-changing request with no Origin', async () => {
+      const res = await http().post('/api/test/echo').send({ text: 'hi' }).expect(403);
+
+      expect(res.body.error.code).toBe('FORBIDDEN');
+    });
+
+    it.each(['put', 'patch', 'delete'] as const)('checks %s too', async (method) => {
+      await http()[method]('/api/test/any').set('Origin', 'https://evil.test').expect(403);
+      await http()[method]('/api/test/any').set('Origin', ORIGIN).expect(200);
+    });
+
+    it.each(['get', 'head', 'options'] as const)(
+      'lets %s through without an Origin',
+      async (method) => {
+        await http()
+          [method]('/api/test/any')
+          .expect((res) => expect(res.status).toBeLessThan(300));
+      },
+    );
+  });
+
+  it('redacts a password and a cookie that a handler logs from the request', async () => {
+    await post('/api/test/careless-log')
+      .set('Cookie', 'gr_refresh=hunter2-cookie')
+      .set('Authorization', 'Bearer hunter2-bearer')
+      .send({ email: 'ada@example.com', password: 'hunter2-password' })
+      .expect(201);
+
+    const careless = logs().find((line) => line['msg'] === 'Careless');
+    expect(careless).toMatchObject({
+      body: { email: 'ada@example.com', password: '[redacted]' },
+      headers: { cookie: '[redacted]', authorization: '[redacted]' },
+    });
+    expect(lines.join('')).not.toContain('hunter2');
   });
 });

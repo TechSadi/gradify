@@ -3,6 +3,12 @@ import { expect, type Page } from '@playwright/test';
 
 export const WEB_URL = 'http://localhost:3000';
 
+/**
+ * The API refuses a POST, PUT, PATCH or DELETE whose Origin isn't the web app
+ * (docs/SECURITY.md). Browsers send it themselves; API calls made from tests must add it.
+ */
+export const FROM_WEB = { Origin: WEB_URL };
+
 /** Created by global-setup.ts; shared by tests that only need someone signed in. */
 export const E2E_TEACHER = {
   name: 'Mariama E2E',
@@ -21,6 +27,7 @@ export const uniqueEmail = (label: string) =>
  */
 export async function signIn(page: Page, account = E2E_TEACHER) {
   const res = await page.request.post('/api/auth/signin', {
+    headers: FROM_WEB,
     data: { email: account.email, password: account.password, keepSignedIn: false },
   });
   expect(res.status(), await res.text()).toBe(200);

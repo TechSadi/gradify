@@ -1,10 +1,11 @@
-import { type DynamicModule, Global, Module } from '@nestjs/common';
+import { type DynamicModule, Global, Module, type OnApplicationShutdown } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { LoggerModule } from 'nestjs-pino';
 import type { Logger } from 'pino';
 import { AllExceptionsFilter } from './common/filters/allExceptions.filter';
 import { ENV, type Env } from './config/env';
 import { RedisModule } from './lib/redis';
+import { flushSentry } from './lib/sentry';
 import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/health/health.module';
 import { UsersModule } from './modules/users/users.module';
@@ -13,7 +14,12 @@ import { PrismaModule } from './prisma/prisma.module';
 // Global so that every feature module can inject ENV.
 @Global()
 @Module({})
-export class AppModule {
+export class AppModule implements OnApplicationShutdown {
+  /** Graceful shutdown sends any queued error reports (up to 2 s) before the process exits. */
+  onApplicationShutdown(): Promise<void> {
+    return flushSentry();
+  }
+
   static register(env: Env, logger: Logger): DynamicModule {
     return {
       module: AppModule,

@@ -18,7 +18,10 @@ export interface TestApp {
   env: Env;
   /** Every email the app sent; nothing leaves the process. */
   emails: MemoryTransport;
-  /** A client with its own IP address, so per-IP limits don't leak between tests. */
+  /**
+   * A client with its own IP address, so per-IP limits don't leak between tests. It sends
+   * Origin: TEST_ORIGIN like our web app does; override it to test the Origin check.
+   */
   http(ip?: string): ReturnType<typeof request.agent>;
   /** Parsed log lines written so far. */
   logs(): Record<string, unknown>[];
@@ -89,7 +92,8 @@ export async function createTestApp(
     app,
     env,
     emails,
-    http: (ip = nextIp()) => request.agent(app.getHttpServer()).set('X-Forwarded-For', ip),
+    http: (ip = nextIp()) =>
+      request.agent(app.getHttpServer()).set('X-Forwarded-For', ip).set('Origin', TEST_ORIGIN),
     logs: () => lines.map((line) => JSON.parse(line) as Record<string, unknown>),
     close: () => app.close(),
   };

@@ -2,11 +2,17 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { reportError } from '@/lib/sentry';
 import { expectAccessible } from '@/test/axe';
 import ErrorPage from './error';
 import NotFound from './not-found';
 
-afterEach(() => vi.unstubAllGlobals());
+vi.mock('@/lib/sentry', () => ({ reportError: vi.fn() }));
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
 
 describe('404 page', () => {
   it('shows the mockup copy and the way home', async () => {
@@ -26,11 +32,19 @@ describe('error page', () => {
   it('reloads, and never shows the error itself', async () => {
     const reload = vi.fn();
     vi.stubGlobal('location', { reload });
-    const { container } = render(<ErrorPage />);
+    const { container } = render(<ErrorPage error={new Error('hunter2')} />);
 
     expect(screen.getByRole('heading', { level: 1, name: 'Something went wrong' })).toBeDefined();
+    expect(container.textContent).not.toContain('hunter2');
     await expectAccessible(container);
     await userEvent.click(screen.getByRole('button', { name: 'Reload' }));
     expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it('reports the error, which the boundary would otherwise swallow', () => {
+    const error = new Error('boom');
+    render(<ErrorPage error={error} />);
+
+    expect(reportError).toHaveBeenCalledExactlyOnceWith(error);
   });
 });

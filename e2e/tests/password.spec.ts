@@ -1,5 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
-import { accountButton, uniqueEmail } from './accounts';
+import { accountButton, FROM_WEB, uniqueEmail } from './accounts';
+import { resetSignUpLimit } from './limits';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 import { resetLink, verificationCode } from './mailpit';
 
@@ -26,19 +27,21 @@ test('reset a forgotten password through the emailed link', async ({
   browser,
   request,
 }, testInfo) => {
-  // Sign-up allows 5 an hour per IP, so the full flow runs once; the phone checks the layout.
+  // The full flow runs once, on desktop; the phone test checks the layout.
   test.skip(isPhoneProject(testInfo), 'runs on desktop; the phone test below checks layout');
   test.slow();
   const email = uniqueEmail('reset');
+  resetSignUpLimit();
   // Its own request context, so this browser stays signed out.
   const signUp = await request.post('/api/auth/signup', {
+    headers: FROM_WEB,
     data: { name: NAME, email, password: OLD_PASSWORD, acceptTerms: true },
   });
   expect(signUp.status(), await signUp.text()).toBe(201);
   // Verified, so both devices can open the dashboard.
   const { accessToken } = (await signUp.json()) as { accessToken: string };
   const verify = await request.post('/api/auth/verify-email', {
-    headers: { Authorization: `Bearer ${accessToken}` },
+    headers: { ...FROM_WEB, Authorization: `Bearer ${accessToken}` },
     data: { code: await verificationCode(request, email) },
   });
   expect(verify.status(), await verify.text()).toBe(200);
@@ -47,6 +50,7 @@ test('reset a forgotten password through the emailed link', async ({
   const other = await browser.newContext();
   const otherPage = await other.newPage();
   const otherSignIn = await otherPage.request.post('/api/auth/signin', {
+    headers: FROM_WEB,
     data: { email, password: OLD_PASSWORD, keepSignedIn: true },
   });
   expect(otherSignIn.status()).toBe(200);
