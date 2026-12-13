@@ -10,6 +10,7 @@ import {
   refreshSession,
   setSession,
   subscribe,
+  updateUser,
 } from './session';
 
 const AUTH: AuthResponse = { accessToken: 'access-1', user: USER };
@@ -38,6 +39,20 @@ describe('session store', () => {
     expect(getSession()).toEqual({ accessToken: null, user: null });
     expect(listener).toHaveBeenCalledTimes(2);
     unsubscribe();
+  });
+
+  it('updates the user and keeps the token, such as after verifying the email', () => {
+    setSession({ ...AUTH, user: { ...USER, emailVerified: false } });
+
+    updateUser(USER);
+
+    expect(getSession()).toEqual({ accessToken: 'access-1', user: USER });
+  });
+
+  it('does not sign anyone in when nobody is signed in', () => {
+    updateUser(USER);
+
+    expect(getSession()).toEqual({ accessToken: null, user: null });
   });
 
   it('reads the signed-in hint cookie and expires it on clear', () => {

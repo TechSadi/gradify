@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { authResponseSchema, deleteAccountSchema, updateUserSchema, userSchema } from './user';
+import {
+  authResponseSchema,
+  deleteAccountSchema,
+  updateUserSchema,
+  userSchema,
+  verifyEmailResponseSchema,
+} from './user';
 
 const user = {
   id: '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5b',
@@ -38,6 +44,13 @@ describe('authResponseSchema', () => {
       authResponseSchema.safeParse({ accessToken: 'a.b.c', user, refreshToken: 'x' }).success,
     ).toBe(false);
     expect(authResponseSchema.safeParse({ accessToken: '', user }).success).toBe(false);
+  });
+});
+
+describe('verifyEmailResponseSchema', () => {
+  it('holds the user only: the access token does not change', () => {
+    expect(verifyEmailResponseSchema.safeParse({ user }).success).toBe(true);
+    expect(verifyEmailResponseSchema.safeParse({ user, accessToken: 'a.b.c' }).success).toBe(false);
   });
 });
 

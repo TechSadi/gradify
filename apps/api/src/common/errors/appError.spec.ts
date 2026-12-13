@@ -21,6 +21,12 @@ describe('AppError', () => {
     expect(error).toMatchObject({ message: 'Too many.', details: { max: 5 }, cause });
   });
 
+  it('can say when to try again, as whole seconds of at least 1', () => {
+    expect(new AppError('RATE_LIMITED', { retryAfterMs: 41_200 }).retryAfterSec).toBe(42);
+    expect(new AppError('RATE_LIMITED', { retryAfterMs: 0 }).retryAfterSec).toBe(1);
+    expect(new AppError('RATE_LIMITED').retryAfterSec).toBeUndefined();
+  });
+
   // Statuses fixed by the endpoint table in ARCHITECTURE.md.
   it.each([
     ['VALIDATION_ERROR', 400],

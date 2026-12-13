@@ -3,6 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { AuthGuard } from '../../common/guards/auth.guard';
 import { RateLimitGuard } from '../../common/guards/rateLimit.guard';
 import { VerifiedEmailGuard } from '../../common/guards/verifiedEmail.guard';
+import { EmailModule } from '../email/email.module';
 import { UsersModule } from '../users/users.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
@@ -11,9 +12,10 @@ import { LockoutService } from './lockout';
 import { PasswordService } from './password';
 import { RefreshTokenService } from './refresh';
 import { TokensService } from './tokens';
+import { EmailVerificationService } from './verify';
 
 @Module({
-  imports: [UsersModule],
+  imports: [EmailModule, UsersModule],
   controllers: [AuthController],
   providers: [
     AuthService,
@@ -23,6 +25,7 @@ import { TokensService } from './tokens';
     PasswordService,
     RefreshTokenService,
     TokensService,
+    EmailVerificationService,
     // Global guards, in this order: limit first, then who you are, then whether you're verified.
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },

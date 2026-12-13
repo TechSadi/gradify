@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { request } from '@playwright/test';
+import { type APIRequestContext, request } from '@playwright/test';
 import { E2E_TEACHER, WEB_URL } from './tests/accounts';
+import { countVerificationEmails, verificationCode } from './tests/mailpit';
 
 /**
  * Runs after the web servers start. Empties the local Redis, which holds only rate-limit and
@@ -32,6 +33,7 @@ export default async function globalSetup() {
   if (res.status() !== 201 && res.status() !== 409) {
     throw new Error(`Could not create the e2e teacher: ${res.status()} ${await res.text()}`);
   }
+  await verifyTeacher(api, res.status() === 201);
 
   // Compile the routes the auth tests move between, so their first visit isn't a race.
   // The hint cookie gets the teacher routes past middleware.ts (they render a loading state).
@@ -39,4 +41,32 @@ export default async function globalSetup() {
     await api.get(route, { headers: { cookie: 'gr_si=1' }, maxRedirects: 0, timeout: 180_000 });
   }
   await api.dispose();
+}
+
+/** Teacher pages need a verified email (RequireTeacher), so verify with the code in Mailpit. */
+async function verifyTeacher(api: APIRequestContext, justCreated: boolean) {
+  const signIn = await api.post('/api/auth/signin', {
+    data: { email: E2E_TEACHER.email, password: E2E_TEACHER.password, keepSignedIn: false },
+  });
+  const { accessToken, user } = (await signIn.json()) as {
+    accessToken: string;
+    user: { emailVerified: boolean };
+  };
+  if (user.emailVerified) return;
+  const headers = { Authorization: `Bearer ${accessToken}` };
+
+  let count = 1;
+  if (!justCreated) {
+    // Created before email verification existed, or its code was lost: ask for a new one.
+    count = (await countVerificationEmails(api, E2E_TEACHER.email)) + 1;
+    const resend = await api.post('/api/auth/verify-email/resend', { headers });
+    if (resend.status() !== 204) {
+      throw new Error(`Could not resend the e2e teacher's code: ${resend.status()}`);
+    }
+  }
+  const code = await verificationCode(api, E2E_TEACHER.email, count);
+  const verify = await api.post('/api/auth/verify-email', { headers, data: { code } });
+  if (verify.status() !== 200) {
+    throw new Error(`Could not verify the e2e teacher: ${verify.status()} ${await verify.text()}`);
+  }
 }

@@ -97,7 +97,7 @@ gradify/
 │   │       │   ├── exports/          #   xlsx (ExcelJS), pdf (pdfmake)
 │   │       │   ├── limits/
 │   │       │   ├── audit/
-│   │       │   ├── email/            #   templates/*.tsx (React Email)
+│   │       │   ├── email/            #   EmailService, transports/ (SMTP, Resend), templates/*.tsx
 │   │       │   └── jobs/             #   JobRunner, MaintenanceService
 │   │       ├── realtime/
 │   │       │   ├── gateway.ts        # Socket.IO setup, registers handlers

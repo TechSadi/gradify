@@ -9,12 +9,16 @@ import { type NextRequest, NextResponse } from 'next/server';
 /** Teacher sections; everything under them needs a signed-in teacher. */
 export const TEACHER_SECTIONS = ['/dashboard', '/exams', '/sessions', '/analytics', '/settings'];
 const SIGNED_OUT_ONLY = ['/signin', '/signup'];
+/** Needs a signed-in teacher, verified or not. */
+const VERIFY_EMAIL = '/verify-email';
 
 const isInSection = (pathname: string, section: string) =>
   pathname === section || pathname.startsWith(`${section}/`);
 
 export function redirectFor(pathname: string, search: string, hasHint: boolean): string | null {
-  if (!hasHint && TEACHER_SECTIONS.some((section) => isInSection(pathname, section))) {
+  const needsSignIn =
+    pathname === VERIFY_EMAIL || TEACHER_SECTIONS.some((section) => isInSection(pathname, section));
+  if (!hasHint && needsSignIn) {
     return `/signin?next=${encodeURIComponent(pathname + search)}`;
   }
   if (hasHint && SIGNED_OUT_ONLY.includes(pathname)) return DEFAULT_NEXT_PATH;
@@ -36,6 +40,7 @@ export const config = {
     '/sessions/:path*',
     '/analytics/:path*',
     '/settings/:path*',
+    '/verify-email',
     '/signin',
     '/signup',
   ],

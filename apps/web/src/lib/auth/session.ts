@@ -34,6 +34,11 @@ export function setSession({ accessToken, user }: AuthResponse): void {
   update({ accessToken, user });
 }
 
+/** Replaces the signed-in teacher, such as after verifying their email. Keeps the token. */
+export function updateUser(user: UserDTO): void {
+  if (session.accessToken) update({ ...session, user });
+}
+
 /** Forgets the session and the signed-in hint (the API clears it too; this covers a lost response). */
 export function clearSession(): void {
   const secure = location.protocol === 'https:' ? '; Secure' : '';

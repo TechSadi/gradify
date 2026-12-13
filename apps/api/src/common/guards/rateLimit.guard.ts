@@ -1,7 +1,7 @@
 import { GLOBAL_IP_RATE_LIMIT } from '@gradify/shared';
 import { type CanActivate, type ExecutionContext, Inject, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import type { Request, Response } from 'express';
+import type { Request } from 'express';
 import {
   GLOBAL_RATE_LIMIT_STORE,
   type HitResult,
@@ -31,13 +31,11 @@ export class RateLimitGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const http = context.switchToHttp();
-    const ip = http.getRequest<Request>().ip ?? 'unknown';
-    const res = http.getResponse<Response>();
+    const ip = context.switchToHttp().getRequest<Request>().ip ?? 'unknown';
 
     if (!isMarked(this.reflector, SKIP_GLOBAL_RATE_LIMIT_KEY, context)) {
       const { max, windowMs } = GLOBAL_IP_RATE_LIMIT;
-      refuseIfOver(res, await this.globalStore.hit(rateLimitKey('global', ip), max, windowMs));
+      refuseIfOver(await this.globalStore.hit(rateLimitKey('global', ip), max, windowMs));
     }
 
     const route = this.reflector.getAllAndOverride<RouteRateLimit | undefined>(RATE_LIMIT_KEY, [
@@ -46,14 +44,13 @@ export class RateLimitGuard implements CanActivate {
     ]);
     if (route) {
       const key = rateLimitKey(route.name, ip);
-      refuseIfOver(res, await this.store.hit(key, route.max, route.windowMs));
+      refuseIfOver(await this.store.hit(key, route.max, route.windowMs));
     }
     return true;
   }
 }
 
-function refuseIfOver(res: Response, result: HitResult): void {
-  if (result.allowed) return;
-  res.setHeader('Retry-After', String(Math.max(1, Math.ceil(result.retryAfterMs / 1000))));
-  throw new AppError('RATE_LIMITED');
+/** AllExceptionsFilter sends the Retry-After header. */
+export function refuseIfOver(result: HitResult): void {
+  if (!result.allowed) throw new AppError('RATE_LIMITED', { retryAfterMs: result.retryAfterMs });
 }

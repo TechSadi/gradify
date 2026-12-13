@@ -10,6 +10,8 @@ describe('constants', () => {
       MAX_PASSWORD_LENGTH: 128,
       EMAIL_CODE_LENGTH: 6,
       EMAIL_CODE_RESEND_COOLDOWN_SEC: 60,
+      EMAIL_CODE_TTL_MIN: 15,
+      EMAIL_CODE_MAX_ATTEMPTS: 5,
       MIN_STUDENT_NAME_LENGTH: 2,
       MAX_STUDENT_NAME_LENGTH: 60,
       MIN_MCQ_OPTIONS: 2,
@@ -46,6 +48,7 @@ describe('constants', () => {
     expect(constants.GLOBAL_IP_RATE_LIMIT).toEqual({ max: 300, windowMs: 60_000 });
     expect(constants.SIGN_UP_RATE_LIMIT).toEqual({ max: 5, windowMs: 3_600_000 });
     expect(constants.SIGN_IN_RATE_LIMIT).toEqual({ max: 10, windowMs: 60_000 });
+    expect(constants.VERIFY_EMAIL_RATE_LIMIT).toEqual({ max: 10, windowMs: 900_000 });
   });
 
   it('match the rate limit table in SOCKET-EVENTS.md', () => {

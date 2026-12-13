@@ -34,6 +34,10 @@ export const authResponseSchema = z.strictObject({
 });
 export type AuthResponse = z.infer<typeof authResponseSchema>;
 
+/** Body of a successful verify-email. The access token doesn't change. */
+export const verifyEmailResponseSchema = z.strictObject({ user: userSchema });
+export type VerifyEmailResponse = z.infer<typeof verifyEmailResponseSchema>;
+
 /** Optional profile text: sending an empty string or null clears it. */
 const clearableText = (maxLength: number) =>
   z

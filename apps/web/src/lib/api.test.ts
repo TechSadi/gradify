@@ -61,6 +61,28 @@ describe('api', () => {
     });
   });
 
+  it('keeps Retry-After, in seconds, when a request is refused', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ error: { code: 'RATE_LIMITED', message: 'Wait' } }), {
+        status: 429,
+        headers: { 'Retry-After': '42' },
+      }),
+    );
+
+    await expect(api('/api/x')).rejects.toMatchObject({ code: 'RATE_LIMITED', retryAfterSec: 42 });
+  });
+
+  it('has no retry time when the header is missing or not a number', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ error: { code: 'RATE_LIMITED', message: 'Wait' } }), {
+        status: 429,
+        headers: { 'Retry-After': 'soon' },
+      }),
+    );
+
+    await expect(api('/api/x')).rejects.toMatchObject({ retryAfterSec: undefined });
+  });
+
   it('falls back to INTERNAL_ERROR when the error body is not ours', async () => {
     fetchMock.mockResolvedValue(new Response('<html>Bad gateway</html>', { status: 502 }));
     await expect(api('/api/x')).rejects.toMatchObject({

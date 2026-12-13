@@ -15,6 +15,10 @@ describe('redirectFor', () => {
     expect(redirectFor(path, '', false)).toBe(target);
   });
 
+  it('sends a signed-out visitor from the verify screen to sign in, coming back after', () => {
+    expect(redirectFor('/verify-email', '', false)).toBe('/signin?next=%2Fverify-email');
+  });
+
   it('keeps the query string in next', () => {
     expect(redirectFor('/sessions', '?tab=past', false)).toBe(
       '/signin?next=%2Fsessions%3Ftab%3Dpast',
@@ -31,7 +35,7 @@ describe('redirectFor', () => {
     ['/join', false],
     ['/exam/482913', true],
     ['/signin', false],
-    ['/verify-email', false],
+    ['/verify-email', true],
     ['/dashboard', true],
     ['/examsx', false],
     ['/dashboards', false],
@@ -63,13 +67,14 @@ describe('middleware', () => {
     expect(TEACHER_SECTIONS).toEqual(NAV_ITEMS.map((item) => item.href));
   });
 
-  it('only runs on the teacher and sign-in routes', () => {
+  it('only runs on the teacher, sign-in and verify routes', () => {
     expect(config.matcher).toEqual([
       '/dashboard/:path*',
       '/exams/:path*',
       '/sessions/:path*',
       '/analytics/:path*',
       '/settings/:path*',
+      '/verify-email',
       '/signin',
       '/signup',
     ]);

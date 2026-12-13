@@ -133,8 +133,8 @@ Argon2id via `@node-rs/argon2` (`memoryCost 19456 KiB, timeCost 2, parallelism 1
 | Endpoint | Does | Errors |
 | --- | --- | --- |
 | `POST /api/auth/signup` | `{ name, email, password, school?, acceptTerms: true }`. Creates an **unverified** user, sends a 6-digit code, sets refresh cookie (a session family: there is no "Keep me signed in" on sign-up), returns `{ accessToken, user }` (201). Unverified teachers can only reach `@AllowUnverified` routes: refresh, sign-out, sign-out-all, `GET /api/users/me` and the `/verify-email` endpoints; everything else answers 403 `EMAIL_NOT_VERIFIED`. | 400 `VALIDATION_ERROR`, 409 `EMAIL_TAKEN`, 429 `RATE_LIMITED` |
-| `POST /api/auth/verify-email` | `{ code }` for the signed-in unverified user. Code is 6 digits, stored hashed, valid 15 min, 5 tries, then a new code is needed. | 400 `CODE_INVALID`, 400 `CODE_EXPIRED`, 429 `TOO_MANY_ATTEMPTS` |
-| `POST /api/auth/verify-email/resend` | New code, 60 s cooldown (the UI shows the countdown). | 429 |
+| `POST /api/auth/verify-email` | `{ code }` for the signed-in unverified user. Code is 6 digits, stored as an HMAC-SHA256 of `userId:code` (key derived from `JWT_SECRET` with HKDF), valid 15 min, 5 tries (counted in one `UPDATE … WHERE attempts < 5`, so parallel guesses can't pass it), then a new code is needed. Returns `{ user }` (200); the access token stays the same, since `AuthGuard` reads `emailVerifiedAt` on every request. An already verified teacher gets 200 too. | 400 `CODE_INVALID`, 400 `CODE_EXPIRED` (also when there is no code), 429 `TOO_MANY_ATTEMPTS`, 429 `RATE_LIMITED` |
+| `POST /api/auth/verify-email/resend` | Replaces the code with a new one and emails it (204). 60 s cooldown after the last code, worked out from its `expiresAt` (the UI shows the countdown). Already verified: 204, nothing sent. | 429 `RATE_LIMITED` with `Retry-After` |
 | `POST /api/auth/signin` | `{ email, password, keepSignedIn }`. Same error for unknown email, wrong password and Google-only accounts. Lockout: 5 failures per account per 15 min → 15 min lock (Redis). | 401 `INVALID_CREDENTIALS`, 423 `ACCOUNT_LOCKED`, 429 |
 | `POST /api/auth/refresh` | Rotates the cookie, returns `{ accessToken, user }`. | 401 `UNAUTHENTICATED`, 401 `REFRESH_TOKEN_REUSED` (cookie cleared on any failure) |
 | `POST /api/auth/signout` | Deletes this refresh token, clears cookies (204). | — |
@@ -155,7 +155,7 @@ The Google redirect URI is `APP_URL/api/auth/google/callback`, which goes throug
 - `AuthProvider` sits in the root layout so the token survives the move from `/signin` to the teacher pages. On page load it refreshes once, and **only when `gr_si` is set**, so visitors and students never call the API. Status is `loading`, `signedIn`, `signedOut` or `error` (API unreachable: "We can’t reach the server" with **Try again**, never a redirect loop). Sign-in and sign-up forms (`features/auth`) call the API and store the result with `setSession()`.
 - `lib/api.ts` sends the Bearer token unless `auth: false` (sign in, sign up, sign out). It refreshes and retries once only on 401 `TOKEN_EXPIRED` or `UNAUTHENTICATED`, never on other 401s such as `INVALID_CREDENTIALS`; a second token error signs out. A failed connection throws `NetworkError`.
 - `RequireTeacher` (the `(teacher)` layout) shows a loading state, then the page, or replaces the URL with `/signin?next=<path>` (`/signin` alone after **Sign out**). `middleware.ts` does the same redirects earlier from `gr_si` alone, and sends signed-in visitors from `/signin` and `/signup` to `/dashboard`. `next` always goes through `safeNextPath` (`packages/shared`).
-- Unverified teachers can open the shell until step 1.4 adds the verify-email screen; then `RequireTeacher` sends them to `/verify-email`.
+- `RequireTeacher` sends signed-in teachers whose email isn't verified to `/verify-email`. That screen needs a signed-in teacher (`middleware.ts` and the screen itself send signed-out visitors to `/signin?next=%2Fverify-email`), sends verified teachers who arrive there to `/dashboard`, and after a correct code shows the verified state and updates the session's user (`updateUser`). **Change it** signs out and opens `/signup`. The resend countdown starts at 60 s on arrival and after each resend; a 429 restarts it from `Retry-After` (`ApiError.retryAfterSec`).
 - The socket client asks `AuthProvider` for a fresh token on every (re)connect, so a `TOKEN_EXPIRED` handshake refreshes and reconnects once.
 
 ---
@@ -455,7 +455,7 @@ No Redis queue on the free tier (Upstash's 500K commands a month would be eaten 
 | --- | --- |
 | Auto-submit at deadlines, window close | `DeadlineScheduler` (The clock) |
 | Import jobs | `JobRunner`: `import_jobs` is the queue. `wake()` on enqueue and at boot claims the oldest `queued` job with `UPDATE … SET status='processing' WHERE id = (SELECT id … FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`. Concurrency 1 (memory). Jobs stuck in `processing` for > 10 min at boot are re-queued once, then failed. No polling when the queue is empty. |
-| Emails | Sent inline after the transaction commits (`EmailService.send`, 3 retries with backoff, failures logged to Sentry). Not critical-path. |
+| Emails | Sent after the transaction commits, without the request waiting for them (`EmailService`, 3 retries after 1, 2 and 4 s for network errors, 5xx and 429; a final failure is logged with the user id and template, never the address or code, and goes to Sentry once it exists). Not critical-path. |
 | Cleanups (expired refresh tokens, email codes, old exports, history > 12 months) | `MaintenanceService` runs once on boot and then every 6 h **only while the process is awake**. Each is a single bounded `DELETE … WHERE … LIMIT 1000`. |
 | Nightly backup | GitHub Actions scheduled workflow at 02:00 UTC: `pg_dump` (Neon direct URL) → gzip → age-encrypt → B2 `gradify-backups/YYYY/MM/DD.sql.gz.age`, keep 30 days. Monthly restore drill into a Neon branch. |
 
@@ -463,11 +463,11 @@ No Redis queue on the free tier (Upstash's 500K commands a month would be eaten 
 
 ## Email (`modules/email`)
 
-Production uses the Resend HTTPS API (Render blocks SMTP). Development sends over SMTP to Mailpit in Docker, so no real email leaves the machine (inbox: `http://localhost:8025`). `EMAIL_TRANSPORT=smtp|resend` picks one. From `no-reply@<domain>` once a domain exists (Resend's onboarding domain before that). Templates in `apps/api/src/modules/email/templates/*.tsx` (React Email), plain-text alternative always included:
+Production uses the Resend HTTPS API (Render blocks SMTP). Development sends over SMTP to Mailpit in Docker, so no real email leaves the machine (inbox: `http://localhost:8025`). `EMAIL_TRANSPORT=smtp|resend` picks one. From `no-reply@<domain>` once a domain exists (Resend's onboarding domain before that). Templates in `apps/api/src/modules/email/templates/*.tsx` are React components rendered to static HTML with `react-dom/server` (inline styles, Style C light colours as values, since email clients ignore CSS variables). Each has a hand-written plain-text alternative. The `@react-email/*` component packages are deprecated, and `react-email` ships its CLI as runtime dependencies, too heavy for the image. The transports are `transports/smtp.transport.ts` (nodemailer) and `transports/resend.transport.ts` (`fetch`, no SDK). Tests swap in an in-memory transport through the `EMAIL_TRANSPORT` token:
 
 | Template | Trigger |
 | --- | --- |
-| `verify-email` | Sign-up, resend. 6-digit code. |
+| `verify-email` | Sign-up, resend. 6-digit code. Subject "`{code}` is your `{APP_NAME}` verification code". |
 | `reset-password` | Forgot password. Link, 30 min. |
 | `results-ready` | Scheduled session ended, `notifyResultsReady`. |
 | `import-finished` | Import reached `review` or `failed`, `notifyImportFinished`. |

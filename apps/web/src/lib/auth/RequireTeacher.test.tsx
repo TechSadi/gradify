@@ -51,6 +51,14 @@ describe('RequireTeacher', () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
+  it('sends a teacher who has not verified their email to the verify screen', () => {
+    auth.value = { ...base, status: 'signedIn', user: { ...USER, emailVerified: false } };
+    renderGuard();
+    expect(replace).toHaveBeenCalledWith('/verify-email');
+    expect(screen.queryByText('Secret teacher page')).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Loading…');
+  });
+
   it('sends a signed-out visitor to sign in, coming back here afterwards', () => {
     auth.value = { ...base, status: 'signedOut' };
     renderGuard();

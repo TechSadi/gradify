@@ -7,13 +7,17 @@ import { AppModule } from '../../src/app.module';
 import { configureApp } from '../../src/app.setup';
 import { type Env, parseEnv } from '../../src/config/env';
 import { createLogger } from '../../src/lib/logger';
+import { EMAIL_TRANSPORT } from '../../src/modules/email/email.transport';
 import type { TestDatabase } from './database';
+import { MemoryTransport } from './email';
 
 export const TEST_ORIGIN = 'http://localhost:3000';
 
 export interface TestApp {
   app: NestExpressApplication;
   env: Env;
+  /** Every email the app sent; nothing leaves the process. */
+  emails: MemoryTransport;
   /** A client with its own IP address, so per-IP limits don't leak between tests. */
   http(ip?: string): ReturnType<typeof request.agent>;
   /** Parsed log lines written so far. */
@@ -58,10 +62,14 @@ export async function createTestApp(
     ...options.env,
   });
   const logger = createLogger(env, stream);
+  const emails = new MemoryTransport();
   const module = await Test.createTestingModule({
     imports: [AppModule.register(env, logger)],
     controllers: options.controllers ?? [],
-  }).compile();
+  })
+    .overrideProvider(EMAIL_TRANSPORT)
+    .useValue(emails)
+    .compile();
   const app = module.createNestApplication<NestExpressApplication>({
     bodyParser: false,
     logger: false,
@@ -72,6 +80,7 @@ export async function createTestApp(
   return {
     app,
     env,
+    emails,
     http: (ip = nextIp()) => request.agent(app.getHttpServer()).set('X-Forwarded-For', ip),
     logs: () => lines.map((line) => JSON.parse(line) as Record<string, unknown>),
     close: () => app.close(),

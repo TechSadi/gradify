@@ -11,7 +11,6 @@ const PUBLIC_ROUTES = [
   '/signup',
   '/forgot-password',
   '/reset-password',
-  '/verify-email',
   '/join',
   '/j/482913',
   '/exam/482913',

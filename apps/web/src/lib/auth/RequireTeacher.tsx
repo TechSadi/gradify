@@ -9,44 +9,57 @@ import { Button } from '@/components/ui/button';
 import { useAuth } from './useAuth';
 
 /**
- * Shows teacher pages to signed-in teachers only. middleware.ts already redirects most
- * signed-out visitors using the gr_si hint; this is the check that relies on a real token.
+ * Shows teacher pages to signed-in, verified teachers only. middleware.ts already redirects
+ * most signed-out visitors using the gr_si hint; this is the check that relies on a real
+ * token. Unverified teachers go to /verify-email (the API refuses them anyway).
  */
 export function RequireTeacher({ children }: { children: ReactNode }) {
-  const { status, signedOutByUser, retry } = useAuth();
+  const { status, user, signedOutByUser, retry } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const unverified = status === 'signedIn' && !user?.emailVerified;
 
   useEffect(() => {
+    if (unverified) router.replace('/verify-email');
     if (status !== 'signedOut') return;
     router.replace(signedOutByUser ? '/signin' : `/signin?next=${encodeURIComponent(pathname)}`);
-  }, [status, signedOutByUser, pathname, router]);
+  }, [status, unverified, signedOutByUser, pathname, router]);
 
-  if (status === 'signedIn') return children;
+  if (status === 'signedIn' && !unverified) return children;
+  if (status === 'error') return <AuthUnreachable retry={retry} />;
+  return <AuthLoading />;
+}
 
-  if (status === 'error') {
-    return (
-      <Stage>
-        <MessageCard
-          icon={WifiOff}
-          tone="amber"
-          title="We can’t reach the server"
-          description="Check your connection and try again."
-        >
-          <Button size="lg" onClick={retry}>
-            Try again
-          </Button>
-        </MessageCard>
-      </Stage>
-    );
-  }
-
+/** While the session is checked, or while redirecting. `inline` fits inside a page's layout. */
+export function AuthLoading({ inline = false }: { inline?: boolean }) {
   return (
-    <div className="flex min-h-dvh items-center justify-center">
+    <div
+      className={
+        inline ? 'flex justify-center py-10' : 'flex min-h-dvh items-center justify-center'
+      }
+    >
       <LoaderCircle aria-hidden="true" className="size-8 animate-spin text-muted-foreground" />
       <p role="status" className="sr-only">
         Loading…
       </p>
     </div>
+  );
+}
+
+/** The page-load refresh could not reach the API. */
+export function AuthUnreachable({ retry }: { retry: () => void }) {
+  return (
+    <Stage>
+      <MessageCard
+        icon={WifiOff}
+        tone="amber"
+        title="We can’t reach the server"
+        description="Check your connection and try again."
+      >
+        <Button size="lg" onClick={retry}>
+          Try again
+        </Button>
+      </MessageCard>
+    </Stage>
   );
 }

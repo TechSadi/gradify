@@ -1,11 +1,16 @@
 import { expect, type Page, test } from '@playwright/test';
 import { accountButton, E2E_TEACHER, uniqueEmail } from './accounts';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
+import { verificationCode } from './mailpit';
 
-// Step 1.3: sign up, sign in, stay signed in across a reload, sign out.
+// Steps 1.3 and 1.4: sign up, verify the email, sign in, stay signed in, sign out.
 
 /** The submit button turns on once React has hydrated; typing before that can be lost. */
-async function openForm(page: Page, path: string, submit: 'Create account' | 'Sign in') {
+async function openForm(
+  page: Page,
+  path: string,
+  submit: 'Create account' | 'Sign in' | 'Verify email',
+) {
   if (path) await page.goto(path);
   await expect(page.getByRole('button', { name: submit })).toBeEnabled();
 }
@@ -13,22 +18,46 @@ async function openForm(page: Page, path: string, submit: 'Create account' | 'Si
 const wrongPasswordAlert = (page: Page) =>
   page.getByRole('alert').filter({ hasText: 'The email or password is incorrect.' });
 
-test('sign up, stay signed in after a reload, then sign out', async ({ page }) => {
-  // Five page loads, each compiled on first visit by the dev server.
-  test.slow();
-  const name = 'Awa Diop';
+/** Signs up through the form; the browser ends on /verify-email. */
+async function signUp(page: Page, name: string, email: string) {
   await openForm(page, '/signup', 'Create account');
   await page.getByLabel('Full name').fill(name);
-  await page.getByLabel('Work or school email').fill(uniqueEmail('signup'));
+  await page.getByLabel('Work or school email').fill(email);
   await page.getByLabel('Password', { exact: true }).fill('a long passphrase for e2e');
   await expect(page.getByText(/^(Good|Strong|Very strong)\./)).toBeVisible();
   await page.getByRole('checkbox').check();
   await page.getByRole('button', { name: 'Create account' }).click();
-
-  // Verification itself is step 1.4.
   await expect(page).toHaveURL('/verify-email');
+  await openForm(page, '', 'Verify email');
+}
 
+/** Types the code into the six boxes: each digit moves focus to the next box. */
+async function enterCode(page: Page, code: string) {
+  await page.getByRole('textbox', { name: 'Digit 1 of 6' }).click();
+  await page.keyboard.type(code);
+}
+
+test('sign up, verify the email, stay signed in after a reload, then sign out', async ({
+  page,
+}) => {
+  // Several page loads, each compiled on first visit by the dev server.
+  test.slow();
+  const name = 'Awa Diop';
+  const email = uniqueEmail('signup');
+  await signUp(page, name, email);
+  await expect(page.getByText(`We sent a 6-digit code to ${email}.`)).toBeVisible();
+
+  // Unverified, the teacher pages send the teacher back here.
   await page.goto('/dashboard');
+  await expect(page).toHaveURL('/verify-email');
+  await openForm(page, '', 'Verify email');
+
+  // The code arrives in Mailpit.
+  await enterCode(page, await verificationCode(page.request, email));
+  await page.getByRole('button', { name: 'Verify email' }).click();
+  await expect(page.getByRole('heading', { name: "You're verified" })).toBeVisible();
+  await page.getByRole('link', { name: 'Go to dashboard' }).click();
+  await expect(page).toHaveURL('/dashboard');
   await expect(accountButton(page, name)).toBeVisible();
 
   // The access token lives in memory only: a reload signs in again from the refresh cookie.
@@ -72,6 +101,42 @@ test('a wrong password shows an error and stays on sign in', async ({ page }) =>
   await expect(page).toHaveURL('/signin');
   await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
   await expectNoSidewaysScroll(page);
+});
+
+test('a wrong code shows an error and keeps the teacher on the verify screen', async ({
+  page,
+}, testInfo) => {
+  test.skip(!isPhoneProject(testInfo), 'one sign-up is enough (5 per hour per IP)');
+  test.slow();
+  const email = uniqueEmail('verify');
+  await signUp(page, 'Moussa Sow', email);
+  const code = await verificationCode(page.request, email);
+  const wrong = String((Number(code) + 1) % 1_000_000).padStart(6, '0');
+
+  await enterCode(page, wrong);
+  await page.getByRole('button', { name: 'Verify email' }).click();
+
+  await expect(page.getByRole('alert').filter({ hasText: 'That code isn’t right.' })).toBeVisible();
+  await expect(page.getByText(/^Resend code in \d:\d\d$/)).toBeVisible();
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await test.step(`enter code, ${colorScheme}`, () => expectNoSidewaysScroll(page));
+  }
+
+  await enterCode(page, code);
+  await page.getByRole('button', { name: 'Verify email' }).click();
+  await expect(page.getByRole('heading', { name: "You're verified" })).toBeVisible();
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await test.step(`verified, ${colorScheme}`, () => expectNoSidewaysScroll(page));
+  }
+  await page.getByRole('link', { name: 'Create my first exam' }).click();
+  await expect(page).toHaveURL('/exams/new');
+});
+
+test('the verify screen needs a signed-in teacher', async ({ page }) => {
+  await page.goto('/verify-email');
+  await expect(page).toHaveURL('/signin?next=%2Fverify-email');
 });
 
 test('the sign-up errors fit a phone', async ({ page }, testInfo) => {

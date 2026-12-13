@@ -39,7 +39,7 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 | --- | --- |
 | Argon2id password hashing (`m=19456 KiB, t=2, p=1`), unique salt | `modules/auth/password.ts` |
 | Password length 10–128, checked against a bundled top-100k breached list, no composition rules, paste allowed | `packages/shared/src/schemas/auth.ts`, `modules/auth/breached.ts` |
-| Email verification (6-digit code, hashed, 15 min, 5 tries, 60 s resend cooldown) before any exam action (`VerifiedEmailGuard`) | `modules/auth/verify.*` |
+| Email verification (6-digit code from `crypto.randomInt`, stored as an HMAC-SHA256 keyed from `JWT_SECRET`, compared in constant time, 15 min, 5 tries counted atomically, 60 s resend cooldown) before any exam action (`VerifiedEmailGuard`) | `modules/auth/verify.ts` |
 | Same error for unknown email, wrong password and Google-only accounts (`INVALID_CREDENTIALS`); forgot-password always 204 | `modules/auth/auth.service.ts` |
 | Account lockout: 5 failed sign-ins per account per 15 min → 15 min lock; per-IP limits on top (see Rate limits) | `modules/auth/lockout.ts` (Redis) |
 | Access JWT: HS256 only (algorithm pinned), 15 min, `typ` claim separates teacher and student tokens, `sv` claim checked against `users.sessionVersion` | `modules/auth/tokens.ts`, `realtime/socketAuth.ts` |
@@ -126,7 +126,7 @@ REST limits use a sliding window keyed by IP (`req.ip`, from `TRUST_PROXY_HOPS`)
 | `POST /api/auth/signup` | 5 / hour / IP |
 | `POST /api/auth/signin` | 10 / min / IP, plus account lockout (5 failures / 15 min) |
 | `POST /api/auth/password/forgot` | 5 / hour / IP, 3 / hour / email |
-| `POST /api/auth/verify-email[/resend]` | 10 / 15 min / account; resend 60 s cooldown |
+| `POST /api/auth/verify-email[/resend]` | 10 / 15 min / account, both together (counted in `EmailVerificationService`, since the guard runs before sign-in is known); resend 60 s cooldown |
 | `POST /api/student/join`, code lookup | 10 / min and 50 / hour / IP; global wrong-code anomaly → Turnstile |
 | `POST /api/student/attempt/submit` | 10 / min / participant (idempotent anyway) |
 | `POST /api/imports/upload-url`, `POST /api/imports` | 10 / hour / teacher |

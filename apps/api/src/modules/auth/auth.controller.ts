@@ -7,6 +7,9 @@ import {
   signInSchema,
   type SignUpInput,
   signUpSchema,
+  type VerifyEmailInput,
+  type VerifyEmailResponse,
+  verifyEmailSchema,
 } from '@gradify/shared';
 import {
   Body,
@@ -101,6 +104,25 @@ export class AuthController {
   ): Promise<void> {
     await this.auth.signOutAll(user.id);
     clearAuthCookies(res, this.secureCookies);
+  }
+
+  @AllowUnverified()
+  @Post('verify-email')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  async verifyEmail(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(verifyEmailSchema)) body: VerifyEmailInput,
+  ): Promise<VerifyEmailResponse> {
+    return { user: await this.auth.verifyEmail(user.id, body.code) };
+  }
+
+  @AllowUnverified()
+  @Post('verify-email/resend')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Header('Cache-Control', 'no-store')
+  async resendVerification(@CurrentUser() user: AuthenticatedUser): Promise<void> {
+    await this.auth.resendVerification(user.id);
   }
 
   private respond(res: Response, session: AuthSession): AuthResponse {

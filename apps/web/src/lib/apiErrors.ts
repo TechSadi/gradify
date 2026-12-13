@@ -7,6 +7,8 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly details?: unknown,
+    /** From `Retry-After`, on refused requests (429). */
+    readonly retryAfterSec?: number,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -31,9 +33,14 @@ export async function toApiError(res: Response): Promise<ApiError> {
   if (error && isErrorCode(error['code'])) {
     const message =
       typeof error['message'] === 'string' ? error['message'] : ERROR_MESSAGES[error['code']];
-    return new ApiError(error['code'], message, res.status, error['details']);
+    return new ApiError(error['code'], message, res.status, error['details'], retryAfterOf(res));
   }
   return new ApiError('INTERNAL_ERROR', ERROR_MESSAGES.INTERNAL_ERROR, res.status);
+}
+
+function retryAfterOf(res: Response): number | undefined {
+  const value = res.headers.get('Retry-After');
+  return value && /^\d+$/.test(value) ? Number(value) : undefined;
 }
 
 /** fetch, with failures to connect turned into NetworkError. Aborts are passed on. */

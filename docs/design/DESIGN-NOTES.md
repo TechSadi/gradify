@@ -46,7 +46,7 @@ Colours are inspired by exam.net, the builder layout by Wayground, the dashboard
 | 3 | Teacher sign up (`StyleCSignUp`) | `/signup` | Default, field errors, password strength hint | Google button first, then email form. |
 | 4 | Teacher sign in (`StyleCSignIn`) | `/signin` | Default, wrong credentials, locked out | "Keep me signed in on this device" = 30-day session; unchecked = browser session. |
 | 5 | Forgot / reset password (`StyleCPassword`) | `/forgot-password`, `/reset-password#token=…` (token in the URL fragment) | Forgot → Check inbox → Set new password → Done | Reset link valid 30 minutes. Resend countdown. |
-| 6 | Verify email (`StyleCVerify`) | `/verify-email` | Enter 6-digit code → Verified | Verified state offers **Create my first exam** and **Go to dashboard**. |
+| 6 | Verify email (`StyleCVerify`) | `/verify-email` | Enter 6-digit code → Verified | Verified state offers **Create my first exam** and **Go to dashboard**. While the 60 s cooldown runs, "Resend code" is muted text "Resend code in 0:42"; after a resend, "We sent a new code." is announced. Pasting a code fills all six boxes. **Change it** signs out and opens sign up. Not in the mockup, decided in step 1.4. |
 | 7 | 404 & error states (`StyleCErrors`) | `app/not-found.tsx` + inline states on `/join/*` and `/exam/*` | 404, Wrong code, Not open yet, Closed, Full (150), Offline/reconnecting | Offline is a banner/overlay inside the exam, not a page. |
 
 ### 2.2 Teacher app (login required)

@@ -8,7 +8,7 @@ export default defineConfig({
   fullyParallel: true,
   // Locally the dev servers, Docker and two browsers share one machine; more workers starve
   // Postgres and Redis of memory and requests time out. CI runners have room for the default.
-  workers: isCI ? undefined : 1,
+  ...(isCI ? {} : { workers: 1 }),
   // The dev server compiles each route on its first visit, which can take several seconds.
   timeout: 60_000,
   expect: { timeout: 30_000 },

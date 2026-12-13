@@ -10,6 +10,7 @@ import { LockoutService } from './lockout';
 import { PasswordService } from './password';
 import { type ClientInfo, type IssuedRefreshToken, RefreshTokenService } from './refresh';
 import { TokensService } from './tokens';
+import { EmailVerificationService, type IssuedCode } from './verify';
 
 /** A signed-in teacher: the body for the client and the refresh token for its cookie. */
 export interface AuthSession {
@@ -28,9 +29,13 @@ export class AuthService {
     private readonly tokens: TokensService,
     private readonly refreshTokens: RefreshTokenService,
     private readonly lockout: LockoutService,
+    private readonly verification: EmailVerificationService,
   ) {}
 
-  /** Creates an unverified teacher and signs them in for this browser session. */
+  /**
+   * Creates an unverified teacher, signs them in for this browser session and emails a code
+   * once the transaction has committed.
+   */
   async signUp(input: SignUpInput, client: ClientInfo): Promise<AuthSession> {
     this.breached.assertNotBreached(input.password);
     if (
@@ -40,8 +45,10 @@ export class AuthService {
     }
     const passwordHash = await this.passwords.hash(input.password);
 
+    let issued: IssuedCode | undefined;
+    let session: AuthSession;
     try {
-      return await this.prisma.transaction(async (tx) => {
+      session = await this.prisma.transaction(async (tx) => {
         const { id } = await tx.user.create({
           data: {
             name: input.name,
@@ -54,6 +61,7 @@ export class AuthService {
         });
         // Sign-up has no "Keep me signed in": a session family.
         const refreshToken = await this.refreshTokens.issue(tx, id, { persistent: false }, client);
+        issued = await this.verification.issue(tx, id);
         return this.session(await this.mustFind(id, tx), refreshToken);
       });
     } catch (error) {
@@ -63,6 +71,8 @@ export class AuthService {
       }
       throw error;
     }
+    if (issued) this.verification.send(session.user.email, issued);
+    return session;
   }
 
   /**
@@ -115,6 +125,15 @@ export class AuthService {
       await tx.user.update({ where: { id: userId }, data: { sessionVersion: { increment: 1 } } });
       await this.refreshTokens.revokeAll(tx, userId);
     });
+  }
+
+  /** Checks the code; returns the teacher, now verified (also when they already were). */
+  async verifyEmail(userId: string, code: string): Promise<UserDTO> {
+    return toUserDTO(await this.verification.verify(userId, code));
+  }
+
+  resendVerification(userId: string): Promise<void> {
+    return this.verification.resend(userId);
   }
 
   private session(user: ActiveUser, refreshToken: IssuedRefreshToken): AuthSession {
