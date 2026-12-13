@@ -3,6 +3,7 @@
 import {
   type AuthResponse,
   authResponseSchema,
+  GOOGLE_SIGN_IN_ERROR,
   safeNextPath,
   type SignInInput,
   signInSchema,
@@ -11,7 +12,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import type { z } from 'zod';
 import { APP_NAME } from '@/config';
 import { api, ApiError } from '@/lib/api';
@@ -26,23 +27,34 @@ type FormValues = z.input<typeof signInSchema>;
 
 const FIELDS = ['email', 'password'] as const;
 
+/** After /signin?error=google. Not in the mockups (DESIGN-NOTES 4.5). */
+const GOOGLE_FAILED =
+  'We couldn’t sign you in with Google. Try again or use your email and password.';
+
 export function SignInForm() {
   const router = useRouter();
-  const next = useSearchParams().get('next');
+  const searchParams = useSearchParams();
+  const next = searchParams.get('next');
   const [failure, setFailure] = useState<unknown>(null);
+  const [googleFailed, setGoogleFailed] = useState(
+    () => searchParams.get('error') === GOOGLE_SIGN_IN_ERROR,
+  );
   const {
     register,
     handleSubmit,
     setError,
     resetField,
+    control,
     formState: { errors, isSubmitting },
   } = useForm<FormValues, unknown, SignInInput>({
     resolver: zodResolver(signInSchema),
     defaultValues: { email: '', password: '', keepSignedIn: false },
   });
+  const keepSignedIn = useWatch({ control, name: 'keepSignedIn' });
 
   const onSubmit = async (values: SignInInput) => {
     setFailure(null);
+    setGoogleFailed(false);
     try {
       const auth = await api<AuthResponse>('/api/auth/signin', {
         method: 'POST',
@@ -64,9 +76,14 @@ export function SignInForm() {
 
   return (
     <div className="flex flex-col gap-3.5">
-      <GoogleButton label="Continue with Google" />
+      <GoogleButton
+        label="Continue with Google"
+        next={safeNextPath(next)}
+        keepSignedIn={keepSignedIn}
+      />
       <OrDivider />
       <form noValidate onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-3.5">
+        {failure === null && googleFailed && <FormAlert>{GOOGLE_FAILED}</FormAlert>}
         {failure !== null && (
           <FormAlert>
             {messageOf(failure)}

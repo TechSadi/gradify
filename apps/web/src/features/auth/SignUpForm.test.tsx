@@ -47,9 +47,9 @@ const submit = (user: ReturnType<typeof userEvent.setup>) =>
 describe('SignUpForm', () => {
   it('matches the mockup and is accessible', async () => {
     const { container } = render(<SignUpForm />);
-    expect(screen.getByRole('button', { name: 'Sign up with Google' })).toHaveProperty(
-      'disabled',
-      true,
+    // Sign-up has no "Keep me signed in": a browser session, as with email.
+    expect(screen.getByRole('link', { name: 'Sign up with Google' }).getAttribute('href')).toBe(
+      '/api/auth/google/start',
     );
     expect(screen.getByLabelText('Full name').getAttribute('placeholder')).toBe(
       'e.g. Aminata Ndiaye',

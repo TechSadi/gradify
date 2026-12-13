@@ -36,7 +36,12 @@ export function nextIp(): string {
 /** The whole API against the test database. No REDIS_URL, so limits are in memory. */
 export async function createTestApp(
   db: TestDatabase,
-  options: { controllers?: Type[]; env?: Record<string, string> } = {},
+  options: {
+    controllers?: Type[];
+    env?: Record<string, string>;
+    /** Providers to replace, such as the calls to Google. */
+    overrides?: { provide: unknown; useValue: unknown }[];
+  } = {},
 ): Promise<TestApp> {
   const lines: string[] = [];
   const stream = new Writable({
@@ -63,13 +68,16 @@ export async function createTestApp(
   });
   const logger = createLogger(env, stream);
   const emails = new MemoryTransport();
-  const module = await Test.createTestingModule({
+  let builder = Test.createTestingModule({
     imports: [AppModule.register(env, logger)],
     controllers: options.controllers ?? [],
   })
     .overrideProvider(EMAIL_TRANSPORT)
-    .useValue(emails)
-    .compile();
+    .useValue(emails);
+  for (const { provide, useValue } of options.overrides ?? []) {
+    builder = builder.overrideProvider(provide).useValue(useValue);
+  }
+  const module = await builder.compile();
   const app = module.createNestApplication<NestExpressApplication>({
     bodyParser: false,
     logger: false,

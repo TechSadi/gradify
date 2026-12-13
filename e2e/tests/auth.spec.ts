@@ -3,7 +3,8 @@ import { accountButton, E2E_TEACHER, uniqueEmail } from './accounts';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 import { verificationCode } from './mailpit';
 
-// Steps 1.3 and 1.4: sign up, verify the email, sign in, stay signed in, sign out.
+// Steps 1.3, 1.4 and 1.6: sign up, verify the email, sign in (also with Google), stay signed
+// in, sign out.
 
 /** The submit button turns on once React has hydrated; typing before that can be lost. */
 async function openForm(
@@ -192,5 +193,40 @@ test('the sign-up errors fit a phone', async ({ page }, testInfo) => {
 
   await expect(page.getByText('Enter your full name.')).toBeVisible();
   await expect(page.getByText('Accept the terms to continue.')).toBeVisible();
+  await expectNoSidewaysScroll(page);
+});
+
+// Step 1.6. Real Google can't be driven here: the API tests mock it (googleAuth.int-spec.ts).
+test('the Google buttons start the Google sign-in', async ({ page }) => {
+  await openForm(page, '/signin?next=%2Fexams', 'Sign in');
+  const google = page.getByRole('link', { name: 'Continue with Google' });
+  await expect(google).toHaveAttribute('href', '/api/auth/google/start?next=%2Fexams');
+  await page.getByLabel('Keep me signed in on this device').check();
+  await expect(google).toHaveAttribute('href', '/api/auth/google/start?next=%2Fexams&keep=1');
+
+  await openForm(page, '/signup', 'Create account');
+  await expect(page.getByRole('link', { name: 'Sign up with Google' })).toHaveAttribute(
+    'href',
+    '/api/auth/google/start',
+  );
+
+  // To Google when the API has a Google client, else straight back with the error.
+  const start = await page.request.get('/api/auth/google/start', { maxRedirects: 0 });
+  expect(start.status()).toBe(302);
+  expect(start.headers()['location']).toMatch(
+    /^(https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?|\/signin\?error=google$)/,
+  );
+});
+
+test('a failed Google sign-in is explained and fits a phone', async ({ page }, testInfo) => {
+  test.skip(!isPhoneProject(testInfo), 'phone layout');
+  await openForm(page, '/signin?error=google', 'Sign in');
+  await expect(
+    page.getByRole('alert').filter({
+      hasText: 'We couldn’t sign you in with Google. Try again or use your email and password.',
+    }),
+  ).toBeVisible();
+  const google = page.getByRole('link', { name: 'Continue with Google' });
+  expect((await google.boundingBox())?.height).toBeGreaterThanOrEqual(44);
   await expectNoSidewaysScroll(page);
 });

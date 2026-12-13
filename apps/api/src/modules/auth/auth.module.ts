@@ -8,6 +8,9 @@ import { UsersModule } from '../users/users.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { BreachedPasswords } from './breached';
+import { GoogleClient, googleJwksProvider } from './google/google.client';
+import { GoogleAuthController } from './google/google.controller';
+import { GoogleAuthService } from './google/google.service';
 import { LockoutService } from './lockout';
 import { PasswordService } from './password';
 import { RefreshTokenService } from './refresh';
@@ -17,7 +20,7 @@ import { EmailVerificationService } from './verify';
 
 @Module({
   imports: [EmailModule, UsersModule],
-  controllers: [AuthController],
+  controllers: [AuthController, GoogleAuthController],
   providers: [
     AuthService,
     // The bundled list; the constructor argument is for tests.
@@ -28,6 +31,9 @@ import { EmailVerificationService } from './verify';
     TokensService,
     EmailVerificationService,
     PasswordResetService,
+    GoogleClient,
+    googleJwksProvider,
+    GoogleAuthService,
     // Global guards, in this order: limit first, then who you are, then whether you're verified.
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },

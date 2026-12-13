@@ -39,10 +39,10 @@ async function fillAndSubmit(email = 'A.Teacher@Example.com ', password = 'corre
 describe('SignInForm', () => {
   it('matches the mockup and is accessible', async () => {
     const { container } = render(<SignInForm />);
-    expect(screen.getByRole('button', { name: 'Continue with Google' })).toHaveProperty(
-      'disabled',
-      true,
+    expect(screen.getByRole('link', { name: 'Continue with Google' }).getAttribute('href')).toBe(
+      '/api/auth/google/start',
     );
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByLabelText('Email').getAttribute('placeholder')).toBe('you@university.edu');
     expect(screen.getByLabelText('Password').getAttribute('placeholder')).toBe('Your password');
     expect(screen.getByRole('link', { name: 'Forgot password?' }).getAttribute('href')).toBe(
@@ -57,6 +57,50 @@ describe('SignInForm', () => {
       screen.getByRole('link', { name: 'Create a teacher account' }).getAttribute('href'),
     ).toBe('/signup');
     await expectAccessible(container);
+  });
+
+  it('sends Google the next page and the "Keep me signed in" choice', async () => {
+    search.value = 'next=%2Fexams%2Fabc%2Fedit';
+    render(<SignInForm />);
+    const google = screen.getByRole('link', { name: 'Continue with Google' });
+    expect(google.getAttribute('href')).toBe('/api/auth/google/start?next=%2Fexams%2Fabc%2Fedit');
+
+    await userEvent
+      .setup({ delay: null })
+      .click(screen.getByLabelText('Keep me signed in on this device'));
+    expect(google.getAttribute('href')).toBe(
+      '/api/auth/google/start?next=%2Fexams%2Fabc%2Fedit&keep=1',
+    );
+  });
+
+  it('never hands Google a next page on another site', () => {
+    search.value = 'next=%2F%2Fevil.example';
+    render(<SignInForm />);
+    expect(screen.getByRole('link', { name: 'Continue with Google' }).getAttribute('href')).toBe(
+      '/api/auth/google/start',
+    );
+  });
+
+  it('explains a Google sign-in that did not work', async () => {
+    search.value = 'error=google';
+    const { container } = render(<SignInForm />);
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toBe(
+      'We couldn’t sign you in with Google. Try again or use your email and password.',
+    );
+    await waitFor(() => expect(document.activeElement).toBe(alert));
+    await expectAccessible(container);
+  });
+
+  it('clears the Google message once the teacher signs in another way', async () => {
+    search.value = 'error=google';
+    fetchMock.mockResolvedValue(jsonResponse(200, { accessToken: 'tok', user: USER }));
+    render(<SignInForm />);
+    await fillAndSubmit();
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('shows field errors without calling the API', async () => {

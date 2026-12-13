@@ -82,3 +82,22 @@ export const changePasswordSchema = z.strictObject({
   newPassword: newPasswordSchema,
 });
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+
+/** GET /api/auth/google/start, linked from the sign-in and sign-up pages. */
+export const googleStartQuerySchema = z.strictObject({
+  // The API passes it through safeNextPath; this only bounds it.
+  next: z.string().max(4096).optional(),
+  keep: z.literal('1').optional(),
+});
+export type GoogleStartQuery = z.infer<typeof googleStartQuerySchema>;
+
+/**
+ * GET /api/auth/google/callback. Google adds parameters of its own (scope, authuser, prompt,
+ * hd, iss), so unknown keys are dropped instead of refused.
+ */
+export const googleCallbackQuerySchema = z.object({
+  code: z.string().min(1).max(2048).optional(),
+  state: z.string().max(128).optional(),
+  error: z.string().max(256).optional(),
+});
+export type GoogleCallbackQuery = z.infer<typeof googleCallbackQuerySchema>;

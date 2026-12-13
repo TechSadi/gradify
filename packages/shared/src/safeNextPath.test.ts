@@ -26,6 +26,15 @@ describe('safeNextPath', () => {
     expect(safeNextPath(value)).toBe(DEFAULT_NEXT_PATH);
   });
 
+  it('keeps an encoded slash, which the browser reads as part of a path on this site', () => {
+    expect(safeNextPath('/%2F%2Fevil.example')).toBe('/%2F%2Fevil.example');
+  });
+
+  it('keeps a value of exactly the maximum length', () => {
+    const longest = `/${'a'.repeat(2047)}`;
+    expect(safeNextPath(longest)).toBe(longest);
+  });
+
   it('accepts a custom fallback', () => {
     expect(safeNextPath('//evil.example', '/signin')).toBe('/signin');
   });

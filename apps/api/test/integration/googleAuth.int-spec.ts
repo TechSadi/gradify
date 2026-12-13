@@ -1,0 +1,347 @@
+import { randomUUID } from 'node:crypto';
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
+import {
+  GOOGLE_JWKS,
+  GoogleClient,
+  GoogleSignInError,
+} from '../../src/modules/auth/google/google.client';
+import { cookiesOf, createTestApp, isCleared, type TestApp } from '../support/app';
+import { createTestDatabase, type TestDatabase } from '../support/database';
+import { createTeacher } from '../support/factories';
+
+// Google is mocked at its two edges: the token endpoint (exchangeCode) and its signing keys
+// (GOOGLE_JWKS). Everything between, ID token checks included, is the real code.
+
+const CLIENT_ID = 'test-client.apps.googleusercontent.com';
+const FAILURE = '/signin?error=google';
+const THIRTY_DAYS_SEC = 30 * 24 * 3600;
+const PASSWORD = 'violet tractor 42 umbrella';
+
+type Agent = ReturnType<TestApp['http']>;
+
+describe('Sign in with Google', () => {
+  let db: TestDatabase;
+  let t: TestApp;
+  let exchangeCode: jest.SpyInstance<Promise<string>, [string, string]>;
+  let sign: (claims: Record<string, unknown>) => Promise<string>;
+
+  beforeAll(async () => {
+    const { privateKey, publicKey } = await generateKeyPair('RS256');
+    const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256' };
+    sign = (claims) =>
+      new SignJWT(claims)
+        .setProtectedHeader({ alg: 'RS256', kid: 'test' })
+        .setIssuedAt()
+        .setExpirationTime('1h')
+        .sign(privateKey);
+
+    db = await createTestDatabase();
+    t = await createTestApp(db, {
+      env: { GOOGLE_CLIENT_ID: CLIENT_ID, GOOGLE_CLIENT_SECRET: 'test-secret' },
+      overrides: [{ provide: GOOGLE_JWKS, useValue: createLocalJWKSet({ keys: [jwk] }) }],
+    });
+    exchangeCode = jest.spyOn(t.app.get(GoogleClient), 'exchangeCode');
+  });
+  afterEach(() => exchangeCode.mockReset());
+  afterAll(async () => {
+    await t.close();
+    await db.close();
+  });
+
+  const email = () => `teacher-${randomUUID()}@example.edu`;
+
+  /** Starts a sign-in as a browser would: the agent keeps the gr_oauth cookie. */
+  async function start(query = '', agent: Agent = t.http()) {
+    const res = await agent.get(`/api/auth/google/start${query}`).expect(302);
+    const location = new URL(String(res.headers['location']));
+    return { agent, res, location, params: Object.fromEntries(location.searchParams) };
+  }
+
+  /**
+   * A whole sign-in: start, Google answers with an ID token for `claims`, then the callback.
+   * `claims` override Google's defaults; undefined leaves a claim out.
+   */
+  async function googleSignIn(
+    claims: Record<string, unknown> = {},
+    { query = '', agent }: { query?: string; agent?: Agent } = {},
+  ) {
+    const flow = await start(query, agent);
+    const payload = Object.fromEntries(
+      Object.entries({
+        iss: 'https://accounts.google.com',
+        aud: CLIENT_ID,
+        sub: `sub-${randomUUID()}`,
+        email: email(),
+        email_verified: true,
+        name: 'Awa Diop',
+        nonce: flow.params['nonce'],
+        ...claims,
+      }).filter(([, value]) => value !== undefined),
+    );
+    exchangeCode.mockResolvedValueOnce(await sign(payload));
+    const res = await flow.agent
+      .get('/api/auth/google/callback')
+      .query({ code: 'the-code', state: flow.params['state'], scope: 'openid email profile' });
+    return { ...flow, res, payload };
+  }
+
+  const expectFailure = (res: { status: number; headers: Record<string, unknown> }) => {
+    expect(res.status).toBe(302);
+    expect(res.headers['location']).toBe(FAILURE);
+    const cookies = cookiesOf(res);
+    expect(isCleared(cookies['gr_oauth'])).toBe(true);
+    expect(cookies['gr_refresh']).toBeUndefined();
+    expect(cookies['gr_si']).toBeUndefined();
+  };
+
+  const userByEmail = (address: string) =>
+    db.prisma.user.findUnique({
+      where: { email: address },
+      omit: { passwordHash: false },
+      include: { oauthAccounts: true },
+    });
+
+  describe('GET /api/auth/google/start', () => {
+    it('sends the browser to Google with PKCE, state and nonce in a short-lived cookie', async () => {
+      const { res, location, params } = await start('?next=%2Fexams');
+
+      expect(location.origin + location.pathname).toBe(
+        'https://accounts.google.com/o/oauth2/v2/auth',
+      );
+      expect(params).toMatchObject({
+        client_id: CLIENT_ID,
+        redirect_uri: 'http://localhost:3000/api/auth/google/callback',
+        response_type: 'code',
+        scope: 'openid email profile',
+        code_challenge_method: 'S256',
+        state: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        nonce: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        code_challenge: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+      });
+      expect(res.headers['cache-control']).toBe('no-store');
+
+      const cookie = cookiesOf(res)['gr_oauth'];
+      expect(cookie?.attributes).toMatchObject({
+        httponly: true,
+        samesite: 'Lax',
+        path: '/api/auth/google',
+        'max-age': '600',
+      });
+      // The verifier stays in the cookie; only its hash goes to Google.
+      const stored = JSON.parse(Buffer.from(cookie!.value, 'base64url').toString()) as Record<
+        string,
+        unknown
+      >;
+      expect(stored).toMatchObject({ state: params['state'], next: '/exams', keep: false });
+      expect(String(res.headers['location'])).not.toContain(String(stored['verifier']));
+    });
+
+    it.each([
+      ['another site', '?next=%2F%2Fevil.example'],
+      ['an absolute URL', '?next=https%3A%2F%2Fevil.example'],
+      ['no next at all', ''],
+    ])('lands on the dashboard for %s', async (_label, query) => {
+      const { res } = await googleSignIn({}, { query });
+      expect(res.headers['location']).toBe('/dashboard');
+    });
+
+    it('refuses a malformed start without leaving for Google', async () => {
+      const res = await t.http().get('/api/auth/google/start?keep=yes').expect(302);
+      expect(res.headers['location']).toBe(FAILURE);
+      expect(cookiesOf(res)['gr_oauth']).toBeUndefined();
+    });
+
+    it('fails cleanly when Google is not configured', async () => {
+      const bare = await createTestApp(db);
+      try {
+        const res = await bare.http().get('/api/auth/google/start').expect(302);
+        expect(res.headers['location']).toBe(FAILURE);
+        expect(cookiesOf(res)['gr_oauth']).toBeUndefined();
+      } finally {
+        await bare.close();
+      }
+    });
+  });
+
+  describe('GET /api/auth/google/callback', () => {
+    it('creates a verified teacher, signs them in and returns to next', async () => {
+      const { res, agent, payload } = await googleSignIn(
+        {},
+        { query: '?next=%2Fexams%3Ftab%3Dpast' },
+      );
+
+      expect(res.status).toBe(302);
+      expect(res.headers['location']).toBe('/exams?tab=past');
+      expect(exchangeCode).toHaveBeenCalledWith('the-code', expect.stringMatching(/^.{43}$/));
+
+      const cookies = cookiesOf(res);
+      expect(isCleared(cookies['gr_oauth'])).toBe(true);
+      expect(cookies['gr_refresh']?.attributes).toMatchObject({
+        httponly: true,
+        path: '/api/auth',
+      });
+      // No "Keep me signed in": a browser-session cookie.
+      expect(cookies['gr_refresh']?.attributes['max-age']).toBeUndefined();
+      expect(cookies['gr_si']?.value).toBe('1');
+
+      const user = await userByEmail(String(payload['email']));
+      expect(user).toMatchObject({ name: 'Awa Diop', passwordHash: null });
+      expect(user?.emailVerifiedAt).toBeInstanceOf(Date);
+      expect(user?.lastLoginAt).toBeInstanceOf(Date);
+      expect(user?.oauthAccounts).toEqual([
+        expect.objectContaining({ provider: 'google', providerUserId: payload['sub'] }),
+      ]);
+
+      // The page then loads its session from the refresh cookie.
+      const refreshed = await agent.post('/api/auth/refresh').expect(200);
+      expect(refreshed.body.user).toMatchObject({
+        email: payload['email'],
+        emailVerified: true,
+        hasPassword: false,
+        googleLinked: true,
+      });
+    });
+
+    it('keeps the teacher signed in for 30 days when they asked to', async () => {
+      const { res } = await googleSignIn({}, { query: '?keep=1' });
+      expect(cookiesOf(res)['gr_refresh']?.attributes['max-age']).toBe(String(THIRTY_DAYS_SEC));
+      expect(cookiesOf(res)['gr_si']?.attributes['max-age']).toBe(String(THIRTY_DAYS_SEC));
+    });
+
+    it('signs a returning teacher in to the same account, even after an email change', async () => {
+      const sub = `sub-${randomUUID()}`;
+      const first = await googleSignIn({ sub });
+      const firstUser = await userByEmail(String(first.payload['email']));
+
+      const changed = email();
+      const again = await googleSignIn({ sub, email: changed });
+      expect(again.res.headers['location']).toBe('/dashboard');
+      const account = await db.prisma.oauthAccount.findMany({ where: { providerUserId: sub } });
+      expect(account).toEqual([expect.objectContaining({ userId: firstUser?.id, email: changed })]);
+      expect(await db.prisma.user.count({ where: { email: changed } })).toBe(0);
+    });
+
+    it('links a verified account with the same email and keeps its password', async () => {
+      const address = email();
+      const teacher = await createTeacher(db.prisma, {
+        email: address,
+        emailVerifiedAt: new Date('2026-01-01'),
+        passwordHash: 'argon2-hash',
+        sessionVersion: 3,
+      });
+
+      const { res } = await googleSignIn({ email: address.toUpperCase() });
+      expect(res.headers['location']).toBe('/dashboard');
+
+      const user = await userByEmail(address);
+      expect(user).toMatchObject({
+        id: teacher.id,
+        passwordHash: 'argon2-hash',
+        sessionVersion: 3,
+        emailVerifiedAt: new Date('2026-01-01'),
+      });
+      expect(user?.oauthAccounts).toHaveLength(1);
+    });
+
+    it('takes over an unverified account: verified, password gone, old sessions ended', async () => {
+      const address = email();
+      const squatter = t.http();
+      await squatter
+        .post('/api/auth/signup')
+        .send({ name: 'Someone Else', email: address, password: PASSWORD, acceptTerms: true })
+        .expect(201);
+      const before = await userByEmail(address);
+      expect(before?.emailVerifiedAt).toBeNull();
+
+      const { res } = await googleSignIn({ email: address });
+      expect(res.headers['location']).toBe('/dashboard');
+
+      const after = await userByEmail(address);
+      expect(after).toMatchObject({ id: before?.id, passwordHash: null });
+      expect(after?.emailVerifiedAt).toBeInstanceOf(Date);
+      expect(after?.sessionVersion).toBe((before?.sessionVersion ?? 0) + 1);
+      expect(after?.oauthAccounts).toHaveLength(1);
+      expect(await db.prisma.emailCode.count({ where: { userId: after!.id } })).toBe(0);
+
+      // The squatter's session and password no longer work.
+      await squatter.post('/api/auth/refresh').expect(401);
+      await t
+        .http()
+        .post('/api/auth/signin')
+        .send({ email: address, password: PASSWORD, keepSignedIn: false })
+        .expect(401);
+    });
+
+    it('refuses an account with the same email linked to another Google account', async () => {
+      const address = email();
+      await googleSignIn({ email: address });
+      const { res } = await googleSignIn({ email: address });
+      expectFailure(res);
+    });
+
+    it('refuses a deleted account', async () => {
+      const address = email();
+      await createTeacher(db.prisma, { email: address, deletedAt: new Date() });
+      expectFailure((await googleSignIn({ email: address })).res);
+    });
+
+    it.each([
+      ['an unverified Google email', { email_verified: false }],
+      ['a token for another app', { aud: 'another-client' }],
+      ['a token from another issuer', { iss: 'https://evil.example' }],
+      ['a token for another sign-in', { nonce: 'x'.repeat(43) }],
+    ])('refuses %s', async (_label, claims) => {
+      expectFailure((await googleSignIn(claims)).res);
+    });
+
+    it('refuses a state that does not match the cookie, and logs only the reason', async () => {
+      const { agent } = await start();
+      const res = await agent
+        .get('/api/auth/google/callback')
+        .query({ code: 'secret-code-123', state: 's'.repeat(43) });
+      expectFailure(res);
+      expect(exchangeCode).not.toHaveBeenCalled();
+
+      const line = t.logs().find((entry) => entry['reason'] === 'state_mismatch');
+      expect(line).toMatchObject({ msg: 'Google sign-in failed' });
+      expect(JSON.stringify(t.logs())).not.toContain('secret-code-123');
+    });
+
+    it('refuses a callback without the cookie (another browser)', async () => {
+      const { params } = await start();
+      const res = await t
+        .http()
+        .get('/api/auth/google/callback')
+        .query({ code: 'the-code', state: params['state'] });
+      expectFailure(res);
+      expect(exchangeCode).not.toHaveBeenCalled();
+    });
+
+    it('works only once: the cookie is cleared after the first callback', async () => {
+      const { agent, params } = await googleSignIn();
+      const replay = await agent
+        .get('/api/auth/google/callback')
+        .query({ code: 'the-code', state: params['state'] });
+      expectFailure(replay);
+    });
+
+    it('returns to sign-in when the teacher cancels on Google', async () => {
+      const { agent } = await start();
+      expectFailure(await agent.get('/api/auth/google/callback?error=access_denied'));
+    });
+
+    it('returns to sign-in when Google refuses the code', async () => {
+      const { agent, params } = await start();
+      exchangeCode.mockRejectedValueOnce(new GoogleSignInError('token_endpoint_400'));
+      const res = await agent
+        .get('/api/auth/google/callback')
+        .query({ code: 'the-code', state: params['state'] });
+      expectFailure(res);
+    });
+
+    it('returns to sign-in for a malformed callback', async () => {
+      const { agent } = await start();
+      expectFailure(await agent.get('/api/auth/google/callback?code=a&code=b&state=x'));
+    });
+  });
+});

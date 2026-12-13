@@ -62,7 +62,7 @@ export class AuthService {
         // Sign-up has no "Keep me signed in": a session family.
         const refreshToken = await this.refreshTokens.issue(tx, id, { persistent: false }, client);
         issued = await this.verification.issue(tx, id);
-        return this.session(await this.mustFind(id, tx), refreshToken);
+        return this.sessionFor(tx, id, refreshToken);
       });
     } catch (error) {
       // Two sign-ups with one email at the same moment.
@@ -104,7 +104,7 @@ export class AuthService {
         { persistent: input.keepSignedIn },
         client,
       );
-      return this.session(await this.mustFind(user.id, tx), refreshToken);
+      return this.sessionFor(tx, user.id, refreshToken);
     });
   }
 
@@ -164,7 +164,7 @@ export class AuthService {
       });
       await this.refreshTokens.revokeAll(tx, user.id);
       const refreshToken = await this.refreshTokens.issue(tx, user.id, { persistent }, client);
-      return this.session(await this.mustFind(user.id, tx), refreshToken);
+      return this.sessionFor(tx, user.id, refreshToken);
     });
   }
 
@@ -175,6 +175,11 @@ export class AuthService {
 
   resendVerification(userId: string): Promise<void> {
     return this.verification.resend(userId);
+  }
+
+  /** The session for a teacher just signed in inside `tx` (also used by Google sign-in). */
+  async sessionFor(tx: Tx, userId: string, refreshToken: IssuedRefreshToken): Promise<AuthSession> {
+    return this.session(await this.mustFind(userId, tx), refreshToken);
   }
 
   private session(user: ActiveUser, refreshToken: IssuedRefreshToken): AuthSession {

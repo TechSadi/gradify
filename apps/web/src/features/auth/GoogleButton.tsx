@@ -1,14 +1,43 @@
-/** Shown but disabled until Google sign-in is built (step 1.6). */
-export function GoogleButton({ label }: { label: 'Sign up with Google' | 'Continue with Google' }) {
+import { DEFAULT_NEXT_PATH } from '@gradify/shared';
+
+const START_PATH = '/api/auth/google/start';
+
+/**
+ * Where the Google button goes: the API's start route, which redirects to Google.
+ * `next` is checked again by the API (safeNextPath); `keep` is "Keep me signed in".
+ */
+export function googleStartHref({
+  next,
+  keep,
+}: { next?: string | undefined; keep?: boolean | undefined } = {}): string {
+  const params = new URLSearchParams();
+  if (next && next !== DEFAULT_NEXT_PATH) params.set('next', next);
+  if (keep) params.set('keep', '1');
+  const query = params.toString();
+  return query ? `${START_PATH}?${query}` : START_PATH;
+}
+
+/**
+ * A link styled as the mockup's button: it leaves the app for the API and Google, so it is a
+ * whole-page navigation, not a next/link.
+ */
+export function GoogleButton({
+  label,
+  next,
+  keepSignedIn,
+}: {
+  label: 'Sign up with Google' | 'Continue with Google';
+  next?: string;
+  keepSignedIn?: boolean;
+}) {
   return (
-    <button
-      type="button"
-      disabled
-      className="inline-flex h-[46px] w-full items-center justify-center gap-[9px] rounded-full border-[1.5px] border-input-border bg-card px-5 text-[15px] font-semibold text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+    <a
+      href={googleStartHref({ next, keep: keepSignedIn })}
+      className="inline-flex h-[46px] w-full items-center justify-center gap-[9px] rounded-full border-[1.5px] border-input-border bg-card px-5 text-[15px] font-semibold text-foreground transition-colors duration-150 hover:bg-surface"
     >
       <GoogleMark />
       {label}
-    </button>
+    </a>
   );
 }
 

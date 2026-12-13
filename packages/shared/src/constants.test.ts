@@ -38,6 +38,10 @@ describe('constants', () => {
       TEACHER_TOKEN_TYPE: 'teacher',
       REFRESH_COOKIE: 'gr_refresh',
       SIGNED_IN_COOKIE: 'gr_si',
+      GOOGLE_OAUTH_COOKIE: 'gr_oauth',
+      GOOGLE_OAUTH_TTL_MIN: 10,
+      GOOGLE_SIGN_IN_ERROR: 'google',
+      GOOGLE_START_RATE_LIMIT: { max: 20, windowMs: 60_000 },
       SESSION_REFRESH_TTL_HOURS: 12,
     });
   });

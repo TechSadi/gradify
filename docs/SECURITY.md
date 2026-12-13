@@ -46,7 +46,7 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 | Access token kept in memory only on the web (never localStorage) | `apps/web/src/lib/auth/` |
 | Refresh token: 32 random bytes, stored as SHA-256, rotated on every use, reuse revokes the family, 30 days persistent / 12 h otherwise | `modules/auth/refresh.ts` |
 | Password reset: 32-byte token in the URL **fragment** (`#token=`, never sent to servers or logged; the page removes it from the address bar once read), stored hashed, 30 min, single use, only the newest link works; on reset all sessions end | `modules/auth/reset.ts`, `apps/web/src/features/auth/ResetPasswordScreen.tsx` |
-| Google: authorization code + PKCE + `state`; ID token checked for `iss`, `aud`, `exp`, `email_verified`; links only to a matching **verified** email | `modules/auth/google/` |
+| Google: authorization code + PKCE (S256) + `state` + `nonce`, kept in a one-use HttpOnly cookie (10 min); ID token checked for RS256 signature, `iss`, `aud`, `exp`, `nonce`, `email_verified`; matches by Google `sub` first, then by the email Google verified. An account with that email that was never verified loses its password and every session when Google links it (pre-registration takeover). Failures redirect to `/signin?error=google` and log only a reason, never the code or token | `modules/auth/google/` |
 | Sign out of all devices; session ends on password change/reset and account deletion | `users.sessionVersion` |
 | Optional TOTP 2FA for teachers | Milestone 7 if time allows (SPEC › Open questions) |
 
@@ -125,6 +125,7 @@ REST limits use a sliding window keyed by IP (`req.ip`, from `TRUST_PROXY_HOPS`)
 | Global per IP (everything but `/api/health`, in memory) | 300 / min |
 | `POST /api/auth/signup` | 5 / hour / IP |
 | `POST /api/auth/signin` | 10 / min / IP, plus account lockout (5 failures / 15 min) |
+| `GET /api/auth/google/start` | 20 / min / IP (the callback needs the cookie start sets, so this bounds it too) |
 | `POST /api/auth/password/forgot` | 5 / hour / IP, 3 / hour / email (counted for every email, with or without an account, in `PasswordResetService`) |
 | `POST /api/auth/verify-email[/resend]` | 10 / 15 min / account, both together (counted in `EmailVerificationService`, since the guard runs before sign-in is known); resend 60 s cooldown |
 | `POST /api/student/join`, code lookup | 10 / min and 50 / hour / IP; global wrong-code anomaly → Turnstile |

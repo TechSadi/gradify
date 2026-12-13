@@ -301,7 +301,8 @@ shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these h
 - Password strength hint (sign-up, `zxcvbn-ts`, loaded on the first keystroke): four 4 px bars and one 12 px line. Score 0–1: one `--danger` bar, "Weak. Try a longer password or a few unrelated words."; 2: two `--success` bars, "Good. Add a symbol to make it stronger." (or "Good. A few more characters make it stronger." when it has a symbol); 3: three bars, "Strong."; 4: four bars, "Very strong.". The API still enforces the rules.
 - The terms checkbox starts **unticked** (the mockup shows it ticked): consent has to be given. Its error is "Accept the terms to continue.".
 - Wrong credentials, locked out, rate limited and network errors show in a `--danger-soft` alert above the fields, which takes focus. Locked out adds **Reset your password**. A taken email shows under the email field with **Sign in instead**.
-- The Google button is shown but disabled until Google sign-in is built (step 1.6).
+- The Google button is a link (`/api/auth/google/start`) styled as the mockup's button: it leaves the app for Google. On sign-in it carries `next` and the "Keep me signed in" choice.
+- A failed Google sign-in returns to `/signin?error=google`, which shows "We couldn’t sign you in with Google. Try again or use your email and password." in the same alert (not in the mockups).
 - Teacher shell: the avatar in the phone top bar and the avatar/name block at the bottom of the sidebar open an account menu with the name, the email and **Sign out**.
 
 ### 4.6 Student screens

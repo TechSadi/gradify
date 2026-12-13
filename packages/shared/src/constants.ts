@@ -40,6 +40,12 @@ export const SIGNED_IN_COOKIE = 'gr_si';
 export const SESSION_REFRESH_TTL_HOURS = 12;
 /** 5 failed sign-ins per account within 15 min lock the account for 15 min. */
 export const SIGN_IN_LOCKOUT = { maxFailures: 5, windowMs: 15 * 60_000, lockMs: 15 * 60_000 };
+/** HttpOnly cookie holding the Google sign-in's state, PKCE verifier, nonce and next page. */
+export const GOOGLE_OAUTH_COOKIE = 'gr_oauth';
+/** How long a Google sign-in may take between leaving and coming back. */
+export const GOOGLE_OAUTH_TTL_MIN = 10;
+/** `/signin?error=google`: a Google sign-in that did not work. */
+export const GOOGLE_SIGN_IN_ERROR = 'google';
 
 // Exams and questions
 export const MIN_MCQ_OPTIONS = 2;
@@ -79,6 +85,8 @@ export const GLOBAL_IP_RATE_LIMIT: RateLimit = { max: 300, windowMs: 60_000 };
 export const SIGN_UP_RATE_LIMIT: RateLimit = { max: 5, windowMs: 3_600_000 };
 export const SIGN_IN_RATE_LIMIT: RateLimit = { max: 10, windowMs: 60_000 };
 export const FORGOT_PASSWORD_RATE_LIMIT: RateLimit = { max: 5, windowMs: 3_600_000 };
+/** Also bounds the callback, which needs the cookie that start sets. */
+export const GOOGLE_START_RATE_LIMIT: RateLimit = { max: 20, windowMs: 60_000 };
 
 // REST, per teacher account
 /** verify-email and verify-email/resend together. */

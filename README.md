@@ -63,6 +63,22 @@ app reaches it. Colours and components are at <http://localhost:3000/dev/design-
 > **Setup in progress.** Every page opens, but only shows a placeholder. The demo teacher has no
 > password yet, so it can't be used to sign in.
 
+### Sign in with Google (optional)
+
+Without a Google client, the Google buttons come straight back to sign-in with an error. To try
+it with your own Google account:
+
+1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), create an
+   **OAuth client ID** of type **Web application** (set up the consent screen first if asked, with
+   yourself as a test user).
+2. Add `http://localhost:3000` under **Authorized JavaScript origins** and
+   `http://localhost:3000/api/auth/google/callback` under **Authorized redirect URIs**. The callback
+   goes through the web app, so its cookies stay first-party.
+3. Put the client ID and secret in `apps/api/.env` as `GOOGLE_CLIENT_ID` and
+   `GOOGLE_CLIENT_SECRET`, then restart `pnpm dev`.
+
+In production the redirect URI is `APP_URL/api/auth/google/callback`.
+
 ### Import worker (Python)
 
 The worker that reads PDF and Word exams has its own Python environment. Create it once, in
