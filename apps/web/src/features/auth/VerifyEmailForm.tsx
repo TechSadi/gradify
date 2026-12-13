@@ -8,8 +8,9 @@ import {
   verifyEmailSchema,
 } from '@gradify/shared';
 import { Mail } from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useRef, useState } from 'react';
 import { AUTH_DESCRIPTION, AUTH_TITLE } from '@/components/layout/AuthSplit';
+import { useCountdown } from '@/hooks/useCountdown';
 import { api, ApiError } from '@/lib/api';
 import { FormFooter, SubmitButton, TEXT_LINK } from './AuthFormParts';
 import { CodeInput, type CodeInputHandle, emptyCode } from './CodeInput';
@@ -107,18 +108,9 @@ export function VerifyEmailForm({ email, onVerified, onChangeEmail }: VerifyEmai
  */
 function ResendCode() {
   // A code was just sent: on sign-up, or by the resend that brought the teacher back here.
-  const [availableAt, setAvailableAt] = useState(() => Date.now() + COOLDOWN_MS);
-  const [now, setNow] = useState(() => Date.now());
+  const { left, label, restart } = useCountdown(COOLDOWN_MS);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState('');
-  const left = Math.max(0, Math.ceil((availableAt - now) / 1000));
-
-  useEffect(() => {
-    if (left === 0) return;
-    // Ticks only while counting down; nothing runs once resend is available.
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [left]);
 
   const resend = async () => {
     setSending(true);
@@ -138,18 +130,10 @@ function ResendCode() {
     }
   };
 
-  const restart = (ms: number) => {
-    const at = Date.now();
-    setNow(at);
-    setAvailableAt(at + ms);
-  };
-
   return (
     <>
       {left > 0 ? (
-        <span className="font-bold text-muted-foreground">
-          Resend code in {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
-        </span>
+        <span className="font-bold text-muted-foreground">Resend code in {label}</span>
       ) : (
         <button
           type="button"

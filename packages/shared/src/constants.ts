@@ -24,6 +24,10 @@ export const EMAIL_CODE_MAX_ATTEMPTS = 5;
 export const EMAIL_CODE_RESEND_COOLDOWN_SEC = 60;
 /** 32 random bytes in base64url. */
 export const RESET_TOKEN_LENGTH = 43;
+/** How long a password reset link works. */
+export const PASSWORD_RESET_TTL_MIN = 30;
+/** The "resend" countdown on Check your inbox. The API's per-email limit is what enforces. */
+export const PASSWORD_RESET_RESEND_COOLDOWN_SEC = 60;
 
 // Teacher sessions
 /** The `typ` claim of a teacher access token. */
@@ -74,10 +78,14 @@ export interface RateLimit {
 export const GLOBAL_IP_RATE_LIMIT: RateLimit = { max: 300, windowMs: 60_000 };
 export const SIGN_UP_RATE_LIMIT: RateLimit = { max: 5, windowMs: 3_600_000 };
 export const SIGN_IN_RATE_LIMIT: RateLimit = { max: 10, windowMs: 60_000 };
+export const FORGOT_PASSWORD_RATE_LIMIT: RateLimit = { max: 5, windowMs: 3_600_000 };
 
 // REST, per teacher account
 /** verify-email and verify-email/resend together. */
 export const VERIFY_EMAIL_RATE_LIMIT: RateLimit = { max: 10, windowMs: 15 * 60_000 };
+
+// REST, per email address (whether or not it has an account)
+export const FORGOT_PASSWORD_EMAIL_RATE_LIMIT: RateLimit = { max: 3, windowMs: 3_600_000 };
 
 // Per identity (teacher or participant), across all of their sockets
 export const ANSWER_SAVE_RATE_LIMIT: RateLimit = { max: 20, windowMs: 5_000 };

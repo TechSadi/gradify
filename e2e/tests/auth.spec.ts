@@ -134,6 +134,52 @@ test('a wrong code shows an error and keeps the teacher on the verify screen', a
   await expect(page).toHaveURL('/exams/new');
 });
 
+test('an unverified teacher who signs in lands on the verify screen', async ({
+  page,
+}, testInfo) => {
+  test.skip(!isPhoneProject(testInfo), 'one sign-up is enough (5 per hour per IP)');
+  test.slow();
+  const email = uniqueEmail('unverified');
+  const password = 'a long passphrase for e2e';
+  const signUp = await page.request.post('/api/auth/signup', {
+    data: { name: 'Fatou Ba', email, password, acceptTerms: true },
+  });
+  expect(signUp.status(), await signUp.text()).toBe(201);
+
+  // Signed out, from each way a teacher reaches the sign-in page.
+  for (const start of ['/signin', '/dashboard', '/verify-email']) {
+    await test.step(`from ${start}`, async () => {
+      await page.context().clearCookies();
+      await page.goto(start);
+      await expect(page).toHaveURL(/^[^?]*\/signin(\?|$)/);
+      await openForm(page, '', 'Sign in');
+      await page.getByLabel('Email').fill(email);
+      await page.getByLabel('Password', { exact: true }).fill(password);
+      await page.getByRole('button', { name: 'Sign in' }).click();
+
+      await expect(page).toHaveURL('/verify-email');
+      await expect(page.getByText(`We sent a 6-digit code to ${email}.`)).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Verify email' })).toBeEnabled();
+      await expectNoSidewaysScroll(page);
+    });
+  }
+
+  // In the same tab, with no page load: "Change it", then back to sign in from sign-up.
+  await test.step('after "Change it", in the same tab', async () => {
+    await page.getByRole('button', { name: 'Change it' }).click();
+    await expect(page).toHaveURL('/signup');
+    await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+    await expect(page).toHaveURL('/signin');
+    await openForm(page, '', 'Sign in');
+    await page.getByLabel('Email').fill(email);
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+
+    await expect(page).toHaveURL('/verify-email');
+    await expect(page.getByText(`We sent a 6-digit code to ${email}.`)).toBeVisible();
+  });
+});
+
 test('the verify screen needs a signed-in teacher', async ({ page }) => {
   await page.goto('/verify-email');
   await expect(page).toHaveURL('/signin?next=%2Fverify-email');

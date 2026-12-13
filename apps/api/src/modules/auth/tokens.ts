@@ -6,7 +6,7 @@ import { AppError } from '../../common/errors/appError';
 import { ENV, type Env } from '../../config/env';
 
 const ALGORITHM = 'HS256';
-const REFRESH_TOKEN_BYTES = 32;
+const SECRET_TOKEN_BYTES = 32;
 
 export interface AccessClaims {
   userId: string;
@@ -49,10 +49,17 @@ export class TokensService {
     return { userId: payload.sub, sessionVersion: payload['sv'] as number };
   }
 
-  /** 32 random bytes for the cookie, and the SHA-256 that is all the database keeps. */
-  newRefreshToken(): { raw: string; hash: string } {
-    const raw = randomBytes(REFRESH_TOKEN_BYTES).toString('base64url');
+  /**
+   * 32 random bytes in base64url (43 characters) for a refresh cookie or a reset link, and the
+   * SHA-256 that is all the database keeps.
+   */
+  newSecretToken(): { raw: string; hash: string } {
+    const raw = randomBytes(SECRET_TOKEN_BYTES).toString('base64url');
     return { raw, hash: this.hashToken(raw) };
+  }
+
+  newRefreshToken(): { raw: string; hash: string } {
+    return this.newSecretToken();
   }
 
   hashToken(raw: string): string {

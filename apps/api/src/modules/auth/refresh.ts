@@ -135,6 +135,16 @@ export class RefreshTokenService {
     });
   }
 
+  /** Whether this browser's token (if it is the teacher's own) was "Keep me signed in". */
+  async isPersistent(raw: string | undefined, userId: string): Promise<boolean> {
+    if (!raw || !RAW_TOKEN.test(raw)) return false;
+    const token = await this.prisma.refreshToken.findUnique({
+      where: { tokenHash: this.tokens.hashToken(raw) },
+      select: { userId: true, persistent: true },
+    });
+    return token?.userId === userId && token.persistent;
+  }
+
   async revokeAll(tx: Tx, userId: string): Promise<void> {
     await tx.refreshToken.deleteMany({ where: { userId } });
   }

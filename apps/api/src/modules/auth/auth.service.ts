@@ -1,4 +1,4 @@
-import type { SignInInput, SignUpInput, UserDTO } from '@gradify/shared';
+import type { ChangePasswordInput, SignInInput, SignUpInput, UserDTO } from '@gradify/shared';
 import { Injectable } from '@nestjs/common';
 import { AppError } from '../../common/errors/appError';
 import { Prisma } from '../../generated/prisma/client';
@@ -124,6 +124,47 @@ export class AuthService {
     await this.prisma.transaction(async (tx) => {
       await tx.user.update({ where: { id: userId }, data: { sessionVersion: { increment: 1 } } });
       await this.refreshTokens.revokeAll(tx, userId);
+    });
+  }
+
+  /**
+   * Signs out every other device: bumps the session version and replaces all refresh tokens
+   * with one new session for this browser, keeping its "Keep me signed in". Wrong current
+   * passwords count towards the sign-in lockout.
+   */
+  async changePassword(
+    userId: string,
+    input: ChangePasswordInput,
+    currentRefresh: string | undefined,
+    client: ClientInfo,
+  ): Promise<AuthSession> {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, deletedAt: null },
+      select: { id: true, email: true, passwordHash: true },
+    });
+    if (!user) throw new AppError('UNAUTHENTICATED');
+    await this.lockout.assertNotLocked(user.email);
+
+    const valid = user.passwordHash
+      ? await this.passwords.verify(user.passwordHash, input.currentPassword)
+      : await this.passwords.verifyDummy(input.currentPassword);
+    if (!valid) {
+      await this.lockout.recordFailure(user.email);
+      throw new AppError('INVALID_CREDENTIALS');
+    }
+    await this.lockout.clear(user.email);
+    this.breached.assertNotBreached(input.newPassword, 'newPassword');
+
+    const persistent = await this.refreshTokens.isPersistent(currentRefresh, user.id);
+    const passwordHash = await this.passwords.hash(input.newPassword);
+    return this.prisma.transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: { passwordHash, sessionVersion: { increment: 1 } },
+      });
+      await this.refreshTokens.revokeAll(tx, user.id);
+      const refreshToken = await this.refreshTokens.issue(tx, user.id, { persistent }, client);
+      return this.session(await this.mustFind(user.id, tx), refreshToken);
     });
   }
 

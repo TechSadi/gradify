@@ -95,6 +95,18 @@ describe('SignInForm', () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/exams/abc/edit'));
   });
 
+  it('sends an unverified teacher straight to the verify screen, not to the next page', async () => {
+    search.value = 'next=%2Fsessions';
+    const unverified = { ...USER, emailVerified: false };
+    fetchMock.mockResolvedValue(jsonResponse(200, { accessToken: 'tok', user: unverified }));
+    render(<SignInForm />);
+    await fillAndSubmit();
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/verify-email'));
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(getSession()).toEqual({ accessToken: 'tok', user: unverified });
+  });
+
   it('ignores a next page on another site', async () => {
     search.value = 'next=%2F%2Fevil.example';
     fetchMock.mockResolvedValue(jsonResponse(200, { accessToken: 'tok', user: USER }));

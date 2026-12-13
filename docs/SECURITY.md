@@ -41,11 +41,11 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 | Password length 10–128, checked against a bundled top-100k breached list, no composition rules, paste allowed | `packages/shared/src/schemas/auth.ts`, `modules/auth/breached.ts` |
 | Email verification (6-digit code from `crypto.randomInt`, stored as an HMAC-SHA256 keyed from `JWT_SECRET`, compared in constant time, 15 min, 5 tries counted atomically, 60 s resend cooldown) before any exam action (`VerifiedEmailGuard`) | `modules/auth/verify.ts` |
 | Same error for unknown email, wrong password and Google-only accounts (`INVALID_CREDENTIALS`); forgot-password always 204 | `modules/auth/auth.service.ts` |
-| Account lockout: 5 failed sign-ins per account per 15 min → 15 min lock; per-IP limits on top (see Rate limits) | `modules/auth/lockout.ts` (Redis) |
+| Account lockout: 5 failed sign-ins (or wrong current passwords on password change) per account per 15 min → 15 min lock, ended early by a password reset; per-IP limits on top (see Rate limits) | `modules/auth/lockout.ts` (Redis) |
 | Access JWT: HS256 only (algorithm pinned), 15 min, `typ` claim separates teacher and student tokens, `sv` claim checked against `users.sessionVersion` | `modules/auth/tokens.ts`, `realtime/socketAuth.ts` |
 | Access token kept in memory only on the web (never localStorage) | `apps/web/src/lib/auth/` |
 | Refresh token: 32 random bytes, stored as SHA-256, rotated on every use, reuse revokes the family, 30 days persistent / 12 h otherwise | `modules/auth/refresh.ts` |
-| Password reset: 32-byte token in the URL **fragment** (`#token=`, never sent to servers or logged), stored hashed, 30 min, single use; on reset all sessions end | `modules/auth/reset.ts` |
+| Password reset: 32-byte token in the URL **fragment** (`#token=`, never sent to servers or logged; the page removes it from the address bar once read), stored hashed, 30 min, single use, only the newest link works; on reset all sessions end | `modules/auth/reset.ts`, `apps/web/src/features/auth/ResetPasswordScreen.tsx` |
 | Google: authorization code + PKCE + `state`; ID token checked for `iss`, `aud`, `exp`, `email_verified`; links only to a matching **verified** email | `modules/auth/google/` |
 | Sign out of all devices; session ends on password change/reset and account deletion | `users.sessionVersion` |
 | Optional TOTP 2FA for teachers | Milestone 7 if time allows (SPEC › Open questions) |
@@ -125,7 +125,7 @@ REST limits use a sliding window keyed by IP (`req.ip`, from `TRUST_PROXY_HOPS`)
 | Global per IP (everything but `/api/health`, in memory) | 300 / min |
 | `POST /api/auth/signup` | 5 / hour / IP |
 | `POST /api/auth/signin` | 10 / min / IP, plus account lockout (5 failures / 15 min) |
-| `POST /api/auth/password/forgot` | 5 / hour / IP, 3 / hour / email |
+| `POST /api/auth/password/forgot` | 5 / hour / IP, 3 / hour / email (counted for every email, with or without an account, in `PasswordResetService`) |
 | `POST /api/auth/verify-email[/resend]` | 10 / 15 min / account, both together (counted in `EmailVerificationService`, since the guard runs before sign-in is known); resend 60 s cooldown |
 | `POST /api/student/join`, code lookup | 10 / min and 50 / hour / IP; global wrong-code anomaly → Turnstile |
 | `POST /api/student/attempt/submit` | 10 / min / participant (idempotent anyway) |

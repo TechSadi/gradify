@@ -37,6 +37,11 @@ export class LockoutService {
   async clear(email: string): Promise<void> {
     await this.store.del(failuresKey(email));
   }
+
+  /** Ends a lock early: after a password reset, which proves the teacher owns the email. */
+  async unlock(email: string): Promise<void> {
+    await this.store.del(lockKey(email));
+  }
 }
 
 const failuresKey = (email: string) => rateLimitKey('signin-failures', email);

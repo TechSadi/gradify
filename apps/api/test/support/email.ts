@@ -34,3 +34,10 @@ export function codeIn(email: OutgoingEmail): string {
   if (!match?.[1]) throw new Error('No code in the email');
   return match[1];
 }
+
+/** The token in a password reset email's link (`/reset-password#token=…`). */
+export function resetTokenIn(email: OutgoingEmail): string {
+  const match = /\/reset-password#token=([A-Za-z0-9_-]{43})\b/.exec(email.text);
+  if (!match?.[1]) throw new Error('No reset link in the email');
+  return match[1];
+}

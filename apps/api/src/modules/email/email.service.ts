@@ -7,6 +7,7 @@ import {
   type EmailTransport,
   type OutgoingEmail,
 } from './email.transport';
+import { renderResetPassword } from './templates/reset-password';
 import { renderVerifyEmail } from './templates/verify-email';
 
 /** Waits before each retry: 3 retries after the first try. */
@@ -27,7 +28,7 @@ interface EmailMeta {
 export class EmailService {
   constructor(
     @Inject(EMAIL_TRANSPORT) private readonly transport: EmailTransport,
-    @Inject(ENV) private readonly env: Pick<Env, 'APP_NAME' | 'EMAIL_FROM'>,
+    @Inject(ENV) private readonly env: Pick<Env, 'APP_NAME' | 'APP_URL' | 'EMAIL_FROM'>,
     private readonly logger: PinoLogger,
     @Optional()
     @Inject(EMAIL_RETRY_DELAYS_MS)
@@ -40,6 +41,18 @@ export class EmailService {
     const meta = { template: 'verify-email', userId: input.userId };
     try {
       const rendered = renderVerifyEmail({ appName: this.env.APP_NAME, code: input.code });
+      await this.deliver({ from: this.env.EMAIL_FROM, to: input.to, ...rendered }, meta);
+    } catch (error) {
+      this.logFailure(error, meta, 0);
+    }
+  }
+
+  /** The token goes in the link's URL fragment, never in a query string. */
+  async sendPasswordReset(input: { to: string; userId: string; token: string }): Promise<void> {
+    const meta = { template: 'reset-password', userId: input.userId };
+    try {
+      const resetUrl = new URL(`/reset-password#token=${input.token}`, this.env.APP_URL).href;
+      const rendered = renderResetPassword({ appName: this.env.APP_NAME, resetUrl });
       await this.deliver({ from: this.env.EMAIL_FROM, to: input.to, ...rendered }, meta);
     } catch (error) {
       this.logFailure(error, meta, 0);

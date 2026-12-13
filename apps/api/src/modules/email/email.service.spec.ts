@@ -2,8 +2,14 @@ import type { PinoLogger } from 'nestjs-pino';
 import { EmailService } from './email.service';
 import { EmailSendError, type EmailTransport, type OutgoingEmail } from './email.transport';
 
-const ENV = { APP_NAME: 'Test App', EMAIL_FROM: 'no-reply@example.com' };
+const ENV = {
+  APP_NAME: 'Test App',
+  APP_URL: 'https://app.example.com',
+  EMAIL_FROM: 'no-reply@example.com',
+};
 const MESSAGE = { to: 'a.ndiaye@example.edu', userId: 'user-1', code: '042917' };
+const RESET_TOKEN = 'A'.repeat(43);
+const RESET = { to: 'a.ndiaye@example.edu', userId: 'user-1', token: RESET_TOKEN };
 
 function fakeLogger() {
   return { setContext: jest.fn(), error: jest.fn(), warn: jest.fn() };
@@ -109,5 +115,31 @@ describe('EmailService', () => {
 
     expect(transport.calls).toBe(2);
     expect(sent).toHaveLength(1);
+  });
+
+  it('sends the reset email with a link to APP_URL, the token in the fragment', async () => {
+    const { transport, sent } = flakyTransport();
+
+    await service(transport).sendPasswordReset(RESET);
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      from: 'no-reply@example.com',
+      to: 'a.ndiaye@example.edu',
+      subject: 'Reset your Test App password',
+    });
+    expect(sent[0]!.text).toContain(`https://app.example.com/reset-password#token=${RESET_TOKEN}`);
+  });
+
+  it('never logs the reset token or the address', async () => {
+    const logger = fakeLogger();
+    const { transport } = flakyTransport(new EmailSendError('rejected', { retryable: false }));
+
+    await service(transport, logger).sendPasswordReset(RESET);
+
+    const logged = JSON.stringify(logger.error.mock.calls);
+    expect(logged).toContain('reset-password');
+    expect(logged).not.toContain(RESET_TOKEN);
+    expect(logged).not.toContain('a.ndiaye@example.edu');
   });
 });

@@ -51,7 +51,8 @@ export function SignInForm() {
         schema: authResponseSchema,
       });
       setSession(auth);
-      router.replace(safeNextPath(next));
+      // Unverified teachers can't open teacher pages yet: skip the detour through RequireTeacher.
+      router.replace(auth.user.emailVerified ? safeNextPath(next) : '/verify-email');
     } catch (error) {
       if (setFieldErrors(error, FIELDS, setError)) return;
       resetField('password');

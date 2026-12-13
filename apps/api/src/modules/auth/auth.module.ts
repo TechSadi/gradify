@@ -11,6 +11,7 @@ import { BreachedPasswords } from './breached';
 import { LockoutService } from './lockout';
 import { PasswordService } from './password';
 import { RefreshTokenService } from './refresh';
+import { PasswordResetService } from './reset';
 import { TokensService } from './tokens';
 import { EmailVerificationService } from './verify';
 
@@ -26,6 +27,7 @@ import { EmailVerificationService } from './verify';
     RefreshTokenService,
     TokensService,
     EmailVerificationService,
+    PasswordResetService,
     // Global guards, in this order: limit first, then who you are, then whether you're verified.
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
