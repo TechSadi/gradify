@@ -8,25 +8,22 @@ import { UsersModule } from '../users/users.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { BreachedPasswords } from './breached';
+import { CredentialsModule } from './credentials.module';
 import { GoogleClient, googleJwksProvider } from './google/google.client';
-import { GoogleAuthController } from './google/google.controller';
+import { GoogleAuthController, GoogleLinkController } from './google/google.controller';
 import { GoogleAuthService } from './google/google.service';
-import { LockoutService } from './lockout';
-import { PasswordService } from './password';
 import { RefreshTokenService } from './refresh';
 import { PasswordResetService } from './reset';
 import { TokensService } from './tokens';
 import { EmailVerificationService } from './verify';
 
 @Module({
-  imports: [EmailModule, UsersModule],
-  controllers: [AuthController, GoogleAuthController],
+  imports: [EmailModule, UsersModule, CredentialsModule],
+  controllers: [AuthController, GoogleAuthController, GoogleLinkController],
   providers: [
     AuthService,
     // The bundled list; the constructor argument is for tests.
     { provide: BreachedPasswords, useFactory: () => new BreachedPasswords() },
-    LockoutService,
-    PasswordService,
     RefreshTokenService,
     TokensService,
     EmailVerificationService,

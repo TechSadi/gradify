@@ -19,8 +19,9 @@ vi.mock('./useAuth', () => ({ useAuth: () => auth.value }));
 const base: AuthContextValue = {
   status: 'loading',
   user: null,
-  signedOutByUser: false,
+  signedOutTo: null,
   signOut: vi.fn(),
+  endSession: vi.fn(),
   retry: vi.fn(),
 };
 
@@ -67,9 +68,15 @@ describe('RequireTeacher', () => {
   });
 
   it('sends a teacher who just signed out to plain sign in', () => {
-    auth.value = { ...base, status: 'signedOut', signedOutByUser: true };
+    auth.value = { ...base, status: 'signedOut', signedOutTo: '/signin' };
     renderGuard();
     expect(replace).toHaveBeenCalledWith('/signin');
+  });
+
+  it('sends a teacher whose account was deleted to the page they were sent to', () => {
+    auth.value = { ...base, status: 'signedOut', signedOutTo: '/' };
+    renderGuard();
+    expect(replace).toHaveBeenCalledWith('/');
   });
 
   it('offers a retry when the server cannot be reached', async () => {

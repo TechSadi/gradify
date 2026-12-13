@@ -97,9 +97,12 @@ describe('Teacher auth', () => {
           school: 'UCAD',
           emailVerified: false,
           hasPassword: true,
+          passwordChangedAt: expect.any(String),
           googleLinked: false,
+          googleEmail: null,
         }),
       });
+      expect(Date.now() - Date.parse(res.body.user.passwordChangedAt)).toBeLessThan(60_000);
       expect(res.headers['cache-control']).toBe('no-store');
       expect(tokens.verifyAccess(res.body.accessToken).userId).toBe(res.body.user.id);
 

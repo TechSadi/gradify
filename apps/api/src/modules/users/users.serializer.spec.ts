@@ -15,7 +15,8 @@ const row: UserRow = {
   notifyImportFinished: false,
   notifyUsage80: true,
   hasPassword: true,
-  googleLinked: false,
+  passwordChangedAt: new Date('2026-09-01T10:00:00Z'),
+  googleEmail: null,
 };
 
 describe('toUserDTO', () => {
@@ -37,8 +38,21 @@ describe('toUserDTO', () => {
       notifyImportFinished: false,
       notifyUsage80: true,
       hasPassword: true,
+      passwordChangedAt: '2026-09-01T10:00:00.000Z',
       googleLinked: false,
+      googleEmail: null,
     });
+  });
+
+  it('reports a linked Google account by its address', () => {
+    const dto = toUserDTO({ ...row, googleEmail: 'aminata@gmail.com' });
+    expect(dto).toMatchObject({ googleLinked: true, googleEmail: 'aminata@gmail.com' });
+  });
+
+  it('has no password date without a password', () => {
+    expect(
+      toUserDTO({ ...row, hasPassword: false, passwordChangedAt: null }).passwordChangedAt,
+    ).toBe(null);
   });
 
   it('reports an unverified email', () => {

@@ -60,6 +60,12 @@ describe('session store', () => {
     clearSession();
     expect(hasSignedInHint()).toBe(false);
   });
+
+  it('forgets whose theme this browser applied, so the next sign-in applies theirs', () => {
+    localStorage.setItem('gr-theme-user', USER.id);
+    clearSession();
+    expect(localStorage.getItem('gr-theme-user')).toBeNull();
+  });
 });
 
 describe('refreshSession', () => {

@@ -6,6 +6,7 @@ import { PrismaService, type Tx } from '../../prisma/prisma.service';
 import { toUserDTO } from '../users/users.serializer';
 import { type ActiveUser, UsersService } from '../users/users.service';
 import { BreachedPasswords } from './breached';
+import { CredentialsService } from './credentials';
 import { LockoutService } from './lockout';
 import { PasswordService } from './password';
 import { type ClientInfo, type IssuedRefreshToken, RefreshTokenService } from './refresh';
@@ -30,6 +31,7 @@ export class AuthService {
     private readonly refreshTokens: RefreshTokenService,
     private readonly lockout: LockoutService,
     private readonly verification: EmailVerificationService,
+    private readonly credentials: CredentialsService,
   ) {}
 
   /**
@@ -55,6 +57,7 @@ export class AuthService {
             email: input.email,
             school: input.school ?? null,
             passwordHash,
+            passwordChangedAt: new Date(),
             lastLoginAt: new Date(),
           },
           select: { id: true },
@@ -143,16 +146,7 @@ export class AuthService {
       select: { id: true, email: true, passwordHash: true },
     });
     if (!user) throw new AppError('UNAUTHENTICATED');
-    await this.lockout.assertNotLocked(user.email);
-
-    const valid = user.passwordHash
-      ? await this.passwords.verify(user.passwordHash, input.currentPassword)
-      : await this.passwords.verifyDummy(input.currentPassword);
-    if (!valid) {
-      await this.lockout.recordFailure(user.email);
-      throw new AppError('INVALID_CREDENTIALS');
-    }
-    await this.lockout.clear(user.email);
+    await this.credentials.assertPassword(user, input.currentPassword);
     this.breached.assertNotBreached(input.newPassword, 'newPassword');
 
     const persistent = await this.refreshTokens.isPersistent(currentRefresh, user.id);
@@ -160,7 +154,7 @@ export class AuthService {
     return this.prisma.transaction(async (tx) => {
       await tx.user.update({
         where: { id: user.id },
-        data: { passwordHash, sessionVersion: { increment: 1 } },
+        data: { passwordHash, passwordChangedAt: new Date(), sessionVersion: { increment: 1 } },
       });
       await this.refreshTokens.revokeAll(tx, user.id);
       const refreshToken = await this.refreshTokens.issue(tx, user.id, { persistent }, client);

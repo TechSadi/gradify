@@ -5,6 +5,9 @@ import {
   GoogleClient,
   GoogleSignInError,
 } from '../../src/modules/auth/google/google.client';
+import { encodeOAuthState, newOAuthState } from '../../src/modules/auth/google/oauthState';
+import { PasswordService } from '../../src/modules/auth/password';
+import { TokensService } from '../../src/modules/auth/tokens';
 import { cookiesOf, createTestApp, isCleared, type TestApp } from '../support/app';
 import { createTestDatabase, type TestDatabase } from '../support/database';
 import { createTeacher } from '../support/factories';
@@ -257,7 +260,7 @@ describe('Sign in with Google', () => {
       expect(res.headers['location']).toBe('/dashboard');
 
       const after = await userByEmail(address);
-      expect(after).toMatchObject({ id: before?.id, passwordHash: null });
+      expect(after).toMatchObject({ id: before?.id, passwordHash: null, passwordChangedAt: null });
       expect(after?.emailVerifiedAt).toBeInstanceOf(Date);
       expect(after?.sessionVersion).toBe((before?.sessionVersion ?? 0) + 1);
       expect(after?.oauthAccounts).toHaveLength(1);
@@ -342,6 +345,226 @@ describe('Sign in with Google', () => {
     it('returns to sign-in for a malformed callback', async () => {
       const { agent } = await start();
       expectFailure(await agent.get('/api/auth/google/callback?code=a&code=b&state=x'));
+    });
+  });
+  describe('Linking from Settings', () => {
+    const LINKED = '/settings?tab=profile&google=linked';
+    const TAKEN = '/settings?tab=profile&google=taken';
+    const FAILED = '/settings?tab=profile&google=error';
+    let passwordHash: string;
+
+    beforeAll(async () => {
+      passwordHash = await new PasswordService().hash(PASSWORD);
+    });
+
+    /** A verified teacher signed in on `agent`, which keeps the refresh cookie. */
+    async function signedIn({ password = true } = {}) {
+      const user = await createTeacher(db.prisma, {
+        email: email(),
+        emailVerifiedAt: new Date(),
+        passwordHash: password ? passwordHash : null,
+      });
+      const agent = t.http();
+      let accessToken: string;
+      if (password) {
+        const res = await agent
+          .post('/api/auth/signin')
+          .send({ email: user.email, password: PASSWORD, keepSignedIn: false })
+          .expect(200);
+        accessToken = res.body.accessToken as string;
+      } else {
+        accessToken = t.app.get(TokensService).signAccess(user);
+      }
+      return { user, agent, accessToken };
+    }
+
+    const startLink = async (agent: Agent, accessToken: string) => {
+      const res = await agent
+        .post('/api/auth/google/link')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(200);
+      const location = new URL(String(res.body.url));
+      return { res, params: Object.fromEntries(location.searchParams) };
+    };
+
+    async function finishLink(
+      agent: Agent,
+      params: Record<string, string>,
+      claims: Record<string, unknown> = {},
+    ) {
+      const payload = {
+        iss: 'https://accounts.google.com',
+        aud: CLIENT_ID,
+        sub: `sub-${randomUUID()}`,
+        email: email(),
+        email_verified: true,
+        name: 'Awa Diop',
+        nonce: params['nonce'],
+        ...claims,
+      };
+      exchangeCode.mockResolvedValueOnce(await sign(payload));
+      const res = await agent
+        .get('/api/auth/google/callback')
+        .query({ code: 'the-code', state: params['state'] });
+      return { res, payload };
+    }
+
+    const linksOf = (userId: string) => db.prisma.oauthAccount.findMany({ where: { userId } });
+
+    it('links a Google account with another address and keeps the session', async () => {
+      const { user, agent, accessToken } = await signedIn();
+      const { res: started, params } = await startLink(agent, accessToken);
+
+      expect(started.body).toEqual({
+        url: expect.stringMatching(/^https:\/\/accounts\.google\.com\//),
+      });
+      expect(started.headers['cache-control']).toBe('no-store');
+      expect(cookiesOf(started)['gr_oauth']?.attributes).toMatchObject({
+        httponly: true,
+        path: '/api/auth/google',
+      });
+
+      const { res, payload } = await finishLink(agent, params);
+
+      expect(res.status).toBe(302);
+      expect(res.headers['location']).toBe(LINKED);
+      const cookies = cookiesOf(res);
+      expect(isCleared(cookies['gr_oauth'])).toBe(true);
+      // The browser keeps the session it had.
+      expect(cookies['gr_refresh']).toBeUndefined();
+      expect(await linksOf(user.id)).toEqual([
+        expect.objectContaining({ providerUserId: payload.sub, email: payload.email }),
+      ]);
+      const refreshed = await agent.post('/api/auth/refresh').expect(200);
+      expect(refreshed.body.user).toMatchObject({
+        email: user.email,
+        googleLinked: true,
+        googleEmail: payload.email,
+      });
+      // No other account was made for the Google address.
+      expect(await db.prisma.user.count({ where: { email: payload.email } })).toBe(0);
+    });
+
+    it('needs a signed-in, verified teacher', async () => {
+      await t.http().post('/api/auth/google/link').expect(401);
+      const unverified = await createTeacher(db.prisma, { email: email() });
+      await t
+        .http()
+        .post('/api/auth/google/link')
+        .set('Authorization', `Bearer ${t.app.get(TokensService).signAccess(unverified)}`)
+        .expect(403);
+    });
+
+    it('refuses to start when a Google account is already linked', async () => {
+      const { user, agent, accessToken } = await signedIn();
+      await db.prisma.oauthAccount.create({
+        data: {
+          userId: user.id,
+          provider: 'google',
+          providerUserId: `sub-${randomUUID()}`,
+          email: user.email,
+        },
+      });
+
+      const res = await agent
+        .post('/api/auth/google/link')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(400);
+
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('refuses a Google account that belongs to another teacher', async () => {
+      const other = await googleSignIn();
+      const { user, agent, accessToken } = await signedIn();
+      const { params } = await startLink(agent, accessToken);
+
+      const { res } = await finishLink(agent, params, { sub: other.payload['sub'] });
+
+      expect(res.headers['location']).toBe(TAKEN);
+      expect(await linksOf(user.id)).toEqual([]);
+    });
+
+    it('refuses when this browser signed out in between', async () => {
+      const { user, agent, accessToken } = await signedIn();
+      const { params } = await startLink(agent, accessToken);
+      await agent.post('/api/auth/signout').expect(204);
+
+      const { res } = await finishLink(agent, params);
+
+      expect(res.headers['location']).toBe(FAILED);
+      expect(await linksOf(user.id)).toEqual([]);
+    });
+
+    it('refuses a forged cookie that names another teacher', async () => {
+      const victim = await createTeacher(db.prisma, {
+        email: email(),
+        emailVerifiedAt: new Date(),
+      });
+      const attacker = await signedIn();
+      const raw = cookiesOf(await attacker.agent.post('/api/auth/refresh').expect(200))[
+        'gr_refresh'
+      ]!.value;
+      const forged = { ...newOAuthState('/settings?tab=profile', false), linkUserId: victim.id };
+
+      const payload = {
+        iss: 'https://accounts.google.com',
+        aud: CLIENT_ID,
+        sub: `sub-${randomUUID()}`,
+        email: email(),
+        email_verified: true,
+        nonce: forged.nonce,
+      };
+      exchangeCode.mockResolvedValueOnce(await sign(payload));
+      const res = await t
+        .http()
+        .get('/api/auth/google/callback')
+        .set('Cookie', `gr_oauth=${encodeOAuthState(forged)}; gr_refresh=${raw}`)
+        .query({ code: 'the-code', state: forged.state });
+
+      expect(res.headers['location']).toBe(FAILED);
+      expect(await linksOf(victim.id)).toEqual([]);
+      expect(await linksOf(attacker.user.id)).toEqual([]);
+    });
+
+    describe('DELETE /api/auth/google/link', () => {
+      it('disconnects Google from an account with a password', async () => {
+        const { user, agent, accessToken } = await signedIn();
+        const { params } = await startLink(agent, accessToken);
+        await finishLink(agent, params);
+
+        const res = await agent
+          .delete('/api/auth/google/link')
+          .set('Authorization', `Bearer ${accessToken}`)
+          .expect(200);
+
+        expect(res.body).toMatchObject({
+          googleLinked: false,
+          googleEmail: null,
+          hasPassword: true,
+        });
+        expect(await linksOf(user.id)).toEqual([]);
+      });
+
+      it('refuses an account without a password: it could no longer sign in', async () => {
+        const { user, agent, accessToken } = await signedIn({ password: false });
+        await db.prisma.oauthAccount.create({
+          data: {
+            userId: user.id,
+            provider: 'google',
+            providerUserId: `sub-${randomUUID()}`,
+            email: user.email,
+          },
+        });
+
+        const res = await agent
+          .delete('/api/auth/google/link')
+          .set('Authorization', `Bearer ${accessToken}`)
+          .expect(400);
+
+        expect(res.body.error.code).toBe('VALIDATION_ERROR');
+        expect(await linksOf(user.id)).toHaveLength(1);
+      });
     });
   });
 });

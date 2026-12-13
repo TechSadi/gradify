@@ -1,5 +1,5 @@
 import { PLANS } from '@gradify/shared';
 
-// The mockups' usage numbers, until the usage meter reads the real ones. Delete this file then.
+// Nobody can publish yet, so no attempts. Phase 6 reads the real usage; delete this file then.
 
-export const SAMPLE_ATTEMPTS = { used: 412, limit: PLANS.free.attemptsPerMonth };
+export const SAMPLE_ATTEMPTS = { used: 0, limit: PLANS.free.attemptsPerMonth };

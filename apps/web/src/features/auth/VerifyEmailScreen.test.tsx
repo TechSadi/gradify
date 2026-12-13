@@ -20,8 +20,9 @@ const signOut = vi.fn(async () => {});
 const signedIn: AuthContextValue = {
   status: 'signedIn',
   user: UNVERIFIED,
-  signedOutByUser: false,
+  signedOutTo: null,
   signOut,
+  endSession: vi.fn(),
   retry: vi.fn(),
 };
 

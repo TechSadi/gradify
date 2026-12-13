@@ -46,6 +46,11 @@ export const GOOGLE_OAUTH_COOKIE = 'gr_oauth';
 export const GOOGLE_OAUTH_TTL_MIN = 10;
 /** `/signin?error=google`: a Google sign-in that did not work. */
 export const GOOGLE_SIGN_IN_ERROR = 'google';
+/** `/settings?tab=profile&google=…`: how linking a Google account from Settings ended. */
+export const GOOGLE_LINK_PARAM = 'google';
+/** linked: done. taken: that Google account belongs to another account. error: anything else. */
+export const GOOGLE_LINK_RESULTS = ['linked', 'taken', 'error'] as const;
+export type GoogleLinkResult = (typeof GOOGLE_LINK_RESULTS)[number];
 
 // Exams and questions
 export const MIN_MCQ_OPTIONS = 2;
@@ -87,6 +92,8 @@ export const SIGN_IN_RATE_LIMIT: RateLimit = { max: 10, windowMs: 60_000 };
 export const FORGOT_PASSWORD_RATE_LIMIT: RateLimit = { max: 5, windowMs: 3_600_000 };
 /** Also bounds the callback, which needs the cookie that start sets. */
 export const GOOGLE_START_RATE_LIMIT: RateLimit = { max: 20, windowMs: 60_000 };
+/** DELETE /api/users/me, on top of the password lockout. */
+export const DELETE_ACCOUNT_RATE_LIMIT: RateLimit = { max: 5, windowMs: 15 * 60_000 };
 
 // REST, per teacher account
 /** verify-email and verify-email/resend together. */

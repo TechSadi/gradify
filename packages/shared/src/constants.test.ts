@@ -42,6 +42,8 @@ describe('constants', () => {
       GOOGLE_OAUTH_TTL_MIN: 10,
       GOOGLE_SIGN_IN_ERROR: 'google',
       GOOGLE_START_RATE_LIMIT: { max: 20, windowMs: 60_000 },
+      GOOGLE_LINK_PARAM: 'google',
+      GOOGLE_LINK_RESULTS: ['linked', 'taken', 'error'],
       SESSION_REFRESH_TTL_HOURS: 12,
     });
   });
@@ -58,6 +60,7 @@ describe('constants', () => {
     expect(constants.VERIFY_EMAIL_RATE_LIMIT).toEqual({ max: 10, windowMs: 900_000 });
     expect(constants.FORGOT_PASSWORD_RATE_LIMIT).toEqual({ max: 5, windowMs: 3_600_000 });
     expect(constants.FORGOT_PASSWORD_EMAIL_RATE_LIMIT).toEqual({ max: 3, windowMs: 3_600_000 });
+    expect(constants.DELETE_ACCOUNT_RATE_LIMIT).toEqual({ max: 5, windowMs: 900_000 });
   });
 
   it('match the rate limit table in SOCKET-EVENTS.md', () => {

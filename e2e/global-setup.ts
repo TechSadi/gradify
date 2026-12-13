@@ -37,7 +37,15 @@ export default async function globalSetup() {
 
   // Compile the routes the auth tests move between, so their first visit isn't a race.
   // The hint cookie gets the teacher routes past middleware.ts (they render a loading state).
-  for (const route of ['/signin', '/signup', '/verify-email', '/dashboard', '/sessions']) {
+  for (const route of [
+    '/',
+    '/signin',
+    '/signup',
+    '/verify-email',
+    '/dashboard',
+    '/sessions',
+    '/settings',
+  ]) {
     await api.get(route, { headers: { cookie: 'gr_si=1' }, maxRedirects: 0, timeout: 180_000 });
   }
   await api.dispose();

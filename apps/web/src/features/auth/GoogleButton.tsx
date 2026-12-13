@@ -42,7 +42,7 @@ export function GoogleButton({
 }
 
 /** Google's own colours: a brand mark, not part of the palette. */
-function GoogleMark() {
+export function GoogleMark() {
   return (
     <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
       <path

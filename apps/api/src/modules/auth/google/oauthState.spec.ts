@@ -36,6 +36,26 @@ describe('Google sign-in state', () => {
     expect(decodeOAuthState(raw)).toEqual(state);
   });
 
+  it('reads back a link from Settings, which names the signed-in teacher', () => {
+    const state = newOAuthState(
+      '/settings?tab=profile',
+      false,
+      '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5b',
+    );
+    expect(state.linkUserId).toBe('0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5b');
+    expect(decodeOAuthState(encodeOAuthState(state))).toEqual(state);
+  });
+
+  it('leaves linkUserId out of a sign-in', () => {
+    expect(newOAuthState('/dashboard', false)).not.toHaveProperty('linkUserId');
+  });
+
+  it('refuses a link that does not name a teacher id', () => {
+    const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const state = newOAuthState('/settings', false);
+    expect(decodeOAuthState(encode({ ...state, linkUserId: 'admin' }))).toBeNull();
+  });
+
   it.each([
     ['nothing', undefined],
     ['a number', 42],

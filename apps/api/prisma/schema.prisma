@@ -167,6 +167,8 @@ model User {
   emailVerifiedAt      DateTime? @map("email_verified_at") @db.Timestamptz(3)
   /// Null for Google-only accounts. PrismaService leaves it out of every result by default.
   passwordHash         String?   @map("password_hash")
+  /// When the password was last set ("Last changed 3 months ago"). Null without a password.
+  passwordChangedAt    DateTime? @map("password_changed_at") @db.Timestamptz(3)
   name                 String
   displayTitle         String?   @map("display_title")
   school               String?

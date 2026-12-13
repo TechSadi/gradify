@@ -82,7 +82,7 @@ export class PasswordResetService {
 
       const updated = await tx.user.update({
         where: { id: user.id },
-        data: { passwordHash, sessionVersion: { increment: 1 } },
+        data: { passwordHash, passwordChangedAt: new Date(), sessionVersion: { increment: 1 } },
         select: { email: true },
       });
       await this.refreshTokens.revokeAll(tx, user.id);

@@ -14,7 +14,7 @@ import { useAuth } from './useAuth';
  * token. Unverified teachers go to /verify-email (the API refuses them anyway).
  */
 export function RequireTeacher({ children }: { children: ReactNode }) {
-  const { status, user, signedOutByUser, retry } = useAuth();
+  const { status, user, signedOutTo, retry } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const unverified = status === 'signedIn' && !user?.emailVerified;
@@ -22,8 +22,8 @@ export function RequireTeacher({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (unverified) router.replace('/verify-email');
     if (status !== 'signedOut') return;
-    router.replace(signedOutByUser ? '/signin' : `/signin?next=${encodeURIComponent(pathname)}`);
-  }, [status, unverified, signedOutByUser, pathname, router]);
+    router.replace(signedOutTo ?? `/signin?next=${encodeURIComponent(pathname)}`);
+  }, [status, unverified, signedOutTo, pathname, router]);
 
   if (status === 'signedIn' && !unverified) return children;
   if (status === 'error') return <AuthUnreachable retry={retry} />;

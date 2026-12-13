@@ -10,12 +10,14 @@ import { useAuth } from './useAuth';
 const fetchMock = vi.fn<typeof fetch>();
 
 function Probe() {
-  const { status, user, signOut, retry } = useAuth();
+  const { status, user, signedOutTo, signOut, endSession, retry } = useAuth();
   return (
     <div>
       <p data-testid="status">{status}</p>
       <p data-testid="user">{user?.name ?? '-'}</p>
+      <p data-testid="to">{signedOutTo ?? '-'}</p>
       <button onClick={() => void signOut()}>Sign out</button>
+      <button onClick={() => endSession('/')}>End session</button>
       <button onClick={retry}>Retry</button>
     </div>
   );
@@ -91,9 +93,22 @@ describe('AuthProvider', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
 
     await waitFor(() => expect(status()).toBe('signedOut'));
+    expect(screen.getByTestId('to').textContent).toBe('/signin');
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/auth/signout',
       expect.objectContaining({ method: 'POST' }),
     );
+  });
+
+  it('ends a session the API already ended, without calling it, and says where to go', async () => {
+    renderProvider();
+    act(() => setSession({ accessToken: 't', user: USER }));
+    fetchMock.mockClear();
+
+    await userEvent.click(screen.getByRole('button', { name: 'End session' }));
+
+    expect(status()).toBe('signedOut');
+    expect(screen.getByTestId('to').textContent).toBe('/');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

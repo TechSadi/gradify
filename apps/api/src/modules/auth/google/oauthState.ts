@@ -15,6 +15,11 @@ export interface OAuthState {
   next: string;
   /** "Keep me signed in on this device". */
   keep: boolean;
+  /**
+   * Set when a signed-in teacher links Google from Settings: the account to link. The callback
+   * also checks this browser's refresh cookie belongs to it, since the cookie can be forged.
+   */
+  linkUserId?: string;
 }
 
 const SECRET_BYTES = 32;
@@ -29,12 +34,21 @@ const stateSchema = z.strictObject({
   nonce: secret,
   next: z.string().max(MAX_NEXT_LENGTH),
   keep: z.boolean(),
+  linkUserId: z.uuid().optional(),
 });
 
 const newSecret = () => randomBytes(SECRET_BYTES).toString('base64url');
 
-export function newOAuthState(next: string, keep: boolean): OAuthState {
-  return { state: newSecret(), verifier: newSecret(), nonce: newSecret(), next, keep };
+export function newOAuthState(next: string, keep: boolean, linkUserId?: string): OAuthState {
+  const state: OAuthState = {
+    state: newSecret(),
+    verifier: newSecret(),
+    nonce: newSecret(),
+    next,
+    keep,
+  };
+  if (linkUserId) state.linkUserId = linkUserId;
+  return state;
 }
 
 /** RFC 7636 S256: base64url(SHA-256(verifier)). */
@@ -51,7 +65,9 @@ export function decodeOAuthState(raw: unknown): OAuthState | null {
   if (typeof raw !== 'string' || !raw || raw.length > MAX_COOKIE_LENGTH) return null;
   try {
     const result = stateSchema.safeParse(JSON.parse(Buffer.from(raw, 'base64url').toString()));
-    return result.success ? result.data : null;
+    if (!result.success) return null;
+    const { linkUserId, ...state } = result.data;
+    return linkUserId === undefined ? state : { ...state, linkUserId };
   } catch {
     return null;
   }

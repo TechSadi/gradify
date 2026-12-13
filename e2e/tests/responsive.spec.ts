@@ -31,6 +31,8 @@ const TEACHER_ROUTES = [
   '/sessions/sample/submissions',
   '/analytics',
   '/settings',
+  '/settings?tab=plan',
+  '/settings?tab=notifications',
   '/exams/sample/edit',
   '/exams/sample/preview',
   '/sessions/sample/live',

@@ -1,22 +1,47 @@
 import {
+  GOOGLE_LINK_PARAM,
   GOOGLE_OAUTH_COOKIE,
   GOOGLE_SIGN_IN_ERROR,
   GOOGLE_START_RATE_LIMIT,
+  type GoogleLinkResponse,
+  type GoogleLinkResult,
   googleCallbackQuerySchema,
   googleStartQuerySchema,
+  REFRESH_COOKIE,
+  type UserDTO,
 } from '@gradify/shared';
-import { Controller, Get, Header, Inject, Query, Req, Res } from '@nestjs/common';
+import {
+  Controller,
+  Delete,
+  Get,
+  Header,
+  HttpCode,
+  HttpStatus,
+  Inject,
+  Post,
+  Query,
+  Req,
+  Res,
+} from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { PinoLogger } from 'nestjs-pino';
+import {
+  type AuthenticatedUser,
+  CurrentUser,
+} from '../../../common/decorators/currentUser.decorator';
 import { Public } from '../../../common/decorators/public.decorator';
 import { RateLimit } from '../../../common/decorators/rateLimit.decorator';
+import { AppError } from '../../../common/errors/appError';
 import { ENV, type Env } from '../../../config/env';
 import { isSecureAppUrl, setAuthCookies } from '../cookies';
+import { toUserDTO } from '../../users/users.serializer';
 import { GoogleSignInError } from './google.client';
-import { GoogleAuthService } from './google.service';
-import { oauthCookieOptions } from './oauthState';
+import { GOOGLE_ACCOUNT_TAKEN, GoogleAuthService, SETTINGS_PROFILE_PATH } from './google.service';
+import { decodeOAuthState, oauthCookieOptions } from './oauthState';
 
 const FAILURE_PATH = `/signin?error=${GOOGLE_SIGN_IN_ERROR}`;
+const linkResultPath = (result: GoogleLinkResult) =>
+  `${SETTINGS_PROFILE_PATH}&${GOOGLE_LINK_PARAM}=${result}`;
 
 /**
  * Browser navigations, not API calls: every answer is a redirect, never JSON. Queries are
@@ -62,26 +87,70 @@ export class GoogleAuthController {
     const { maxAge: _maxAge, ...clearOptions } = oauthCookieOptions(this.secureCookies);
     res.clearCookie(GOOGLE_OAUTH_COOKIE, clearOptions);
 
+    const state = decodeOAuthState(rawCookie);
+    const linking = state?.linkUserId !== undefined;
     try {
       const query = googleCallbackQuerySchema.safeParse(rawQuery);
       if (!query.success) throw new GoogleSignInError('callback_query_invalid');
-      const { session, next } = await this.google.callback(query.data, rawCookie, {
-        ip: req.ip,
-        userAgent: req.get('user-agent'),
-      });
-      setAuthCookies(res, session.refreshToken, {
+      const refresh: unknown = req.cookies?.[REFRESH_COOKIE];
+      const outcome = await this.google.callback(
+        query.data,
+        state,
+        { ip: req.ip, userAgent: req.get('user-agent') },
+        typeof refresh === 'string' ? refresh : undefined,
+      );
+      if (outcome.kind === 'linked') return res.redirect(302, linkResultPath('linked'));
+      setAuthCookies(res, outcome.session.refreshToken, {
         ttlDays: this.env.REFRESH_TOKEN_TTL_DAYS,
         secure: this.secureCookies,
       });
-      res.redirect(302, next);
+      res.redirect(302, outcome.next);
     } catch (error) {
       if (error instanceof GoogleSignInError) {
         // The reason only: never the code, the token or the email.
-        this.logger.warn({ reason: error.reason }, 'Google sign-in failed');
+        this.logger.warn({ reason: error.reason, linking }, 'Google sign-in failed');
       } else {
-        this.logger.error({ err: error }, 'Google sign-in failed unexpectedly');
+        this.logger.error({ err: error, linking }, 'Google sign-in failed unexpectedly');
       }
-      res.redirect(302, FAILURE_PATH);
+      if (!linking) return res.redirect(302, FAILURE_PATH);
+      const taken = error instanceof GoogleSignInError && error.reason === GOOGLE_ACCOUNT_TAKEN;
+      res.redirect(302, linkResultPath(taken ? 'taken' : 'error'));
     }
+  }
+}
+
+/** Settings: connect or disconnect Google for the signed-in, verified teacher. */
+@Controller('auth/google/link')
+export class GoogleLinkController {
+  private readonly secureCookies: boolean;
+
+  constructor(
+    private readonly google: GoogleAuthService,
+    @Inject(ENV) env: Pick<Env, 'APP_URL'>,
+  ) {
+    this.secureCookies = isSecureAppUrl(env.APP_URL);
+  }
+
+  /** Sets the `gr_oauth` cookie for a link and returns the Google address the page goes to. */
+  @RateLimit('google-link', GOOGLE_START_RATE_LIMIT)
+  @Post()
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  async start(
+    @CurrentUser() user: AuthenticatedUser,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<GoogleLinkResponse> {
+    if (!this.google.configured) {
+      throw new AppError('INTERNAL_ERROR', { message: 'Google sign-in isn’t available.' });
+    }
+    const { url, cookie } = await this.google.startLink(user.id);
+    res.cookie(GOOGLE_OAUTH_COOKIE, cookie, oauthCookieOptions(this.secureCookies));
+    return { url };
+  }
+
+  @Delete()
+  @Header('Cache-Control', 'no-store')
+  async unlink(@CurrentUser() user: AuthenticatedUser): Promise<UserDTO> {
+    return toUserDTO(await this.google.unlink(user.id));
   }
 }

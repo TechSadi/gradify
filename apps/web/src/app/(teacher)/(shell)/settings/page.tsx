@@ -1,18 +1,14 @@
 import type { Metadata } from 'next';
-import { NotBuiltYet } from '@/components/common/NotBuiltYet';
-import { PageContainer } from '@/components/layout/PageContainer';
-import { PageHeader } from '@/components/layout/PageHeader';
-import { Card } from '@/components/ui/card';
+import { Suspense } from 'react';
+import { Settings } from '@/features/settings/SettingsScreen';
 
 export const metadata: Metadata = { title: 'Account settings' };
 
 export default function SettingsPage() {
+  // useSearchParams needs a Suspense boundary.
   return (
-    <PageContainer width="narrow">
-      <PageHeader title="Account settings" eyebrow="Settings" />
-      <Card>
-        <NotBuiltYet />
-      </Card>
-    </PageContainer>
+    <Suspense>
+      <Settings />
+    </Suspense>
   );
 }

@@ -145,6 +145,20 @@ export class RefreshTokenService {
     return token?.userId === userId && token.persistent;
   }
 
+  /**
+   * Whose live refresh token this is (unused, not expired), without rotating it; null for
+   * anything else. For a request that only needs to know who this browser is signed in as.
+   */
+  async ownerOf(raw: string | undefined): Promise<string | null> {
+    if (!raw || !RAW_TOKEN.test(raw)) return null;
+    const token = await this.prisma.refreshToken.findUnique({
+      where: { tokenHash: this.tokens.hashToken(raw) },
+      select: { userId: true, usedAt: true, expiresAt: true },
+    });
+    if (!token || token.usedAt || token.expiresAt.getTime() <= Date.now()) return null;
+    return token.userId;
+  }
+
   async revokeAll(tx: Tx, userId: string): Promise<void> {
     await tx.refreshToken.deleteMany({ where: { userId } });
   }

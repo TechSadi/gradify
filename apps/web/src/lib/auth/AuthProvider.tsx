@@ -25,9 +25,17 @@ export type AuthStatus = 'loading' | 'signedIn' | 'signedOut' | 'error';
 export interface AuthContextValue {
   status: AuthStatus;
   user: UserDTO | null;
-  /** True after signOut(), so the guard sends the teacher to /signin without a `next`. */
-  signedOutByUser: boolean;
+  /**
+   * Where to go after the teacher's own sign-out (`/signin`, or what endSession named), so the
+   * guard doesn't add a `next`. Null when the session ended on its own.
+   */
+  signedOutTo: string | null;
   signOut: () => Promise<void>;
+  /**
+   * For sessions the API has already ended (Sign out of all devices, account deleted):
+   * forgets this one and leaves for `to`.
+   */
+  endSession: (to: string) => void;
   /** Tries the page-load refresh again after a network error. */
   retry: () => void;
 }
@@ -45,7 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const session = useSyncExternalStore(subscribe, getSession, getServerSession);
   const [bootstrap, setBootstrap] = useState<Bootstrap>('pending');
   const [attempt, setAttempt] = useState(0);
-  const [signedOutByUser, setSignedOutByUser] = useState(false);
+  const [signedOutTo, setSignedOutTo] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -61,7 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [attempt]);
 
   const signOut = useCallback(async () => {
-    setSignedOutByUser(true);
+    setSignedOutTo('/signin');
     try {
       await api('/api/auth/signout', { method: 'POST', auth: false });
     } catch {
@@ -69,6 +77,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       clearSession();
     }
+  }, []);
+
+  const endSession = useCallback((to: string) => {
+    setSignedOutTo(to);
+    clearSession();
   }, []);
 
   const retry = useCallback(() => {
@@ -84,8 +97,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         : bootstrap === 'error'
           ? 'error'
           : 'signedOut';
-    return { status, user: session.user, signedOutByUser, signOut, retry };
-  }, [session.user, bootstrap, signedOutByUser, signOut, retry]);
+    return { status, user: session.user, signedOutTo, signOut, endSession, retry };
+  }, [session.user, bootstrap, signedOutTo, signOut, endSession, retry]);
 
   return <AuthContext value={value}>{children}</AuthContext>;
 }

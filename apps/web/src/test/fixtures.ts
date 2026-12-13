@@ -15,7 +15,9 @@ export const USER: UserDTO = {
   notifyImportFinished: true,
   notifyUsage80: true,
   hasPassword: true,
+  passwordChangedAt: '2026-09-01T10:00:00.000Z',
   googleLinked: false,
+  googleEmail: null,
 };
 
 export const jsonResponse = (status: number, body: unknown) =>

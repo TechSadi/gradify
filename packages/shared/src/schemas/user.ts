@@ -23,7 +23,11 @@ export const userSchema = z.strictObject({
   notifyImportFinished: z.boolean(),
   notifyUsage80: z.boolean(),
   hasPassword: z.boolean(),
+  /** When the password was last set; null without one. Shown as "Last changed 3 months ago". */
+  passwordChangedAt: z.iso.datetime().nullable(),
   googleLinked: z.boolean(),
+  /** The linked Google account's address ("Connected as …"); it may differ from `email`. */
+  googleEmail: z.email().nullable(),
 });
 export type UserDTO = z.infer<typeof userSchema>;
 
@@ -67,3 +71,7 @@ export const deleteAccountSchema = z.strictObject({
   password: existingPasswordSchema.optional(),
 });
 export type DeleteAccountInput = z.infer<typeof deleteAccountSchema>;
+
+/** POST /api/auth/google/link: the page goes to Google at `url`. */
+export const googleLinkResponseSchema = z.strictObject({ url: z.url() });
+export type GoogleLinkResponse = z.infer<typeof googleLinkResponseSchema>;

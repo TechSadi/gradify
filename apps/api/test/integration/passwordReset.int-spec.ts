@@ -197,6 +197,7 @@ describe('Password flows', () => {
       await signIn(user.email, NEW_PASSWORD).expect(200);
       const stored = await db.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
       expect(stored.sessionVersion).toBe(user.sessionVersion + 1);
+      expect(stored.passwordChangedAt!.getTime()).toBeGreaterThan(Date.now() - MINUTE_MS);
       const [row] = await resetsOf(user.id);
       expect(row!.usedAt).not.toBeNull();
     });
@@ -309,6 +310,7 @@ describe('Password flows', () => {
       ).expect(200);
 
       expect(authResponseSchema.parse(res.body)).toEqual(res.body);
+      expect(Date.now() - Date.parse(res.body.user.passwordChangedAt)).toBeLessThan(MINUTE_MS);
       expect(res.headers['cache-control']).toBe('no-store');
       // A new session for this device, still "Keep me signed in".
       const cookie = cookiesOf(res)['gr_refresh']!;

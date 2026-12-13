@@ -1,7 +1,7 @@
 import type { UserDTO } from '@gradify/shared';
 import type { Plan, Theme } from '../../generated/prisma/client';
 
-/** What the serializer needs. `hasPassword` and `googleLinked` are worked out by the query. */
+/** What the serializer needs. `hasPassword` and `googleEmail` are worked out by the query. */
 export interface UserRow {
   id: string;
   email: string;
@@ -16,7 +16,9 @@ export interface UserRow {
   notifyImportFinished: boolean;
   notifyUsage80: boolean;
   hasPassword: boolean;
-  googleLinked: boolean;
+  passwordChangedAt: Date | null;
+  /** The linked Google account's address, or null when none is linked. */
+  googleEmail: string | null;
 }
 
 /** The one place a user becomes a response. Copies an explicit list of fields. */
@@ -36,6 +38,8 @@ export function toUserDTO(row: UserRow): UserDTO {
     notifyImportFinished: row.notifyImportFinished,
     notifyUsage80: row.notifyUsage80,
     hasPassword: row.hasPassword,
-    googleLinked: row.googleLinked,
+    passwordChangedAt: row.hasPassword ? (row.passwordChangedAt?.toISOString() ?? null) : null,
+    googleLinked: row.googleEmail !== null,
+    googleEmail: row.googleEmail,
   };
 }

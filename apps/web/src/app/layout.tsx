@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Plus_Jakarta_Sans } from 'next/font/google';
 import type { ReactNode } from 'react';
 import { ThemeProvider } from '@/components/common/ThemeProvider';
+import { Toaster } from '@/components/ui/sonner';
 import { APP_NAME, APP_URL } from '@/config';
 import { AuthProvider } from '@/lib/auth/AuthProvider';
 import '@/styles/globals.css';
@@ -27,6 +28,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <ThemeProvider>
           {/* Calls the API only when the gr_si hint is set, so public pages stay quiet. */}
           <AuthProvider>{children}</AuthProvider>
+          <Toaster />
         </ThemeProvider>
       </body>
     </html>

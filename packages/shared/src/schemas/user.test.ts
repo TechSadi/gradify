@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   authResponseSchema,
   deleteAccountSchema,
+  googleLinkResponseSchema,
   updateUserSchema,
   userSchema,
   verifyEmailResponseSchema,
@@ -21,12 +22,29 @@ const user = {
   notifyImportFinished: true,
   notifyUsage80: true,
   hasPassword: true,
+  passwordChangedAt: '2026-09-01T10:00:00.000Z',
   googleLinked: false,
+  googleEmail: null,
 };
 
 describe('userSchema', () => {
   it('accepts the fields the web app needs', () => {
     expect(userSchema.parse(user)).toEqual(user);
+  });
+
+  it('accepts a linked Google account and an account without a password', () => {
+    const google = {
+      ...user,
+      hasPassword: false,
+      passwordChangedAt: null,
+      googleLinked: true,
+      googleEmail: 'aminata@gmail.com',
+    };
+    expect(userSchema.parse(google)).toEqual(google);
+  });
+
+  it('needs an ISO time for passwordChangedAt', () => {
+    expect(userSchema.safeParse({ ...user, passwordChangedAt: 'last week' }).success).toBe(false);
   });
 
   it.each(['passwordHash', 'sessionVersion'])('refuses %s', (key) => {
@@ -91,5 +109,13 @@ describe('deleteAccountSchema', () => {
       true,
     );
     expect(deleteAccountSchema.safeParse({ password: 'x' }).success).toBe(false);
+  });
+});
+
+describe('googleLinkResponseSchema', () => {
+  it('holds the Google address to go to', () => {
+    const url = 'https://accounts.google.com/o/oauth2/v2/auth?state=x';
+    expect(googleLinkResponseSchema.parse({ url })).toEqual({ url });
+    expect(googleLinkResponseSchema.safeParse({ url: 'not a url' }).success).toBe(false);
   });
 });

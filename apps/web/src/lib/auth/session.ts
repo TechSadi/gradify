@@ -39,10 +39,15 @@ export function updateUser(user: UserDTO): void {
   if (session.accessToken) update({ ...session, user });
 }
 
+/** Which teacher's saved theme this browser last applied (ThemeSync). Not a secret. */
+export const THEME_USER_KEY = 'gr-theme-user';
+
 /** Forgets the session and the signed-in hint (the API clears it too; this covers a lost response). */
 export function clearSession(): void {
   const secure = location.protocol === 'https:' ? '; Secure' : '';
   document.cookie = `${SIGNED_IN_COOKIE}=; Max-Age=0; Path=/; SameSite=Lax${secure}`;
+  // The next sign-in applies the account's theme again.
+  localStorage.removeItem(THEME_USER_KEY);
   if (session !== SIGNED_OUT) update(SIGNED_OUT);
 }
 
