@@ -44,5 +44,7 @@ export class LockoutService {
   }
 }
 
-const failuresKey = (email: string) => rateLimitKey('signin-failures', email);
-const lockKey = (email: string) => rateLimitKey('signin-lock', email);
+// Callers pass the typed email (sign-in) or the stored one (password checks): one key for both.
+const account = (email: string) => email.trim().toLowerCase();
+const failuresKey = (email: string) => rateLimitKey('signin-failures', account(email));
+const lockKey = (email: string) => rateLimitKey('signin-lock', account(email));

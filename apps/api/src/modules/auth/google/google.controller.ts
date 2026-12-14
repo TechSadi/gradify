@@ -1,7 +1,6 @@
 import {
   GOOGLE_LINK_PARAM,
   GOOGLE_OAUTH_COOKIE,
-  GOOGLE_SIGN_IN_ERROR,
   GOOGLE_START_RATE_LIMIT,
   type GoogleLinkResponse,
   type GoogleLinkResult,
@@ -22,6 +21,7 @@ import {
   Query,
   Req,
   Res,
+  UseFilters,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { PinoLogger } from 'nestjs-pino';
@@ -37,9 +37,9 @@ import { isSecureAppUrl, setAuthCookies } from '../cookies';
 import { toUserDTO } from '../../users/users.serializer';
 import { GoogleSignInError } from './google.client';
 import { GOOGLE_ACCOUNT_TAKEN, GoogleAuthService, SETTINGS_PROFILE_PATH } from './google.service';
+import { GOOGLE_FAILURE_PATH as FAILURE_PATH, GoogleStartFilter } from './googleStart.filter';
 import { decodeOAuthState, oauthCookieOptions } from './oauthState';
 
-const FAILURE_PATH = `/signin?error=${GOOGLE_SIGN_IN_ERROR}`;
 const linkResultPath = (result: GoogleLinkResult) =>
   `${SETTINGS_PROFILE_PATH}&${GOOGLE_LINK_PARAM}=${result}`;
 
@@ -62,6 +62,7 @@ export class GoogleAuthController {
   }
 
   @RateLimit('google-start', GOOGLE_START_RATE_LIMIT)
+  @UseFilters(GoogleStartFilter)
   @Get('start')
   @Header('Cache-Control', 'no-store')
   start(@Query() rawQuery: unknown, @Res() res: Response): void {

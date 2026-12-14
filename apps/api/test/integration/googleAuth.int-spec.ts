@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { GOOGLE_START_RATE_LIMIT } from '@gradify/shared';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import {
   GOOGLE_JWKS,
@@ -152,6 +153,21 @@ describe('Sign in with Google', () => {
       const res = await t.http().get('/api/auth/google/start?keep=yes').expect(302);
       expect(res.headers['location']).toBe(FAILURE);
       expect(cookiesOf(res)['gr_oauth']).toBeUndefined();
+    });
+
+    it('sends a browser over the limit back to sign-in, not to a JSON error', async () => {
+      const agent = t.http();
+      for (let i = 0; i < GOOGLE_START_RATE_LIMIT.max; i++) {
+        await agent.get('/api/auth/google/start').expect(302);
+      }
+
+      const res = await agent.get('/api/auth/google/start').expect(302);
+
+      expect(res.headers['location']).toBe(FAILURE);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(cookiesOf(res)['gr_oauth']).toBeUndefined();
+      // Another address is not affected.
+      await start();
     });
 
     it('fails cleanly when Google is not configured', async () => {
@@ -453,6 +469,22 @@ describe('Sign in with Google', () => {
         .post('/api/auth/google/link')
         .set('Authorization', `Bearer ${t.app.get(TokensService).signAccess(unverified)}`)
         .expect(403);
+    });
+
+    it('allows 20 link starts a minute from one IP address', async () => {
+      const { agent, accessToken } = await signedIn();
+      for (let i = 0; i < GOOGLE_START_RATE_LIMIT.max; i++) {
+        await startLink(agent, accessToken);
+      }
+
+      const res = await agent
+        .post('/api/auth/google/link')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(429);
+
+      expect(res.body.error.code).toBe('RATE_LIMITED');
+      expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+      expect(cookiesOf(res)['gr_oauth']).toBeUndefined();
     });
 
     it('refuses to start when a Google account is already linked', async () => {
