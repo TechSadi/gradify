@@ -11,7 +11,7 @@ interface MailpitSearch {
 async function verificationSubjects(request: APIRequestContext, to: string): Promise<string[]> {
   const query = encodeURIComponent(`to:"${to}" subject:"verification code"`);
   const res = await request.get(`${MAILPIT_URL}/api/v1/search?query=${query}`);
-  expect(res.ok(), 'Mailpit answers (is `pnpm db:up` running?)').toBe(true);
+  expect(res.ok(), `Mailpit answers ${res.status()} (is \`pnpm db:up\` running?)`).toBe(true);
   const { messages } = (await res.json()) as MailpitSearch;
   return messages.map((message) => message.Subject);
 }
@@ -60,7 +60,7 @@ export async function resetLink(
     .poll(
       async () => {
         const res = await request.get(`${MAILPIT_URL}/api/v1/search?query=${query}`);
-        expect(res.ok(), 'Mailpit answers (is `pnpm db:up` running?)').toBe(true);
+        expect(res.ok(), `Mailpit answers ${res.status()} (is \`pnpm db:up\` running?)`).toBe(true);
         const { messages } = (await res.json()) as { messages: { ID: string }[] };
         ids = messages.map((message) => message.ID);
         return ids.length;

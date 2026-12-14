@@ -22,7 +22,13 @@ export default async function globalSetup() {
     );
   }
 
-  if (!session.emailVerified) await verifyTeacher(api, session);
+  if (!session.emailVerified) {
+    // Mailpit refuses API calls that carry a foreign Origin (403), so it gets its own context
+    // without the FROM_WEB header.
+    const mailpit = await request.newContext();
+    await verifyTeacher(api, mailpit, session);
+    await mailpit.dispose();
+  }
 
   // Compile the routes the auth tests move between, so their first visit isn't a race.
   // The hint cookie gets the teacher routes past middleware.ts (they render a loading state).
@@ -80,19 +86,19 @@ async function sessionOf(res: { json(): Promise<unknown> }) {
 }
 
 /** Teacher pages need a verified email (RequireTeacher), so verify with the code in Mailpit. */
-async function verifyTeacher(api: APIRequestContext, session: Session) {
+async function verifyTeacher(api: APIRequestContext, mailpit: APIRequestContext, session: Session) {
   const headers = { Authorization: `Bearer ${session.accessToken}` };
 
   let count = 1;
   if (!session.justCreated) {
     // Created before email verification existed, or its code was lost: ask for a new one.
-    count = (await countVerificationEmails(api, E2E_TEACHER.email)) + 1;
+    count = (await countVerificationEmails(mailpit, E2E_TEACHER.email)) + 1;
     const resend = await api.post('/api/auth/verify-email/resend', { headers });
     if (resend.status() !== 204) {
       throw new Error(`Could not resend the e2e teacher's code: ${resend.status()}`);
     }
   }
-  const code = await verificationCode(api, E2E_TEACHER.email, count);
+  const code = await verificationCode(mailpit, E2E_TEACHER.email, count);
   const verify = await api.post('/api/auth/verify-email', { headers, data: { code } });
   if (verify.status() !== 200) {
     throw new Error(`Could not verify the e2e teacher: ${verify.status()} ${await verify.text()}`);
