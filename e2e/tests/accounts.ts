@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, type Page } from '@playwright/test';
+import { resetSignInLimit } from './limits';
 
 export const WEB_URL = 'http://localhost:3000';
 
@@ -26,6 +27,7 @@ export const uniqueEmail = (label: string) =>
  * browser contexts can't share one.
  */
 export async function signIn(page: Page, account = E2E_TEACHER) {
+  resetSignInLimit();
   const res = await page.request.post('/api/auth/signin', {
     headers: FROM_WEB,
     data: { email: account.email, password: account.password, keepSignedIn: false },

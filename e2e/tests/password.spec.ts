@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { accountButton, FROM_WEB, uniqueEmail } from './accounts';
-import { resetSignUpLimit } from './limits';
+import { resetSignInLimit, resetSignUpLimit } from './limits';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 import { resetLink, verificationCode } from './mailpit';
 
@@ -49,6 +49,7 @@ test('reset a forgotten password through the emailed link', async ({
   // A second device, signed in with the old password.
   const other = await browser.newContext();
   const otherPage = await other.newPage();
+  resetSignInLimit();
   const otherSignIn = await otherPage.request.post('/api/auth/signin', {
     headers: FROM_WEB,
     data: { email, password: OLD_PASSWORD, keepSignedIn: true },
@@ -81,6 +82,7 @@ test('reset a forgotten password through the emailed link', async ({
   await ready(page, 'Sign in');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password', { exact: true }).fill(NEW_PASSWORD);
+  resetSignInLimit();
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page).toHaveURL('/dashboard');
   await expect(accountButton(page, NAME)).toBeVisible();

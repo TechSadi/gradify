@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { accountButton, E2E_TEACHER, FROM_WEB, uniqueEmail } from './accounts';
-import { resetSignUpLimit } from './limits';
+import { resetSignInLimit, resetSignUpLimit } from './limits';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 import { verificationCode } from './mailpit';
 
@@ -84,6 +84,7 @@ test('sign in returns to the page that asked for it', async ({ page }) => {
   await page.getByLabel('Email').fill(E2E_TEACHER.email);
   await page.getByLabel('Password', { exact: true }).fill(E2E_TEACHER.password);
   await page.getByLabel('Keep me signed in on this device').check();
+  resetSignInLimit();
   await page.getByRole('button', { name: 'Sign in' }).click();
 
   await expect(page).toHaveURL('/sessions');
@@ -98,6 +99,7 @@ test('a wrong password shows an error and stays on sign in', async ({ page }) =>
   await openForm(page, '/signin', 'Sign in');
   await page.getByLabel('Email').fill(E2E_TEACHER.email);
   await page.getByLabel('Password', { exact: true }).fill('not the right password');
+  resetSignInLimit();
   await page.getByRole('button', { name: 'Sign in' }).click();
 
   await expect(wrongPasswordAlert(page)).toBeVisible();
@@ -160,6 +162,7 @@ test('an unverified teacher who signs in lands on the verify screen', async ({
       await openForm(page, '', 'Sign in');
       await page.getByLabel('Email').fill(email);
       await page.getByLabel('Password', { exact: true }).fill(password);
+      resetSignInLimit();
       await page.getByRole('button', { name: 'Sign in' }).click();
 
       await expect(page).toHaveURL('/verify-email');
@@ -178,6 +181,7 @@ test('an unverified teacher who signs in lands on the verify screen', async ({
     await openForm(page, '', 'Sign in');
     await page.getByLabel('Email').fill(email);
     await page.getByLabel('Password', { exact: true }).fill(password);
+    resetSignInLimit();
     await page.getByRole('button', { name: 'Sign in' }).click();
 
     await expect(page).toHaveURL('/verify-email');

@@ -35,6 +35,15 @@ export function resetSignUpLimit(): void {
   redisCli(['EVAL', DELETE_MATCHING, '0', 'rl:signup:*']);
 }
 
+/**
+ * Sign-in allows 10 a minute per IP (docs/SECURITY.md). Every e2e request comes from this
+ * computer and CI runs two workers, so tests reset it right before each sign-in. Only the
+ * per-IP counter: the account lockout keys (rl:signin-failures:, rl:signin-lock:) stay.
+ */
+export function resetSignInLimit(): void {
+  redisCli(['EVAL', DELETE_MATCHING, '0', 'rl:signin:*']);
+}
+
 /** Empties the local Redis. */
 export function flushRedis(): void {
   redisCli(['FLUSHDB']);

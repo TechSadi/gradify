@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { accountButton, FROM_WEB, signIn, uniqueEmail } from './accounts';
-import { resetSignUpLimit } from './limits';
+import { resetSignInLimit, resetSignUpLimit } from './limits';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 import { verificationCode } from './mailpit';
 
@@ -144,6 +144,7 @@ test('edit the profile, pick a theme, change the password, then delete the accou
   await expect(page).toHaveURL('/');
   await expect(page.getByText('Your account was deleted.')).toBeVisible();
 
+  resetSignInLimit();
   const again = await request.post('/api/auth/signin', {
     headers: FROM_WEB,
     data: { email: teacher.email, password: NEW_PASSWORD, keepSignedIn: false },
