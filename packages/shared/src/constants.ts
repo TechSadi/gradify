@@ -52,6 +52,9 @@ export const GOOGLE_LINK_PARAM = 'google';
 export const GOOGLE_LINK_RESULTS = ['linked', 'taken', 'error'] as const;
 export type GoogleLinkResult = (typeof GOOGLE_LINK_RESULTS)[number];
 
+/** Request header with the secret that proves a request came through the web app's proxy. */
+export const PROXY_SECRET_HEADER = 'x-proxy-secret';
+
 // Exams and questions
 export const MIN_MCQ_OPTIONS = 2;
 export const MAX_MCQ_OPTIONS = 6;

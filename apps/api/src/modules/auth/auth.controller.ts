@@ -34,6 +34,7 @@ import { AllowUnverified } from '../../common/decorators/allowUnverified.decorat
 import { type AuthenticatedUser, CurrentUser } from '../../common/decorators/currentUser.decorator';
 import { Public } from '../../common/decorators/public.decorator';
 import { RateLimit } from '../../common/decorators/rateLimit.decorator';
+import { AppError } from '../../common/errors/appError';
 import { ZodValidationPipe } from '../../common/pipes/zodValidation.pipe';
 import { ENV, type Env } from '../../config/env';
 import { type AuthSession, AuthService } from './auth.service';
@@ -90,8 +91,10 @@ export class AuthController {
     try {
       return this.respond(res, await this.auth.refresh(refreshCookie(req), clientOf(req)));
     } catch (error) {
-      // A refresh that fails leaves the browser signed out.
-      clearAuthCookies(res, this.secureCookies);
+      // Only a refused token signs the browser out. After a server error it can try again.
+      if (error instanceof AppError && error.status === 401) {
+        clearAuthCookies(res, this.secureCookies);
+      }
       throw error;
     }
   }

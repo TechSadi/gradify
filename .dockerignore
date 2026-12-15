@@ -1,0 +1,29 @@
+# Used by apps/api/Dockerfile, which is built from the root of the repo.
+
+# Secrets stay out of every image
+**/.env*
+
+# Installed or built again inside the image
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+**/coverage
+**/*.tsbuildinfo
+apps/api/src/generated
+
+# Not part of the API
+.git
+.github
+.vscode
+**/.claude
+**/.agents
+**/.windsurf
+docs
+scripts
+workers
+e2e/*
+!e2e/package.json
+apps/web/*
+!apps/web/package.json
+apps/api/test

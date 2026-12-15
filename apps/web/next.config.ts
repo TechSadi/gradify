@@ -1,8 +1,16 @@
 import type { NextConfig } from 'next';
-import { IS_PRODUCTION, readApiOrigin, SENTRY_DSN, SOCKET_URL } from './src/config';
+import {
+  IS_PRODUCTION,
+  readApiOrigin,
+  readProxySecret,
+  SENTRY_DSN,
+  SOCKET_URL,
+} from './src/config';
 import { securityHeaders } from './src/lib/securityHeaders';
 
 const apiOrigin = readApiOrigin();
+// Used in middleware.ts; read here too, so that a deploy without it fails at build time.
+readProxySecret();
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,

@@ -142,7 +142,7 @@ export class GoogleLinkController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<GoogleLinkResponse> {
     if (!this.google.configured) {
-      throw new AppError('INTERNAL_ERROR', { message: 'Google sign-in isn’t available.' });
+      throw new AppError('VALIDATION_ERROR', { message: 'Google sign-in isn’t available.' });
     }
     const { url, cookie } = await this.google.startLink(user.id);
     res.cookie(GOOGLE_OAUTH_COOKIE, cookie, oauthCookieOptions(this.secureCookies));

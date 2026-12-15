@@ -303,7 +303,7 @@ shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these h
 - Wrong credentials, locked out, rate limited and network errors show in a `--danger-soft` alert above the fields, which takes focus. Locked out adds **Reset your password**. A taken email shows under the email field with **Sign in instead**.
 - The Google button is a link (`/api/auth/google/start`) styled as the mockup's button: it leaves the app for Google. On sign-in it carries `next` and the "Keep me signed in" choice.
 - A failed Google sign-in returns to `/signin?error=google`, which shows "We couldn’t sign you in with Google. Try again or use your email and password." in the same alert (not in the mockups).
-- Teacher shell: the avatar in the phone top bar and the avatar/name block at the bottom of the sidebar open an account menu with the name, the email and **Sign out**.
+- Teacher shell: the avatar in the phone top bar and the avatar/name block at the bottom of the sidebar open an account menu with the name, the email and **Sign out**. If signing out fails, the teacher stays signed in and a toast says "We couldn’t sign you out. Check your connection and try again." (not in the mockups).
 
 ### 4.6 Student screens
 

@@ -9,9 +9,14 @@ import { fetchOrThrow, toApiError } from '@/lib/apiErrors';
 export interface Session {
   accessToken: string | null;
   user: UserDTO | null;
+  /**
+   * Where to go after the teacher's own sign-out, so the guard doesn't add a `next`. Null when
+   * the session ended on its own, and again after the next sign-in.
+   */
+  signedOutTo: string | null;
 }
 
-const SIGNED_OUT: Session = { accessToken: null, user: null };
+const SIGNED_OUT: Session = { accessToken: null, user: null, signedOutTo: null };
 
 let session: Session = SIGNED_OUT;
 const listeners = new Set<() => void>();
@@ -31,7 +36,7 @@ export function subscribe(listener: () => void): () => void {
 }
 
 export function setSession({ accessToken, user }: AuthResponse): void {
-  update({ accessToken, user });
+  update({ accessToken, user, signedOutTo: null });
 }
 
 /** Replaces the signed-in teacher, such as after verifying their email. Keeps the token. */
@@ -42,13 +47,18 @@ export function updateUser(user: UserDTO): void {
 /** Which teacher's saved theme this browser last applied (ThemeSync). Not a secret. */
 export const THEME_USER_KEY = 'gr-theme-user';
 
-/** Forgets the session and the signed-in hint (the API clears it too; this covers a lost response). */
-export function clearSession(): void {
+/**
+ * Forgets the session and the signed-in hint (the API clears it too; this covers a lost response).
+ * `to` is where the teacher goes after signing out themselves.
+ */
+export function clearSession(to?: string): void {
   const secure = location.protocol === 'https:' ? '; Secure' : '';
   document.cookie = `${SIGNED_IN_COOKIE}=; Max-Age=0; Path=/; SameSite=Lax${secure}`;
   // The next sign-in applies the account's theme again.
   localStorage.removeItem(THEME_USER_KEY);
-  if (session !== SIGNED_OUT) update(SIGNED_OUT);
+  if (to !== undefined) update({ ...SIGNED_OUT, signedOutTo: to });
+  // Already signed out: keep where that sign-out was going.
+  else if (session.accessToken) update(SIGNED_OUT);
 }
 
 /** The `gr_si` cookie: a hint that a refresh cookie exists. It grants nothing. */
@@ -63,14 +73,21 @@ let inFlight: Promise<RefreshResult> | null = null;
 /**
  * Trades the refresh cookie for a new access token. Single flight: callers that arrive while a
  * refresh is running share it, because the cookie rotates and sending the old one twice would
- * look like theft (REFRESH_TOKEN_REUSED) and sign the teacher out everywhere.
+ * look like theft (REFRESH_TOKEN_REUSED) and sign this browser out. Other tabs share the cookie,
+ * so they take turns: each request then carries the cookie the previous one received.
  * Resolves 'signedOut' when the API refuses; throws NetworkError when it can't be reached.
  */
 export function refreshSession(): Promise<RefreshResult> {
-  inFlight ??= runRefresh().finally(() => {
+  inFlight ??= inTurn(runRefresh).finally(() => {
     inFlight = null;
   });
   return inFlight;
+}
+
+/** One tab at a time. Browsers without Web Locks rely on the API's short grace period. */
+function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const locks = navigator.locks as LockManager | undefined;
+  return locks ? locks.request('auth-refresh', run) : run();
 }
 
 async function runRefresh(): Promise<RefreshResult> {

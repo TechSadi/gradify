@@ -1,9 +1,11 @@
-import { DEFAULT_NEXT_PATH, SIGNED_IN_COOKIE } from '@gradify/shared';
+import { DEFAULT_NEXT_PATH, PROXY_SECRET_HEADER, SIGNED_IN_COOKIE } from '@gradify/shared';
 import { type NextRequest, NextResponse } from 'next/server';
+import { readProxySecret } from './config';
 
 /**
- * Redirects only, from the gr_si hint (docs/ARCHITECTURE.md, Tokens and cookies). The hint
+ * Pages: redirects from the gr_si hint (docs/ARCHITECTURE.md, Tokens and cookies). The hint
  * grants nothing: RequireTeacher and the API check the real token.
+ * /api/*: adds the proxy secret; next.config.ts then forwards the request to the API.
  */
 
 /** Teacher sections; everything under them needs a signed-in teacher. */
@@ -25,8 +27,17 @@ export function redirectFor(pathname: string, search: string, hasHint: boolean):
   return null;
 }
 
+/** Replaces whatever the browser sent in that header: only this server may set it. */
+export function forwardToApi(request: NextRequest, secret: string | undefined): NextResponse {
+  const headers = new Headers(request.headers);
+  headers.delete(PROXY_SECRET_HEADER);
+  if (secret) headers.set(PROXY_SECRET_HEADER, secret);
+  return NextResponse.next({ request: { headers } });
+}
+
 export function middleware(request: NextRequest): NextResponse {
   const { pathname, search } = request.nextUrl;
+  if (isInSection(pathname, '/api')) return forwardToApi(request, readProxySecret());
   const hasHint = request.cookies.get(SIGNED_IN_COOKIE)?.value === '1';
   const target = redirectFor(pathname, search, hasHint);
   return target ? NextResponse.redirect(new URL(target, request.url)) : NextResponse.next();
@@ -35,6 +46,7 @@ export function middleware(request: NextRequest): NextResponse {
 // Written out: Next.js reads this at build time. middleware.test.ts keeps it in step.
 export const config = {
   matcher: [
+    '/api/:path*',
     '/dashboard/:path*',
     '/exams/:path*',
     '/sessions/:path*',

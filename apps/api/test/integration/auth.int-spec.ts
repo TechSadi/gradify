@@ -5,11 +5,14 @@ import {
   type AuthenticatedUser,
   CurrentUser,
 } from '../../src/common/decorators/currentUser.decorator';
+import { AuthService } from '../../src/modules/auth/auth.service';
 import { PasswordService } from '../../src/modules/auth/password';
+import { REFRESH_REUSE_GRACE_MS, RefreshTokenService } from '../../src/modules/auth/refresh';
 import { TokensService } from '../../src/modules/auth/tokens';
 import { cookiesOf, createTestApp, isCleared, nextIp, type TestApp } from '../support/app';
 import { createTestDatabase, type TestDatabase } from '../support/database';
 import { createTeacher } from '../support/factories';
+import { UsersService } from '../../src/modules/users/users.service';
 
 const PASSWORD = 'violet tractor 42 umbrella';
 const THIRTY_DAYS_SEC = 30 * 24 * 3600;
@@ -62,6 +65,13 @@ describe('Teacher auth', () => {
     const req = t.http().post('/api/auth/refresh');
     return raw === undefined ? req : req.set('Cookie', `gr_refresh=${raw}`);
   };
+
+  /** Makes a used token look as if it was rotated longer ago than the API forgives. */
+  const agePastGrace = (raw: string) =>
+    db.prisma.refreshToken.update({
+      where: { tokenHash: tokens.hashToken(raw) },
+      data: { usedAt: new Date(Date.now() - REFRESH_REUSE_GRACE_MS - 1000) },
+    });
 
   /** A verified teacher with a password, created straight in the database. */
   async function verifiedTeacher(data: { email?: string } = {}) {
@@ -292,6 +302,75 @@ describe('Teacher auth', () => {
     });
   });
 
+  describe('while a password reset is being saved', () => {
+    const NEW_HASH = 'the hash of the new password';
+
+    /** Sends a request that checks the old password, and commits the reset while it runs. */
+    async function duringReset(userId: string, send: () => Promise<{ status: number }>) {
+      const passwords = t.app.get(PasswordService);
+      const verify = passwords.verify.bind(passwords);
+      let accepted = () => {};
+      const oldPasswordAccepted = new Promise<void>((resolve) => (accepted = resolve));
+      jest.spyOn(passwords, 'verify').mockImplementationOnce(async (...args) => {
+        const valid = await verify(...args);
+        if (valid) accepted();
+        return valid;
+      });
+      return db.prisma
+        .$transaction(
+          async (tx) => {
+            await tx.user.update({
+              where: { id: userId },
+              data: { passwordHash: NEW_HASH, sessionVersion: { increment: 1 } },
+            });
+            await tx.refreshToken.deleteMany({ where: { userId } });
+            const answer = send();
+            await oldPasswordAccepted;
+            // Time to reach the write, which then waits for this transaction.
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            return { answer };
+          },
+          { timeout: 10_000 },
+        )
+        .then(({ answer }) => answer);
+    }
+
+    it('refuses a sign-in with the old password', async () => {
+      const user = await verifiedTeacher();
+
+      const res = await duringReset(user.id, async () => signIn({ email: user.email }));
+
+      expect(res).toMatchObject({
+        status: 401,
+        body: { error: { code: 'INVALID_CREDENTIALS' } },
+      });
+      expect(await db.prisma.refreshToken.count({ where: { userId: user.id } })).toBe(0);
+    });
+
+    it('refuses a password change that knew only the old password', async () => {
+      const { user, accessToken } = await signedIn();
+
+      const res = await duringReset(user.id, async () =>
+        t
+          .http()
+          .post('/api/auth/password/change')
+          .set('Authorization', `Bearer ${accessToken}`)
+          .send({ currentPassword: PASSWORD, newPassword: 'another tractor 43 parasol' }),
+      );
+
+      expect(res).toMatchObject({
+        status: 401,
+        body: { error: { code: 'INVALID_CREDENTIALS' } },
+      });
+      const stored = await db.prisma.user.findUniqueOrThrow({
+        where: { id: user.id },
+        omit: { passwordHash: false },
+      });
+      expect(stored.passwordHash).toBe(NEW_HASH);
+      expect(await db.prisma.refreshToken.count({ where: { userId: user.id } })).toBe(0);
+    });
+  });
+
   describe('POST /api/auth/refresh', () => {
     it('rotates the refresh token inside its family and returns a new access token', async () => {
       const { user, raw } = await signedIn();
@@ -366,6 +445,7 @@ describe('Teacher auth', () => {
       const { user, raw: first } = await signedIn();
       const other = await signIn({ email: user.email }).expect(200);
       const second = cookiesOf(await refresh(first).expect(200))['gr_refresh']!.value;
+      await agePastGrace(first);
 
       const res = await refresh(first).expect(401);
 
@@ -383,13 +463,55 @@ describe('Teacher auth', () => {
       );
     });
 
-    it('treats two refreshes racing with one token as reuse', async () => {
+    it('lets two tabs refresh at once with one token, and both sessions go on', async () => {
       const { raw } = await signedIn();
 
       const results = await Promise.all([refresh(raw), refresh(raw)]);
 
-      const statuses = results.map((res) => res.status).sort();
-      expect(statuses).toEqual([200, 401]);
+      expect(results.map((res) => res.status)).toEqual([200, 200]);
+      const [first, second] = results.map((res) => cookiesOf(res)['gr_refresh']!.value);
+      expect(first).not.toBe(second);
+      await refresh(first).expect(200);
+      await refresh(second).expect(200);
+    });
+
+    it('keeps the cookies when the server fails, so trying again works', async () => {
+      const { raw } = await signedIn(true);
+      const find = jest
+        .spyOn(t.app.get(UsersService), 'findActive')
+        .mockRejectedValueOnce(new Error('The database did not answer'));
+
+      const res = await refresh(raw).expect(500);
+
+      find.mockRestore();
+      expect(cookiesOf(res)).toEqual({});
+      // Nothing was rotated either: the same token is still the live one.
+      const token = await db.prisma.refreshToken.findUniqueOrThrow({
+        where: { tokenHash: tokens.hashToken(raw) },
+      });
+      expect(token.usedAt).toBeNull();
+      await refresh(raw).expect(200);
+    });
+
+    it('cannot slip a new token past "Sign out of all devices"', async () => {
+      const { user, raw } = await signedIn();
+      let rotated = () => {};
+      const isRotated = new Promise<void>((resolve) => (rotated = resolve));
+      let commit = () => {};
+      const mayCommit = new Promise<void>((resolve) => (commit = resolve));
+
+      // The new token exists, but its transaction is still open.
+      const rotation = t.app.get(RefreshTokenService).rotate(raw, {}, async () => {
+        rotated();
+        await mayCommit;
+      });
+      await isRotated;
+      const signOutAll = t.app.get(AuthService).signOutAll(user.id);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      commit();
+      await Promise.all([rotation, signOutAll]);
+
+      expect(await db.prisma.refreshToken.count({ where: { userId: user.id } })).toBe(0);
     });
 
     it('refuses a deleted account', async () => {
@@ -416,6 +538,18 @@ describe('Teacher auth', () => {
         await db.prisma.refreshToken.count({ where: { tokenHash: tokens.hashToken(raw) } }),
       ).toBe(0);
       await refresh(raw).expect(401);
+    });
+
+    it('also ends the session of someone who already used a copy of the token', async () => {
+      const { user, raw } = await signedIn();
+      const other = await signIn({ email: user.email }).expect(200);
+      const stolen = cookiesOf(await refresh(raw).expect(200))['gr_refresh']!.value;
+
+      await t.http().post('/api/auth/signout').set('Cookie', `gr_refresh=${raw}`).expect(204);
+
+      await refresh(stolen).expect(401);
+      // Another device stays signed in.
+      await refresh(cookiesOf(other)['gr_refresh']!.value).expect(200);
     });
 
     it('answers 204 without a cookie too', async () => {

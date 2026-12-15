@@ -471,6 +471,27 @@ describe('Sign in with Google', () => {
         .expect(403);
     });
 
+    it('says so when Google is not configured, without reporting a server error', async () => {
+      const bare = await createTestApp(db);
+      try {
+        const user = await createTeacher(db.prisma, {
+          email: email(),
+          emailVerifiedAt: new Date(),
+        });
+        const res = await bare
+          .http()
+          .post('/api/auth/google/link')
+          .set('Authorization', `Bearer ${bare.app.get(TokensService).signAccess(user)}`)
+          .expect(400);
+        expect(res.body.error).toEqual({
+          code: 'VALIDATION_ERROR',
+          message: 'Google sign-in isn’t available.',
+        });
+      } finally {
+        await bare.close();
+      }
+    });
+
     it('allows 20 link starts a minute from one IP address', async () => {
       const { agent, accessToken } = await signedIn();
       for (let i = 0; i < GOOGLE_START_RATE_LIMIT.max; i++) {

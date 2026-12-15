@@ -1,7 +1,8 @@
+import { PROXY_SECRET_HEADER } from '@gradify/shared';
 import { NextRequest } from 'next/server';
 import { describe, expect, it } from 'vitest';
 import { NAV_ITEMS } from './components/layout/navigation';
-import { config, middleware, redirectFor, TEACHER_SECTIONS } from './middleware';
+import { config, forwardToApi, middleware, redirectFor, TEACHER_SECTIONS } from './middleware';
 
 describe('redirectFor', () => {
   it.each([
@@ -44,6 +45,31 @@ describe('redirectFor', () => {
   });
 });
 
+describe('forwardToApi', () => {
+  const forwarded = (secret: string | undefined, sent?: string) => {
+    const request = new NextRequest('http://localhost:3000/api/health', {
+      headers: { accept: 'application/json', ...(sent && { [PROXY_SECRET_HEADER]: sent }) },
+    });
+    // How Next.js passes changed request headers on; it never sends these to the browser.
+    return forwardToApi(request, secret).headers;
+  };
+  const SENT = `x-middleware-request-${PROXY_SECRET_HEADER}`;
+
+  it('adds the secret that tells the API the request came through the web app', () => {
+    expect(forwarded('real').get(SENT)).toBe('real');
+    expect(forwarded('real').get('x-middleware-request-accept')).toBe('application/json');
+  });
+
+  it('never passes on a value the browser sent', () => {
+    expect(forwarded('real', 'guess').get(SENT)).toBe('real');
+    expect(forwarded(undefined, 'guess').get(SENT)).toBeNull();
+  });
+
+  it('does not answer with the secret', () => {
+    expect(forwarded('real').get(PROXY_SECRET_HEADER)).toBeNull();
+  });
+});
+
 describe('middleware', () => {
   it('redirects using the gr_si cookie only', () => {
     const signedOut = middleware(new NextRequest('http://localhost:3000/dashboard'));
@@ -67,8 +93,15 @@ describe('middleware', () => {
     expect(TEACHER_SECTIONS).toEqual(NAV_ITEMS.map((item) => item.href));
   });
 
-  it('only runs on the teacher, sign-in and verify routes', () => {
+  it('sends API calls on without a redirect', () => {
+    const res = middleware(new NextRequest('http://localhost:3000/api/auth/signin'));
+    expect(res.headers.get('location')).toBeNull();
+    expect(res.headers.get('x-middleware-next')).toBe('1');
+  });
+
+  it('only runs on the API, teacher, sign-in and verify routes', () => {
     expect(config.matcher).toEqual([
+      '/api/:path*',
       '/dashboard/:path*',
       '/exams/:path*',
       '/sessions/:path*',

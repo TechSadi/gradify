@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 const MIN_JWT_SECRET_LENGTH = 64;
 const MIN_IP_HASH_SECRET_LENGTH = 32;
+const MIN_PROXY_SECRET_LENGTH = 32;
 
 const required = z.string('is missing');
 const optional = z.string().optional();
@@ -53,6 +54,10 @@ const envSchema = z.object({
     MIN_IP_HASH_SECRET_LENGTH,
     `must be at least ${MIN_IP_HASH_SECRET_LENGTH} characters`,
   ),
+  PROXY_SECRET: z
+    .string()
+    .min(MIN_PROXY_SECRET_LENGTH, `must be at least ${MIN_PROXY_SECRET_LENGTH} characters`)
+    .optional(),
   GOOGLE_CLIENT_ID: optional,
   GOOGLE_CLIENT_SECRET: optional,
 
@@ -84,6 +89,9 @@ const envSchema = z.object({
 });
 
 export type Env = z.infer<typeof envSchema>;
+
+/** Every variable the API knows. A test compares it with render.yaml. */
+export const ENV_NAMES: string[] = Object.keys(envSchema.shape);
 
 /** Injection token for the validated environment. */
 export const ENV = Symbol('ENV');
@@ -175,7 +183,7 @@ function checkProduction(env: EnvSource, report: Report): void {
       report(name, 'must start with https:// in production');
     }
   }
-  for (const name of STORAGE) {
+  for (const name of ['PROXY_SECRET', ...STORAGE]) {
     if (!env[name]) report(name, 'is missing (required in production)');
   }
   for (const name of ['JWT_SECRET', 'IP_HASH_SECRET', 'EMAIL_FROM']) {

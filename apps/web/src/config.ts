@@ -6,6 +6,7 @@ import * as z from 'zod/mini';
 /** Shown publicly: the Contact link in the footer. */
 export const CONTACT_EMAIL = 'sadibou.dev@gmail.com';
 
+const MIN_PROXY_SECRET_LENGTH = 32;
 const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
 
 type EnvSource = Record<string, string | undefined>;
@@ -66,6 +67,29 @@ export function parseApiOrigin(source: EnvSource): string {
 /** Server only: where /api/* is forwarded. Used by next.config.ts. */
 export function readApiOrigin(): string {
   return parseApiOrigin({ NODE_ENV: process.env.NODE_ENV, API_ORIGIN: process.env.API_ORIGIN });
+}
+
+const proxySecret = z
+  .string('is missing')
+  .check(
+    z.minLength(MIN_PROXY_SECRET_LENGTH, `must be at least ${MIN_PROXY_SECRET_LENGTH} characters`),
+  );
+
+/** Required when a production build forwards to a deployed API, which refuses requests without it. */
+export function parseProxySecret(source: EnvSource): string | undefined {
+  const local = LOCAL_HOSTS.includes(parseUrl(source['API_ORIGIN'] ?? '')?.hostname ?? '');
+  const isRequired = source['NODE_ENV'] === 'production' && !local;
+  const schema = z.object({ PROXY_SECRET: isRequired ? proxySecret : z.optional(proxySecret) });
+  return parse(schema, source).PROXY_SECRET;
+}
+
+/** Server only: middleware.ts adds it to every /api/* request. */
+export function readProxySecret(): string | undefined {
+  return parseProxySecret({
+    NODE_ENV: process.env.NODE_ENV,
+    API_ORIGIN: process.env.API_ORIGIN,
+    PROXY_SECRET: process.env.PROXY_SECRET,
+  });
 }
 
 /** Lists every problem by variable name, never a value. */

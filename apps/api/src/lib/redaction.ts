@@ -1,3 +1,5 @@
+import { PROXY_SECRET_HEADER } from '@gradify/shared';
+
 /**
  * Fields that never leave the process in logs or error reports (docs/SECURITY.md, Privacy).
  * Matched by exact name; the logger and Sentry both use this list.
@@ -9,6 +11,7 @@ export const REDACTED_FIELDS = [
   'cookie',
   'Set-Cookie',
   'set-cookie',
+  PROXY_SECRET_HEADER,
   'password',
   'currentPassword',
   'newPassword',

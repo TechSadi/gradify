@@ -5,8 +5,10 @@ import { Check } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { AUTH_DESCRIPTION, AUTH_TITLE } from '@/components/layout/AuthSplit';
 import { Button } from '@/components/ui/button';
+import { SIGN_OUT_FAILED } from '@/lib/auth/AuthProvider';
 import { AuthLoading } from '@/lib/auth/RequireTeacher';
 import { updateUser } from '@/lib/auth/session';
 import { useAuth } from '@/lib/auth/useAuth';
@@ -44,7 +46,13 @@ export function VerifyEmailScreen() {
 
   const onChangeEmail = async () => {
     leaving.current = true;
-    await signOut();
+    try {
+      await signOut();
+    } catch {
+      leaving.current = false;
+      toast.error(SIGN_OUT_FAILED);
+      return;
+    }
     router.replace('/signup');
   };
 

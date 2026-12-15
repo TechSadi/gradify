@@ -1,10 +1,12 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { toast } from 'sonner';
 import { MobileTabBar } from '@/components/layout/MobileTabBar';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { SkipLink } from '@/components/layout/SkipLink';
 import { TopBar } from '@/components/layout/TopBar';
+import { SIGN_OUT_FAILED } from '@/lib/auth/AuthProvider';
 import { toShellTeacher } from '@/lib/auth/teacherDisplay';
 import { useAuth } from '@/lib/auth/useAuth';
 import { SAMPLE_ATTEMPTS } from '../sampleTeacher';
@@ -14,7 +16,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   const { user, signOut } = useAuth();
   if (!user) return null;
   const teacher = toShellTeacher(user);
-  const onSignOut = () => void signOut();
+  const onSignOut = () => void signOut().catch(() => toast.error(SIGN_OUT_FAILED));
 
   return (
     <div className="flex min-h-dvh flex-col md:flex-row">

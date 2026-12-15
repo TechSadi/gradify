@@ -15,6 +15,8 @@ import {
 
 const AUTH: AuthResponse = { accessToken: 'access-1', user: USER };
 
+const SIGNED_OUT = { accessToken: null, user: null, signedOutTo: null };
+
 const fetchMock = vi.fn<typeof fetch>();
 
 beforeEach(() => {
@@ -31,12 +33,12 @@ describe('session store', () => {
   it('starts empty and notifies subscribers of changes', () => {
     const listener = vi.fn();
     const unsubscribe = subscribe(listener);
-    expect(getSession()).toEqual({ accessToken: null, user: null });
+    expect(getSession()).toEqual(SIGNED_OUT);
 
     setSession(AUTH);
-    expect(getSession()).toEqual({ accessToken: 'access-1', user: USER });
+    expect(getSession()).toEqual({ ...AUTH, signedOutTo: null });
     clearSession();
-    expect(getSession()).toEqual({ accessToken: null, user: null });
+    expect(getSession()).toEqual(SIGNED_OUT);
     expect(listener).toHaveBeenCalledTimes(2);
     unsubscribe();
   });
@@ -46,13 +48,25 @@ describe('session store', () => {
 
     updateUser(USER);
 
-    expect(getSession()).toEqual({ accessToken: 'access-1', user: USER });
+    expect(getSession()).toEqual({ ...AUTH, signedOutTo: null });
   });
 
   it('does not sign anyone in when nobody is signed in', () => {
     updateUser(USER);
 
-    expect(getSession()).toEqual({ accessToken: null, user: null });
+    expect(getSession()).toEqual(SIGNED_OUT);
+  });
+
+  it('remembers where a sign-out goes until the next sign-in', () => {
+    setSession(AUTH);
+    clearSession('/signin');
+    // Such as a late 401 from a request that was still running.
+    clearSession();
+    expect(getSession().signedOutTo).toBe('/signin');
+
+    setSession(AUTH);
+    clearSession();
+    expect(getSession().signedOutTo).toBeNull();
   });
 
   it('reads the signed-in hint cookie and expires it on clear', () => {
@@ -83,6 +97,26 @@ describe('refreshSession', () => {
     expect(getSession().accessToken).toBe('access-1');
   });
 
+  it('waits for a refresh in another tab, so each sends the newest cookie', async () => {
+    let release = () => {};
+    const otherTab = new Promise<void>((resolve) => (release = resolve));
+    const request = vi.fn(async (_name: string, run: () => Promise<unknown>) => {
+      await otherTab;
+      return run();
+    });
+    vi.stubGlobal('navigator', { locks: { request } });
+    fetchMock.mockResolvedValue(json(200, AUTH));
+
+    const refreshed = refreshSession();
+    await Promise.resolve();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    release();
+    await expect(refreshed).resolves.toBe('signedIn');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('starts a new request once the previous one has finished', async () => {
     fetchMock.mockResolvedValueOnce(json(200, AUTH));
     fetchMock.mockResolvedValueOnce(json(200, { ...AUTH, accessToken: 'access-2' }));
@@ -101,7 +135,7 @@ describe('refreshSession', () => {
     );
 
     await expect(refreshSession()).resolves.toBe('signedOut');
-    expect(getSession()).toEqual({ accessToken: null, user: null });
+    expect(getSession()).toEqual(SIGNED_OUT);
     expect(hasSignedInHint()).toBe(false);
   });
 

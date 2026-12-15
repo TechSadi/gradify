@@ -100,7 +100,7 @@ export class AuthService {
     await this.lockout.clear(input.email);
 
     return this.prisma.transaction(async (tx) => {
-      await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+      await this.updateIfPasswordUnchanged(tx, user, { lastLoginAt: new Date() });
       const refreshToken = await this.refreshTokens.issue(
         tx,
         user.id,
@@ -111,11 +111,10 @@ export class AuthService {
     });
   }
 
-  async refresh(raw: string | undefined, client: ClientInfo): Promise<AuthSession> {
-    const { userId, token } = await this.refreshTokens.rotate(raw, client);
-    const user = await this.users.findActive(userId);
-    if (!user) throw new AppError('UNAUTHENTICATED');
-    return this.session(user, token);
+  refresh(raw: string | undefined, client: ClientInfo): Promise<AuthSession> {
+    return this.refreshTokens.rotate(raw, client, (tx, userId, token) =>
+      this.sessionFor(tx, userId, token),
+    );
   }
 
   signOut(raw: string | undefined): Promise<void> {
@@ -152,9 +151,10 @@ export class AuthService {
     const persistent = await this.refreshTokens.isPersistent(currentRefresh, user.id);
     const passwordHash = await this.passwords.hash(input.newPassword);
     return this.prisma.transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: user.id },
-        data: { passwordHash, passwordChangedAt: new Date(), sessionVersion: { increment: 1 } },
+      await this.updateIfPasswordUnchanged(tx, user, {
+        passwordHash,
+        passwordChangedAt: new Date(),
+        sessionVersion: { increment: 1 },
       });
       await this.refreshTokens.revokeAll(tx, user.id);
       const refreshToken = await this.refreshTokens.issue(tx, user.id, { persistent }, client);
@@ -174,6 +174,23 @@ export class AuthService {
   /** The session for a teacher just signed in inside `tx` (also used by Google sign-in). */
   async sessionFor(tx: Tx, userId: string, refreshToken: IssuedRefreshToken): Promise<AuthSession> {
     return this.session(await this.mustFind(userId, tx), refreshToken);
+  }
+
+  /**
+   * For requests allowed by a password that was checked before this transaction. A reset or
+   * change saved in between made that password an old one, so the request is refused. The update
+   * waits for one that is still being saved, then compares again.
+   */
+  private async updateIfPasswordUnchanged(
+    tx: Tx,
+    user: { id: string; passwordHash: string | null },
+    data: Prisma.UserUpdateManyMutationInput,
+  ): Promise<void> {
+    const { count } = await tx.user.updateMany({
+      where: { id: user.id, passwordHash: user.passwordHash, deletedAt: null },
+      data,
+    });
+    if (count === 0) throw new AppError('INVALID_CREDENTIALS');
   }
 
   private session(user: ActiveUser, refreshToken: IssuedRefreshToken): AuthSession {

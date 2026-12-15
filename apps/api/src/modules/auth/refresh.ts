@@ -22,15 +22,20 @@ const RAW_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const MAX_USER_AGENT_LENGTH = 512;
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
+/**
+ * A token used this recently may come back: another tab refreshing at the same moment, or a page
+ * reloaded before the answer (and its new cookie) arrived. Later than this it counts as theft.
+ */
+export const REFRESH_REUSE_GRACE_MS = 10_000;
 
-type RotateOutcome =
-  | { kind: 'rotated'; userId: string; token: IssuedRefreshToken }
-  | { kind: 'reused'; userId: string }
-  | { kind: 'invalid' };
+type RotateOutcome<T> =
+  { kind: 'rotated'; result: T } | { kind: 'reused'; userId: string } | { kind: 'invalid' };
 
 /**
  * Rotating refresh tokens in families (ARCHITECTURE.md, Tokens and cookies). The database keeps
- * only SHA-256 hashes. A token that comes back after it was used revokes its whole family.
+ * only SHA-256 hashes. A token that comes back after it was used (and the short grace period)
+ * revokes its whole family. Everything that adds or removes tokens of a teacher who is already
+ * signed in locks their user row first, so a refresh can't slip a new token past a sign-out.
  */
 @Injectable()
 export class RefreshTokenService {
@@ -65,46 +70,43 @@ export class RefreshTokenService {
     return { raw, persistent: options.persistent };
   }
 
-  /** Swaps a refresh token for the next one in its family. */
-  async rotate(
+  /**
+   * Swaps a refresh token for the next one in its family. `finish` builds the answer in the same
+   * transaction: when it fails nothing was rotated, and the browser can try again.
+   */
+  async rotate<T>(
     raw: string | undefined,
     client: ClientInfo,
-  ): Promise<{
-    userId: string;
-    token: IssuedRefreshToken;
-  }> {
+    finish: (tx: Tx, userId: string, token: IssuedRefreshToken) => Promise<T>,
+  ): Promise<T> {
     if (!raw || !RAW_TOKEN.test(raw)) throw new AppError('UNAUTHENTICATED');
     const tokenHash = this.tokens.hashToken(raw);
 
     // Decide inside the transaction, throw after it: a revoked family must stay revoked.
-    const outcome = await this.prisma.transaction(async (tx): Promise<RotateOutcome> => {
+    const outcome = await this.prisma.transaction(async (tx): Promise<RotateOutcome<T>> => {
+      const owner = await tx.refreshToken.findUnique({
+        where: { tokenHash },
+        select: { userId: true },
+      });
+      if (!owner || !(await this.lockUser(tx, owner.userId))) return { kind: 'invalid' };
+      // Read after the lock: a sign-out or another refresh may have just finished.
       const current = await tx.refreshToken.findUnique({ where: { tokenHash } });
       if (!current) return { kind: 'invalid' };
 
-      const revokeFamily = async (): Promise<RotateOutcome> => {
+      if (current.usedAt && Date.now() - current.usedAt.getTime() > REFRESH_REUSE_GRACE_MS) {
         await tx.refreshToken.deleteMany({ where: { familyId: current.familyId } });
         return { kind: 'reused', userId: current.userId };
-      };
-
-      if (current.usedAt) return revokeFamily();
+      }
       if (current.expiresAt.getTime() <= Date.now()) return { kind: 'invalid' };
 
-      // Two requests with the same token: the row lock lets one through, the other sees usedAt.
-      const claimed = await tx.refreshToken.updateMany({
-        where: { id: current.id, usedAt: null },
-        data: { usedAt: new Date() },
-      });
-      if (claimed.count === 0) return revokeFamily();
-
-      const user = await tx.user.findFirst({
-        where: { id: current.userId, deletedAt: null },
-        select: { id: true },
-      });
-      if (!user) return { kind: 'invalid' };
+      // The grace period runs from the first use.
+      if (!current.usedAt) {
+        await tx.refreshToken.update({ where: { id: current.id }, data: { usedAt: new Date() } });
+      }
 
       const token = await this.issue(
         tx,
-        user.id,
+        current.userId,
         {
           persistent: current.persistent,
           familyId: current.familyId,
@@ -113,7 +115,7 @@ export class RefreshTokenService {
         },
         client,
       );
-      return { kind: 'rotated', userId: user.id, token };
+      return { kind: 'rotated', result: await finish(tx, current.userId, token) };
     });
 
     if (outcome.kind === 'reused') {
@@ -124,14 +126,24 @@ export class RefreshTokenService {
       throw new AppError('REFRESH_TOKEN_REUSED');
     }
     if (outcome.kind === 'invalid') throw new AppError('UNAUTHENTICATED');
-    return { userId: outcome.userId, token: outcome.token };
+    return outcome.result;
   }
 
-  /** Signs out one browser. Unknown or missing tokens are fine. */
+  /**
+   * Signs out one browser: its whole family, so a copy of the token that someone else already
+   * swapped stops working too. Unknown or missing tokens are fine.
+   */
   async revoke(raw: string | undefined): Promise<void> {
     if (!raw || !RAW_TOKEN.test(raw)) return;
-    await this.prisma.refreshToken.deleteMany({
-      where: { tokenHash: this.tokens.hashToken(raw) },
+    const tokenHash = this.tokens.hashToken(raw);
+    await this.prisma.transaction(async (tx) => {
+      const token = await tx.refreshToken.findUnique({
+        where: { tokenHash },
+        select: { userId: true, familyId: true },
+      });
+      if (!token) return;
+      await this.lockUser(tx, token.userId);
+      await tx.refreshToken.deleteMany({ where: { familyId: token.familyId } });
     });
   }
 
@@ -160,7 +172,18 @@ export class RefreshTokenService {
   }
 
   async revokeAll(tx: Tx, userId: string): Promise<void> {
+    await this.lockUser(tx, userId);
     await tx.refreshToken.deleteMany({ where: { userId } });
+  }
+
+  /**
+   * Holds the teacher's row until the transaction ends; false when the account is gone. The mode
+   * doesn't block inserts that only point at the teacher.
+   */
+  private async lockUser(tx: Tx, userId: string): Promise<boolean> {
+    const rows = await tx.$queryRaw<unknown[]>`
+      SELECT 1 FROM users WHERE id = ${userId}::uuid AND deleted_at IS NULL FOR NO KEY UPDATE`;
+    return rows.length > 0;
   }
 
   private expiryFromNow(persistent: boolean): Date {

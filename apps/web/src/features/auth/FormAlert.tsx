@@ -3,10 +3,20 @@
 import { CircleAlert } from 'lucide-react';
 import { type ReactNode, useEffect, useRef } from 'react';
 
-/** A form-wide error, such as wrong credentials. Takes focus so screen readers announce it. */
+/**
+ * A form-wide error, such as wrong credentials. Takes focus when it appears or its text changes,
+ * so screen readers announce it, but not when the form merely renders again.
+ */
 export function FormAlert({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => ref.current?.focus(), [children]);
+  const announced = useRef<string | null>(null);
+  // After every render: `children` can be a new object with the same text.
+  useEffect(() => {
+    const text = ref.current?.textContent ?? '';
+    if (text === announced.current) return;
+    announced.current = text;
+    ref.current?.focus();
+  });
 
   return (
     <div

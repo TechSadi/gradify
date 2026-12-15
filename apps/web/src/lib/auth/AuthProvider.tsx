@@ -25,11 +25,12 @@ export type AuthStatus = 'loading' | 'signedIn' | 'signedOut' | 'error';
 export interface AuthContextValue {
   status: AuthStatus;
   user: UserDTO | null;
-  /**
-   * Where to go after the teacher's own sign-out (`/signin`, or what endSession named), so the
-   * guard doesn't add a `next`. Null when the session ended on its own.
-   */
+  /** See Session.signedOutTo: `/signin` after signOut, or what endSession named. */
   signedOutTo: string | null;
+  /**
+   * Rejects, still signed in, when the API can't do it: only the API can remove the HttpOnly
+   * refresh cookie, and looking signed out with it in place would be unsafe on a shared computer.
+   */
   signOut: () => Promise<void>;
   /**
    * For sessions the API has already ended (Sign out of all devices, account deleted):
@@ -39,6 +40,9 @@ export interface AuthContextValue {
   /** Tries the page-load refresh again after a network error. */
   retry: () => void;
 }
+
+/** Toast for a signOut that rejected. Not in the mockups (DESIGN-NOTES 4.5). */
+export const SIGN_OUT_FAILED = 'We couldn’t sign you out. Check your connection and try again.';
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -53,7 +57,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const session = useSyncExternalStore(subscribe, getSession, getServerSession);
   const [bootstrap, setBootstrap] = useState<Bootstrap>('pending');
   const [attempt, setAttempt] = useState(0);
-  const [signedOutTo, setSignedOutTo] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -69,20 +72,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [attempt]);
 
   const signOut = useCallback(async () => {
-    setSignedOutTo('/signin');
-    try {
-      await api('/api/auth/signout', { method: 'POST', auth: false });
-    } catch {
-      // Signed out on this device either way; the refresh token expires on its own.
-    } finally {
-      clearSession();
-    }
+    await api('/api/auth/signout', { method: 'POST', auth: false });
+    clearSession('/signin');
   }, []);
 
-  const endSession = useCallback((to: string) => {
-    setSignedOutTo(to);
-    clearSession();
-  }, []);
+  const endSession = useCallback((to: string) => clearSession(to), []);
 
   const retry = useCallback(() => {
     setBootstrap('pending');
@@ -97,8 +91,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         : bootstrap === 'error'
           ? 'error'
           : 'signedOut';
-    return { status, user: session.user, signedOutTo, signOut, endSession, retry };
-  }, [session.user, bootstrap, signedOutTo, signOut, endSession, retry]);
+    const { user, signedOutTo } = session;
+    return { status, user, signedOutTo, signOut, endSession, retry };
+  }, [session, bootstrap, signOut, endSession, retry]);
 
   return <AuthContext value={value}>{children}</AuthContext>;
 }

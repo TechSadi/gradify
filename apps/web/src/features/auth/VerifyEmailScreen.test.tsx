@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AuthContextValue } from '@/lib/auth/AuthProvider';
+import { type AuthContextValue, SIGN_OUT_FAILED } from '@/lib/auth/AuthProvider';
 import { clearSession, getSession, setSession } from '@/lib/auth/session';
 import { expectAccessible } from '@/test/axe';
 import { errorResponse, jsonResponse, USER } from '@/test/fixtures';
@@ -11,6 +11,9 @@ import { VerifyEmailScreen } from './VerifyEmailScreen';
 const replace = vi.fn();
 const push = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace, push }) }));
+
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock('sonner', () => ({ toast: { error: toastError } }));
 
 const auth = vi.hoisted(() => ({ value: {} as AuthContextValue }));
 vi.mock('@/lib/auth/useAuth', () => ({ useAuth: () => auth.value }));
@@ -203,6 +206,16 @@ describe('VerifyEmailScreen: who can see it', () => {
     expect(signOut).toHaveBeenCalled();
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/signup'));
     expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it('"Change it" stays here when signing out fails', async () => {
+    signOut.mockRejectedValueOnce(new Error('offline'));
+    render(<VerifyEmailScreen />);
+
+    await setup().click(screen.getByRole('button', { name: 'Change it' }));
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith(SIGN_OUT_FAILED));
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it('sends a signed-out visitor to sign in, coming back here', () => {

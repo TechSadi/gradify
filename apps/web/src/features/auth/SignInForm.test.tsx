@@ -127,7 +127,7 @@ describe('SignInForm', () => {
       password: 'correct horse',
       keepSignedIn: true,
     });
-    expect(getSession()).toEqual({ accessToken: 'tok', user: USER });
+    expect(getSession()).toEqual({ accessToken: 'tok', user: USER, signedOutTo: null });
     expect(localStorage.length).toBe(0);
   });
 
@@ -148,7 +148,7 @@ describe('SignInForm', () => {
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/verify-email'));
     expect(replace).toHaveBeenCalledTimes(1);
-    expect(getSession()).toEqual({ accessToken: 'tok', user: unverified });
+    expect(getSession()).toEqual({ accessToken: 'tok', user: unverified, signedOutTo: null });
   });
 
   it('ignores a next page on another site', async () => {
