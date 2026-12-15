@@ -5,23 +5,8 @@ import { resolve } from 'node:path';
 import pino, { type DestinationStream, type Logger, type LoggerOptions } from 'pino';
 import { type HttpLogger, pinoHttp } from 'pino-http';
 import type { Env } from '../config/env';
+import { CENSOR, REDACTED_FIELDS } from './redaction';
 
-const REDACTED_FIELDS = [
-  'Authorization',
-  'authorization',
-  'Cookie',
-  'cookie',
-  'Set-Cookie',
-  'set-cookie',
-  'password',
-  'currentPassword',
-  'newPassword',
-  'token',
-  'accessToken',
-  'refreshToken',
-  'code',
-  'response', // student answers
-];
 // Pino wildcards match one level each, so every depth needs its own path.
 const REDACTED_PREFIXES = ['', '*', '*.*', '*.*.*'];
 
@@ -39,7 +24,7 @@ export function createLogger(
       paths: REDACTED_PREFIXES.flatMap((prefix) =>
         REDACTED_FIELDS.map((field) => `${prefix}["${field}"]`),
       ),
-      censor: '[redacted]',
+      censor: CENSOR,
     },
   };
   if (destination) return pino(options, destination);

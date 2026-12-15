@@ -10,6 +10,11 @@ describe('constants', () => {
       MAX_PASSWORD_LENGTH: 128,
       EMAIL_CODE_LENGTH: 6,
       EMAIL_CODE_RESEND_COOLDOWN_SEC: 60,
+      EMAIL_CODE_TTL_MIN: 15,
+      EMAIL_CODE_MAX_ATTEMPTS: 5,
+      RESET_TOKEN_LENGTH: 43,
+      PASSWORD_RESET_TTL_MIN: 30,
+      PASSWORD_RESET_RESEND_COOLDOWN_SEC: 60,
       MIN_STUDENT_NAME_LENGTH: 2,
       MAX_STUDENT_NAME_LENGTH: 60,
       MIN_MCQ_OPTIONS: 2,
@@ -30,7 +35,32 @@ describe('constants', () => {
       MAX_SOCKET_PAYLOAD_BYTES: 65_536,
       MAX_SOCKETS_PER_TEACHER: 10,
       MAX_SOCKETS_PER_STUDENT: 3,
+      TEACHER_TOKEN_TYPE: 'teacher',
+      REFRESH_COOKIE: 'gr_refresh',
+      SIGNED_IN_COOKIE: 'gr_si',
+      GOOGLE_OAUTH_COOKIE: 'gr_oauth',
+      GOOGLE_OAUTH_TTL_MIN: 10,
+      GOOGLE_SIGN_IN_ERROR: 'google',
+      GOOGLE_START_RATE_LIMIT: { max: 20, windowMs: 60_000 },
+      GOOGLE_LINK_PARAM: 'google',
+      GOOGLE_LINK_RESULTS: ['linked', 'taken', 'error'],
+      SESSION_REFRESH_TTL_HOURS: 12,
     });
+  });
+
+  it('match the sign-in lockout and REST limits in SECURITY.md', () => {
+    expect(constants.SIGN_IN_LOCKOUT).toEqual({
+      maxFailures: 5,
+      windowMs: 900_000,
+      lockMs: 900_000,
+    });
+    expect(constants.GLOBAL_IP_RATE_LIMIT).toEqual({ max: 300, windowMs: 60_000 });
+    expect(constants.SIGN_UP_RATE_LIMIT).toEqual({ max: 5, windowMs: 3_600_000 });
+    expect(constants.SIGN_IN_RATE_LIMIT).toEqual({ max: 10, windowMs: 60_000 });
+    expect(constants.VERIFY_EMAIL_RATE_LIMIT).toEqual({ max: 10, windowMs: 900_000 });
+    expect(constants.FORGOT_PASSWORD_RATE_LIMIT).toEqual({ max: 5, windowMs: 3_600_000 });
+    expect(constants.FORGOT_PASSWORD_EMAIL_RATE_LIMIT).toEqual({ max: 3, windowMs: 3_600_000 });
+    expect(constants.DELETE_ACCOUNT_RATE_LIMIT).toEqual({ max: 5, windowMs: 900_000 });
   });
 
   it('match the rate limit table in SOCKET-EVENTS.md', () => {
@@ -41,5 +71,17 @@ describe('constants', () => {
     expect(constants.LIVE_WATCH_RATE_LIMIT).toEqual({ max: 20, windowMs: 10_000 });
     expect(constants.SESSION_COMMAND_RATE_LIMIT).toEqual({ max: 10, windowMs: 10_000 });
     expect(constants.REJOIN_RATE_LIMIT).toEqual({ max: 10, windowMs: 60_000 });
+  });
+
+  it('lets Sentry collect no request, user or variable data', () => {
+    const { frameContextLines, httpBodies, ...rest } = constants.SENTRY_DATA_COLLECTION;
+    const leaves = Object.values(rest).flatMap((value) =>
+      typeof value === 'object' ? Object.values(value) : [value],
+    );
+
+    expect(httpBodies).toEqual([]);
+    expect(leaves.length).toBeGreaterThan(0);
+    expect(leaves.every((value) => value === false)).toBe(true);
+    expect(frameContextLines).toBe(5);
   });
 });

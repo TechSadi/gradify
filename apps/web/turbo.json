@@ -3,11 +3,11 @@
   "extends": ["//"],
   "tasks": {
     "build": {
-      "env": ["API_ORIGIN", "NEXT_PUBLIC_*"],
+      "env": ["API_ORIGIN", "PROXY_SECRET", "NEXT_PUBLIC_*"],
       "inputs": ["$TURBO_DEFAULT$", ".env.local"]
     },
     "typecheck": {
-      "env": ["API_ORIGIN", "NEXT_PUBLIC_*"]
+      "env": ["API_ORIGIN", "PROXY_SECRET", "NEXT_PUBLIC_*"]
     },
     "test": {
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/design/DESIGN-NOTES.md"]

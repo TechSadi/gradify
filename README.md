@@ -63,6 +63,22 @@ app reaches it. Colours and components are at <http://localhost:3000/dev/design-
 > **Setup in progress.** Every page opens, but only shows a placeholder. The demo teacher has no
 > password yet, so it can't be used to sign in.
 
+### Sign in with Google (optional)
+
+Without a Google client, the Google buttons come straight back to sign-in with an error. To try
+it with your own Google account:
+
+1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), create an
+   **OAuth client ID** of type **Web application** (set up the consent screen first if asked, with
+   yourself as a test user).
+2. Add `http://localhost:3000` under **Authorized JavaScript origins** and
+   `http://localhost:3000/api/auth/google/callback` under **Authorized redirect URIs**. The callback
+   goes through the web app, so its cookies stay first-party.
+3. Put the client ID and secret in `apps/api/.env` as `GOOGLE_CLIENT_ID` and
+   `GOOGLE_CLIENT_SECRET`, then restart `pnpm dev`.
+
+In production the redirect URI is `APP_URL/api/auth/google/callback`.
+
 ### Import worker (Python)
 
 The worker that reads PDF and Word exams has its own Python environment. Create it once, in
@@ -92,7 +108,10 @@ pnpm --filter @gradify/e2e exec playwright install chromium webkit
 ```
 
 `pnpm e2e` then opens the site in desktop Chromium and in WebKit at phone size (390 px wide). It starts
-the web app, or uses the one already running on port 3000.
+the web app and the API, or uses the ones already running on ports 3000 and 4000. The sign-in tests need
+the database: run `pnpm db:up` and `pnpm db:migrate` first. Before the tests it empties the local Redis
+(rate-limit counters only) and creates the test teacher `e2e.teacher@example.com`. Locally the tests run
+one at a time, because the dev servers, Docker and two browsers share one machine.
 
 ## Commands
 
@@ -118,6 +137,134 @@ the web app, or uses the one already running on port 3000.
 Every push and pull request runs lint, type checks, unit, integration, import worker and Playwright tests
 (`.github/workflows/ci.yml`). It also fails when a production dependency has a known high or critical
 vulnerability; `pnpm audit --prod` shows the details. Dependabot proposes updates every week.
+
+## Deploy checklist
+
+The API runs on Render (Docker, `apps/api/render.yaml`), the web app on Vercel, the database on Neon. Once
+set up, both deploy by themselves on every push to `main`. Never push to `main` while an exam is running.
+
+Keep every password and key below in a password manager, never in a file in this repo.
+
+### 1. Create the services
+
+- [ ] `main` contains what you want to deploy.
+- [ ] [Neon](https://neon.com): a project in a region near Frankfurt, where `render.yaml` puts the API. Copy
+      both connection strings: **pooled** (the host contains `-pooler`) and **direct**.
+- [ ] [Upstash](https://upstash.com): a Redis database in a nearby region. Copy the `rediss://` address.
+- [ ] [Backblaze B2](https://www.backblaze.com/cloud-storage): a **private** bucket and an application key
+      limited to that bucket. Uploads come later, but the API doesn't start in production without these
+      values. In the bucket's lifecycle settings, choose **Keep only the last version of the file**.
+- [ ] [Resend](https://resend.com): an API key with sending access only. Without your own domain, send
+      from `onboarding@resend.dev`; Resend then delivers only to your own address, so nobody else can
+      verify an account yet.
+
+### 2. Migrate the Neon database
+
+Run this on your PC, in PowerShell, from the root of the repo. Paste the **direct** connection string
+when asked.
+
+```powershell
+$env:DIRECT_DATABASE_URL = Read-Host "Neon direct URL"
+pnpm --filter "@gradify/api" exec prisma migrate deploy
+Remove-Item Env:DIRECT_DATABASE_URL
+```
+
+The second line prints the host it connects to: check that it is Neon, not `localhost`. The last line
+matters, because `pnpm db:migrate` would otherwise keep using Neon in that window.
+
+The API doesn't migrate when it starts. Each time a change adds a folder to `apps/api/prisma/migrations`,
+run this again **before** you push to `main`.
+
+### 3. Render (API)
+
+- [ ] In Render, choose **New > Blueprint**, pick this repo and the branch `main`, and set the Blueprint
+      path to `apps/api/render.yaml`.
+- [ ] Fill in the variables. If Render refuses an empty optional one, type its default or delete it
+      afterwards.
+
+| Variable                   | Value                                                                              |
+| -------------------------- | ---------------------------------------------------------------------------------- |
+| `NODE_ENV`                 | `production`                                                                       |
+| `APP_NAME`                 | `Gradify`                                                                          |
+| `APP_URL`                  | Address of the web app, such as `https://gradify.vercel.app` (corrected in step 5) |
+| `APP_ORIGIN`               | The same address, with no path and no `/` at the end                               |
+| `TRUST_PROXY_HOPS`         | `2` (Vercel and Render)                                                            |
+| `DATABASE_URL`             | Neon **pooled** connection string                                                  |
+| `DIRECT_DATABASE_URL`      | Neon **direct** connection string                                                  |
+| `REDIS_URL`                | Upstash address, starting with `rediss://`                                         |
+| `JWT_SECRET`               | A new secret (command below)                                                       |
+| `ACCESS_TOKEN_TTL_SECONDS` | `900`                                                                              |
+| `REFRESH_TOKEN_TTL_DAYS`   | `30`                                                                               |
+| `IP_HASH_SECRET`           | Another new secret, different from `JWT_SECRET`                                    |
+| `PROXY_SECRET`             | A third new secret. Vercel gets the same value                                     |
+| `GOOGLE_CLIENT_ID`         | Optional: from Google Cloud Console. Set both Google values, or neither            |
+| `GOOGLE_CLIENT_SECRET`     | Optional: same place                                                               |
+| `S3_ENDPOINT`              | `https://` plus the endpoint shown on the B2 bucket                                |
+| `S3_REGION`                | The region part of that endpoint, such as `eu-central-003`                         |
+| `S3_ACCESS_KEY_ID`         | B2 `keyID`                                                                         |
+| `S3_SECRET_ACCESS_KEY`     | B2 `applicationKey`                                                                |
+| `S3_BUCKET_UPLOADS`        | Name of the B2 bucket                                                              |
+| `EMAIL_TRANSPORT`          | `resend`                                                                           |
+| `RESEND_API_KEY`           | Resend API key                                                                     |
+| `EMAIL_FROM`               | `onboarding@resend.dev`, or `no-reply@<your domain>` once Resend has verified it   |
+| `SENTRY_DSN`               | Optional: DSN of a Sentry project for the API                                      |
+| `IMPORT_PYTHON_BIN`        | `/opt/venv/bin/python` (not used until the import worker is in the image)          |
+| `IMPORT_MAX_MEMORY_KB`     | `300000`                                                                           |
+| `LOG_LEVEL`                | `info`                                                                             |
+
+Run this once for each secret:
+
+```sh
+node -e "console.log(require('crypto').randomBytes(64).toString('base64url'))"
+```
+
+Don't add `PORT` or `RENDER_GIT_COMMIT` (Render sets them), or `SMTP_HOST` and `SMTP_PORT` (development
+only). Render asks for values only when the Blueprint is created: if `render.yaml` gains a variable later,
+add it by hand under **Environment**. If a value is wrong, the deploy fails and its log names the variable.
+
+### 4. Vercel (web app)
+
+- [ ] Import this repo and set **Root Directory** to `apps/web`. Keep the detected framework (Next.js) and
+      commands, and keep files outside the root directory included, because the app needs
+      `packages/shared`.
+- [ ] Add the variables **before** the first deploy, for Production and Preview:
+
+| Variable                       | Value                                                                 |
+| ------------------------------ | --------------------------------------------------------------------- |
+| `API_ORIGIN`                   | Render address of the API, such as `https://gradify-api.onrender.com` |
+| `PROXY_SECRET`                 | The same value as on Render. The API refuses requests without it      |
+| `NEXT_PUBLIC_SOCKET_URL`       | The same Render address                                               |
+| `NEXT_PUBLIC_APP_URL`          | Address of the web app, the same as `APP_URL`                         |
+| `NEXT_PUBLIC_APP_NAME`         | `Gradify`                                                             |
+| `NEXT_PUBLIC_SENTRY_DSN`       | Optional: DSN of a Sentry project for the web app                     |
+| `ENABLE_EXPERIMENTAL_COREPACK` | `1`, so that Vercel uses the pnpm version pinned in `package.json`    |
+
+No address ends with a `/`. These values are built into the app: after changing one, redeploy.
+
+Preview deployments show the pages, but signing in fails there: the API accepts only `APP_ORIGIN`.
+
+### 5. Connect the two
+
+- [ ] If Vercel gave the app another address than expected, correct `APP_URL` and `APP_ORIGIN` on Render and
+      `NEXT_PUBLIC_APP_URL` on Vercel, then redeploy both.
+- [ ] With Google sign-in: add the address to the authorized JavaScript origins, and
+      `<address>/api/auth/google/callback` to the authorized redirect URIs.
+
+### 6. Check it
+
+- [ ] `https://<Render address>/api/health` answers `"ok":true`, with the commit you pushed as `release`.
+      The first answer can take a minute, because the free service sleeps after 15 minutes without visits.
+- [ ] `https://<Render address>/api/health/ready` answers `"db":"up"`. Don't let a monitor call this one: it
+      wakes the database.
+- [ ] `https://<Vercel address>/api/health` gives the same answer as Render, through the web app.
+- [ ] `https://<Render address>/api/users/me` answers `FORBIDDEN`, and the same path on the Vercel address
+      answers `UNAUTHENTICATED`. If both say `FORBIDDEN`, the two `PROXY_SECRET` values differ.
+- [ ] Sign up with your own email address, enter the code, and sign out and in again.
+- [ ] Rate limits count each visitor separately. On your PC, ask for a password reset for six different
+      made-up addresses: the sixth is refused. Then try once on a phone using mobile data: it must work. If
+      the phone is refused too, `TRUST_PROXY_HOPS` is too low.
+- [ ] Have [cron-job.org](https://cron-job.org) or UptimeRobot open `https://<Render address>/api/health`
+      every 10 minutes, so the API stays awake.
 
 ## Where things are
 

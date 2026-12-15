@@ -1,0 +1,95 @@
+# Render Blueprint: the API, on one free web service (README, Deploy checklist).
+# In the Render dashboard, set the Blueprint path to apps/api/render.yaml.
+services:
+  - type: web
+    name: gradify-api
+    runtime: docker
+    plan: free
+    # Can't be changed later. Keep Neon and Upstash in a region close to it.
+    region: frankfurt
+    branch: main
+    # Paths start at the root of the repo, which is also the Docker build context.
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    # Only what ends up in the image: a change to the web app alone must not restart the API.
+    buildFilter:
+      paths:
+        - apps/api/**
+        - packages/shared/**
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - tsconfig.base.json
+        - .dockerignore
+      ignoredPaths:
+        - apps/api/test/**
+        - apps/api/**/*.spec.ts
+    # `sync: false`: the value is set in the Render dashboard, never here. Render asks for them
+    # when the Blueprint is created; add variables that come later in the dashboard by hand.
+    # Not listed: PORT and RENDER_GIT_COMMIT (set by Render), SMTP_* (development only).
+    envVars:
+      - key: NODE_ENV
+        sync: false
+      - key: APP_NAME
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: APP_ORIGIN
+        sync: false
+      - key: TRUST_PROXY_HOPS
+        sync: false
+
+      # Neon: pooled host, then direct host
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_DATABASE_URL
+        sync: false
+      # Upstash
+      - key: REDIS_URL
+        sync: false
+
+      - key: JWT_SECRET
+        sync: false
+      - key: ACCESS_TOKEN_TTL_SECONDS
+        sync: false
+      - key: REFRESH_TOKEN_TTL_DAYS
+        sync: false
+      - key: IP_HASH_SECRET
+        sync: false
+      # The same value as on Vercel
+      - key: PROXY_SECRET
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+
+      # Backblaze B2
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_BUCKET_UPLOADS
+        sync: false
+
+      - key: EMAIL_TRANSPORT
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+
+      - key: SENTRY_DSN
+        sync: false
+      - key: IMPORT_PYTHON_BIN
+        sync: false
+      - key: IMPORT_MAX_MEMORY_KB
+        sync: false
+      - key: LOG_LEVEL
+        sync: false

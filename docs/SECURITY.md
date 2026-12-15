@@ -26,10 +26,10 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 ```
 
 - **REST goes through Vercel's `/api/*` rewrite**, so for the browser the API is same-origin.
-  - Cookies are first-party: `gr_refresh` (`HttpOnly; Secure; SameSite=Lax; Path=/api/auth`), `gr_pt_<sessionId>` (`HttpOnly; Secure; SameSite=Lax; Path=/api/student`). A cross-site page can't make the browser send them on a POST, and every state-changing endpoint also requires the `Authorization: Bearer` access token, which a cross-site page can't read. So no CSRF token is needed; the `Origin` header is still checked against `APP_ORIGIN` on every non-GET request as defence in depth.
+  - Cookies are first-party: `gr_refresh` (`HttpOnly; Secure; SameSite=Lax; Path=/api/auth`), `gr_pt_<sessionId>` (`HttpOnly; Secure; SameSite=Lax; Path=/api/student`). A cross-site page can't make the browser send them on a POST, and every state-changing endpoint also requires the `Authorization: Bearer` access token, which a cross-site page can't read. So no CSRF token is needed; the `Origin` header is still checked against `APP_ORIGIN` on every request other than GET, HEAD and OPTIONS as defence in depth (`common/guards/origin.guard.ts`, a global guard after the rate limit). A missing or `null` Origin is refused too (403 `FORBIDDEN`), decided 2026-12-13: browsers always send one on these methods, so only scripts are affected, and they can set it.
   - CORS allows only `APP_ORIGIN`, with credentials.
 - **Socket.IO connects straight to Render** (Vercel can't proxy WebSockets). The only credential is the access token in the handshake, never a cookie, so cross-site WebSocket hijacking has nothing to ride on. Socket.IO CORS allows only `APP_ORIGIN`.
-- **Direct requests to the Render URL** (bypassing Vercel) get the same checks. Cookies aren't sent there (different site), so only bearer tokens work.
+- **Direct REST requests to the Render URL** (bypassing Vercel) are refused with 403 `FORBIDDEN`, except `/api/health[/ready]`. `apps/web/src/middleware.ts` adds the header `X-Proxy-Secret` (`PROXY_SECRET`, replacing any value the browser sent) and `common/guards/proxy.guard.ts` checks it before the rate limits. Without this, a caller could invent an `X-Forwarded-For` for every request and never reach a per-IP limit.
 
 ## Controls by area
 
@@ -39,15 +39,17 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 | --- | --- |
 | Argon2id password hashing (`m=19456 KiB, t=2, p=1`), unique salt | `modules/auth/password.ts` |
 | Password length 10–128, checked against a bundled top-100k breached list, no composition rules, paste allowed | `packages/shared/src/schemas/auth.ts`, `modules/auth/breached.ts` |
-| Email verification (6-digit code, hashed, 15 min, 5 tries, 60 s resend cooldown) before any exam action (`VerifiedEmailGuard`) | `modules/auth/verify.*` |
+| Email verification (6-digit code from `crypto.randomInt`, stored as an HMAC-SHA256 keyed from `JWT_SECRET`, compared in constant time, 15 min, 5 tries counted atomically, 60 s resend cooldown) before any exam action (`VerifiedEmailGuard`) | `modules/auth/verify.ts` |
 | Same error for unknown email, wrong password and Google-only accounts (`INVALID_CREDENTIALS`); forgot-password always 204 | `modules/auth/auth.service.ts` |
-| Account lockout: 5 failed sign-ins per account per 15 min → 15 min lock; per-IP limits on top (see Rate limits) | `modules/auth/lockout.ts` (Redis) |
+| Account lockout: 5 failed sign-ins (or wrong current passwords on password change) per account per 15 min → 15 min lock, ended early by a password reset; per-IP limits on top (see Rate limits) | `modules/auth/lockout.ts` (Redis) |
 | Access JWT: HS256 only (algorithm pinned), 15 min, `typ` claim separates teacher and student tokens, `sv` claim checked against `users.sessionVersion` | `modules/auth/tokens.ts`, `realtime/socketAuth.ts` |
 | Access token kept in memory only on the web (never localStorage) | `apps/web/src/lib/auth/` |
-| Refresh token: 32 random bytes, stored as SHA-256, rotated on every use, reuse revokes the family, 30 days persistent / 12 h otherwise | `modules/auth/refresh.ts` |
-| Password reset: 32-byte token in the URL **fragment** (`#token=`, never sent to servers or logged), stored hashed, 30 min, single use; on reset all sessions end | `modules/auth/reset.ts` |
-| Google: authorization code + PKCE + `state`; ID token checked for `iss`, `aud`, `exp`, `email_verified`; links only to a matching **verified** email | `modules/auth/google/` |
-| Sign out of all devices; session ends on password change/reset and account deletion | `users.sessionVersion` |
+| Refresh token: 32 random bytes, stored as SHA-256, rotated on every use, reuse (later than 10 s after the first use) revokes the family, sign-out ends the family, 30 days persistent / 12 h otherwise | `modules/auth/refresh.ts` |
+| Password reset: 32-byte token in the URL **fragment** (`#token=`, never sent to servers or logged; the page removes it from the address bar once read), stored hashed, 30 min, single use, only the newest link works; on reset all sessions end | `modules/auth/reset.ts`, `apps/web/src/features/auth/ResetPasswordScreen.tsx` |
+| Google: authorization code + PKCE (S256) + `state` + `nonce`, kept in a one-use HttpOnly cookie (10 min); ID token checked for RS256 signature, `iss`, `aud`, `exp`, `nonce`, `email_verified`; matches by Google `sub` first, then by the email Google verified. An account with that email that was never verified loses its password and every session when Google links it (pre-registration takeover). Failures redirect to `/signin?error=google` and log only a reason, never the code or token | `modules/auth/google/` |
+| Sign out of all devices; session ends on password change/reset and account deletion. A sign-in or password change that checked the old password while a reset was being saved is refused | `users.sessionVersion` (deletion removes the user and its tokens); `updateIfPasswordUnchanged` in `modules/auth/auth.service.ts` |
+| Linking Google from Settings: started by a Bearer request, and the callback checks that this browser's refresh cookie belongs to the teacher named in `gr_oauth`, so a forged cookie can't attach someone's Google account to another teacher. Disconnect is refused for an account without a password, which could no longer sign in | `modules/auth/google/` |
+| Account deletion re-checks the password (sign-in lockout applies) and the typed email; Google-only accounts confirm with the email alone | `modules/users/users.service.ts` |
 | Optional TOTP 2FA for teachers | Milestone 7 if time allows (SPEC › Open questions) |
 
 ### Student (guest) access
@@ -68,7 +70,7 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 - **Socket permissions** are checked from the database on every command (owner of the session, owner of the attempt), never cached from the handshake.
 - **Teachers never receive per-question student answers** (decided). No endpoint, export or socket event returns `answers.response` to a teacher. Analytics return aggregates only.
 - **Authorization matrix test:** `apps/api/test/integration/authz.int-spec.ts` creates teacher A, teacher B, student X (session of A) and student Y, then calls **every** route and socket event as each identity and asserts the expected 200/404/401. A new route without a matrix entry fails CI.
-- Verified email required for exam, import, session and export routes.
+- Verified email required for every teacher route (`VerifiedEmailGuard`, global) except `GET /api/users/me`, `verify-email[/resend]` and `signout-all` (`@AllowUnverified`).
 
 ### Answer secrecy and exam integrity
 
@@ -90,7 +92,8 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 - Prisma parameterises all queries. Raw SQL (`$queryRaw`) is allowed only with tagged templates, never string concatenation; Semgrep rule enforces it.
 - Rich text: question stems allow a small Markdown subset (bold, italic, code, line breaks). Rendered with `react-markdown` + `rehype-sanitize`, no raw HTML, no images or links in v1. Nothing uses `dangerouslySetInnerHTML`.
 - Names (teacher, student, exam titles) render as React text. Excel exports prefix cells starting with `= + - @` with `'`. PDF exports draw text, never HTML.
-- Open redirects: `next=` parameters go through `safeNextPath` (relative paths only, no `//`, no `\`, no control characters).
+- Open redirects: `next=` parameters go through `safeNextPath` in `packages/shared` (relative paths only, no `//`, no `\`, no control characters, at most 2048 characters; anything else becomes `/dashboard`).
+- Auth forms keep their submit button disabled until React has hydrated, so an early click can't submit the form natively and put the password in the URL.
 
 ### File uploads and the import worker (ASVS V12)
 
@@ -108,24 +111,25 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 ### Transport, headers and browser hardening (ASVS V9, V14)
 
 - HTTPS only. HSTS `max-age=63072000; includeSubDomains` (preload once a real domain is used).
-- Web (`apps/web/src/lib/securityHeaders.ts`, sent by `next.config.ts`): HSTS as above, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=(), fullscreen=(self)`, and the **CSP** below. Fonts are self-hosted by `next/font`, so no Google Fonts origin.
-  - Enforced now: `frame-ancestors 'none'` (browsers ignore it in a report-only policy).
-  - Report-only now: `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.backblazeb2.com; font-src 'self'; connect-src 'self' <SOCKET_URL> wss://<socket-host> https://*.backblazeb2.com https://*.ingest.sentry.io; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com`. Development adds `'unsafe-eval'`, which Next.js needs there.
-  - **Before launch (milestone 7):** enforce the full policy and replace `'unsafe-inline'` in `script-src`. A nonce has to change on every request, so it comes from `middleware.ts`, not `next.config.ts`, and makes pages dynamic; hashes keep the public pages static. Pick one then.
-- API: `helmet` defaults with the HSTS value above, `x-powered-by` off, JSON only, body limit 256 kB.
-- Cookies: `__Host-` prefix where the path allows (`__Host-gr_si`); others `Secure; HttpOnly; SameSite=Lax`.
+- Web (`apps/web/src/lib/securityHeaders.ts`, sent by `next.config.ts` on every path except `/api/*`, which carries the API's own headers through the rewrite): HSTS as above, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` (for browsers older than `frame-ancestors`), `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=(), fullscreen=(self)`, `Cross-Origin-Opener-Policy: same-origin` (Google sign-in is a redirect, not a popup), no `X-Powered-By`, and the **CSP** below. Fonts are self-hosted by `next/font`, so no Google Fonts origin.
+  - **Enforced** since step 1.8 (no report-only policy): `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.backblazeb2.com; font-src 'self'; connect-src 'self' <SOCKET_URL> wss://<socket-host> https://*.backblazeb2.com [<Sentry DSN origin>]; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'`. Development adds `'unsafe-eval'`, which Next.js needs there. The Sentry origin is the host of `NEXT_PUBLIC_SENTRY_DSN`, and only when it is set. `e2e/tests/security.spec.ts` opens the existing pages in Chromium and WebKit and fails on any violation.
+  - **Before launch (milestone 7):** replace `'unsafe-inline'` in `script-src` (Next.js and next-themes add inline scripts). A nonce has to change on every request, so it comes from `middleware.ts`, not `next.config.ts`, and makes pages dynamic; hashes keep the public pages static. Pick one then.
+- API (`app.setup.ts`): `helmet` with a CSP for a JSON API, `default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `X-Frame-Options: DENY` and the HSTS value above; helmet's other defaults stay (`nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy: same-origin`, `Origin-Agent-Cluster`, `X-DNS-Prefetch-Control: off`, `X-Permitted-Cross-Domain-Policies: none`). `x-powered-by` off, JSON only, body limit 256 kB.
+- Cookies: `gr_refresh` and `gr_pt_<sessionId>` are `Secure; HttpOnly; SameSite=Lax` with a narrow `Path`. The signed-in hint `gr_si` is `Secure; SameSite=Lax; Path=/` and not HttpOnly; it holds no secret and grants nothing, so it has no `__Host-` prefix (decided). `Secure` follows `APP_URL`: always on in production (https is enforced by `env.ts`), off for local `http://localhost`, where WebKit would drop the cookies (decided 2026-12-12).
 
 ### Rate limits
 
-REST limits use a sliding window in Upstash Redis keyed by IP (from `TRUST_PROXY_HOPS`) and, where noted, by account; memory fallback in dev. Socket limits are in `docs/SOCKET-EVENTS.md`.
+REST limits use a sliding window keyed by IP (`req.ip`, from `TRUST_PROXY_HOPS`; trustworthy because `ProxyGuard` only lets the web app's proxy through) and, where noted, by account. Route limits and the sign-in lockout count in Upstash Redis (`lib/redis.ts`, ioredis over `rediss://`, one script call per check), with a memory fallback when `REDIS_URL` is unset or Redis fails. The global per-IP limit counts in memory only (single instance; keeps ordinary requests off the Upstash budget), and `/api/health` is exempt from it. Store keys hold a SHA-256 of the IP or email, never the value. A refused request gets 429 `RATE_LIMITED` with `Retry-After`. Socket limits are in `docs/SOCKET-EVENTS.md`.
 
 | Endpoint | Limit |
 | --- | --- |
-| Global per IP (everything) | 300 / min |
+| Global per IP (everything but `/api/health`, in memory) | 300 / min |
 | `POST /api/auth/signup` | 5 / hour / IP |
 | `POST /api/auth/signin` | 10 / min / IP, plus account lockout (5 failures / 15 min) |
-| `POST /api/auth/password/forgot` | 5 / hour / IP, 3 / hour / email |
-| `POST /api/auth/verify-email[/resend]` | 10 / 15 min / account; resend 60 s cooldown |
+| `GET /api/auth/google/start`, `POST /api/auth/google/link` | 20 / min / IP each (the callback needs the cookie these set, so this bounds it too). A refused start is a browser navigation, so it redirects to `/signin?error=google` instead of answering 429 (`modules/auth/google/googleStart.filter.ts`) |
+| `DELETE /api/users/me` | 5 / 15 min / IP, plus the account lockout on wrong passwords |
+| `POST /api/auth/password/forgot` | 5 / hour / IP, 3 / hour / email (counted for every email, with or without an account, in `PasswordResetService`) |
+| `POST /api/auth/verify-email[/resend]` | 10 / 15 min / account, both together (counted in `EmailVerificationService`, since the guard runs before sign-in is known); resend 60 s cooldown |
 | `POST /api/student/join`, code lookup | 10 / min and 50 / hour / IP; global wrong-code anomaly → Turnstile |
 | `POST /api/student/attempt/submit` | 10 / min / participant (idempotent anyway) |
 | `POST /api/imports/upload-url`, `POST /api/imports` | 10 / hour / teacher |
@@ -138,7 +142,8 @@ Upstash budget: about 2 commands per limited request. Autosave and other socket 
 
 - Collect the minimum. Students: a display name, monitoring events (if on), a hashed IP (HMAC) and a short user-agent string for abuse detection only. No tracking, no analytics cookies, no ads.
 - Teachers: name, email, optional title/school/photo.
-- Logs redact `Authorization`, `Cookie`, `Set-Cookie`, `password`, `token`, `code`, answer `response` fields, and never include student names (participant ids only). Sentry has `sendDefaultPii: false` and scrubs query strings and URL fragments.
+- Logs redact `Authorization`, `Cookie`, `Set-Cookie`, `password`, `token`, `code`, answer `response` fields, and never include student names (participant ids only). The field list is `apps/api/src/lib/redaction.ts`, shared by the logger and Sentry; `app.setup.spec.ts` logs a real request carrying a password and a cookie and checks neither appears.
+- Sentry (off without a DSN) collects nothing about requests or users: Sentry 11 replaced `sendDefaultPii: false` with `dataCollection`, and every category is off (`SENTRY_DATA_COLLECTION` in `packages/shared`, checked against Sentry's `ExhaustiveDataCollection` type, so an SDK update that adds a category fails the build). `beforeSend` also scrubs: API events keep only the method, the route template and the user or participant id; web events keep only the page address; query strings and URL fragments are stripped everywhere, breadcrumbs included.
 - Retention: attempts and results 12 months (free), import originals 30 days, refresh tokens deleted on expiry, audit logs 12 months.
 - Account deletion deletes everything the teacher owns, including students' attempts in their sessions and files in B2 (every version: a plain S3 delete on B2 only hides the file).
 - Privacy policy and terms (milestone 7) written for GDPR-style expectations and for the possibility that students are minors.

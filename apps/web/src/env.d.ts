@@ -6,6 +6,7 @@ declare namespace NodeJS {
     readonly NEXT_PUBLIC_SOCKET_URL?: string;
     readonly NEXT_PUBLIC_SENTRY_DSN?: string;
     readonly API_ORIGIN?: string;
+    readonly PROXY_SECRET?: string;
   }
 }
 

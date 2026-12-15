@@ -46,7 +46,7 @@ Colours are inspired by exam.net, the builder layout by Wayground, the dashboard
 | 3 | Teacher sign up (`StyleCSignUp`) | `/signup` | Default, field errors, password strength hint | Google button first, then email form. |
 | 4 | Teacher sign in (`StyleCSignIn`) | `/signin` | Default, wrong credentials, locked out | "Keep me signed in on this device" = 30-day session; unchecked = browser session. |
 | 5 | Forgot / reset password (`StyleCPassword`) | `/forgot-password`, `/reset-password#token=…` (token in the URL fragment) | Forgot → Check inbox → Set new password → Done | Reset link valid 30 minutes. Resend countdown. |
-| 6 | Verify email (`StyleCVerify`) | `/verify-email` | Enter 6-digit code → Verified | Verified state offers **Create my first exam** and **Go to dashboard**. |
+| 6 | Verify email (`StyleCVerify`) | `/verify-email` | Enter 6-digit code → Verified | Verified state offers **Create my first exam** and **Go to dashboard**. While the 60 s cooldown runs, "Resend code" is muted text "Resend code in 0:42"; after a resend, "We sent a new code." is announced. Pasting a code fills all six boxes. **Change it** signs out and opens sign up. Not in the mockup, decided in step 1.4. |
 | 7 | 404 & error states (`StyleCErrors`) | `app/not-found.tsx` + inline states on `/join/*` and `/exam/*` | 404, Wrong code, Not open yet, Closed, Full (150), Offline/reconnecting | Offline is a banner/overlay inside the exam, not a page. |
 
 ### 2.2 Teacher app (login required)
@@ -55,7 +55,7 @@ All teacher routes sit in the `(teacher)` route group. They use the **App shell*
 
 | # | Screen (board) | Route | Sidebar item | Notes |
 | --- | --- | --- | --- | --- |
-| 8 | Dashboard (`StyleCDashboard`) | `/dashboard` | Overview | Greeting + date, Import / New exam buttons, 4 stat cards, LIVE NOW banner (only if a session is running), exams table with tabs All / Drafts / Scheduled / Live / Closed. |
+| 8 | Dashboard (`StyleCDashboard`) | `/dashboard` | Overview | Greeting + date, Import / New exam buttons, 4 stat cards, LIVE NOW banner (only if a session is running), exams table with tabs All / Drafts / Scheduled / Live / Closed. Greeting from the browser clock: "Good morning" (5–11), "afternoon" (12–17), "evening", then a title and the surname when the name starts with one ("Dr. Ndiaye"), else the first name. With no exams (decided in step 1.7) every tab shows the empty state "No exams yet" / "Create your first exam, or import one from a PDF or Word file." / **New exam**; Import PDF / Word and New exam open `/exams/new`. |
 | 9 | My exams (`StyleCExams`) | `/exams` | Exams | Card grid, same tabs, "Sort: Last edited". Card CTA changes by status (Edit / Open live view / View results). |
 | 10 | Create exam (`StyleCNewExam`) | `/exams/new` | Exams | Step 1: Start from scratch / Import PDF or Word / Duplicate an exam. Step 2: title, course, time limit, instructions. |
 | 11 | Exam builder (`StyleCBuilder`) | `/exams/[examId]/edit` | Exams | Breadcrumb, "Draft · saved", **Settings / Preview / Publish** in the top bar. Stats bar "5 questions · 7 points · 15 minutes". One card per question. Right column: Publish checklist + Delivery. |
@@ -67,7 +67,7 @@ All teacher routes sit in the `(teacher)` route group. They use the **App shell*
 | 16 | Results & analytics (`StyleCResults`) | `/sessions/[sessionId]/results` | Analytics | Tabs Overview / Questions / Students. Export PDF / Export Excel. |
 | 17 | Student submissions (`StyleCSubmission`) | `/sessions/[sessionId]/submissions` (pop-up via `?student=<participantId>`) | Analytics | Full-width list. Filters: All students (n) / Flagged (n) / No flags. Row = avatar, name, score, monitoring badge, "View details ›". Details only in a **pop-up card**. |
 | — | Analytics index | `/analytics` | Analytics | List of closed and running sessions linking to #16. Reuse the Sessions table styling (no separate board). |
-| 18 | Account, plan & usage (`StyleCAccount`) | `/settings` (`?tab=profile|plan|notifications`) | Settings | Tabs: Profile and sign-in / Plan and usage / Notifications. Appearance: Light / Dark / System. Danger zone: Delete account. |
+| 18 | Account, plan & usage (`StyleCAccount`) | `/settings` (`?tab=profile|plan|notifications`) | Settings | Tabs: Profile and sign-in / Plan and usage / Notifications. Appearance: Light / Dark / System. Danger zone: Delete account. Decided in step 1.7 (not in the mockup): **Change photo** waits for uploads (phase 4); email is read-only; Google row "Not connected" + **Connect**, and **Disconnect** only for accounts with a password; accounts without a password read "No password yet. You sign in with Google." with **Set a password** (emails the reset link); **Change password** opens a dialog (Current password, New password with the strength hint); a fourth row "Sign out of all devices" / "Signs you out everywhere, including this browser." with **Sign out everywhere** and a confirm dialog; **Delete account** opens "Delete your account?" asking "Type your email to confirm" (plus Password when the account has one), the red button stays off until the email matches, then the teacher lands on `/` with "Your account was deleted.". Appearance is a radio group. Plan and usage and Notifications are read-only until phase 6. |
 
 ### 2.3 Student exam (no account)
 
@@ -106,9 +106,11 @@ Every colour is a CSS variable. Components use **semantic tokens only** (e.g. `b
 | `--background` | `#FBF8F3` (cream) | `#161C27` | Page ground |
 | `--card` | `#FFFFFF` | `#1F2735` | Cards, tables, dialogs |
 | `--surface` | `#F4EFE6` | `#263042` | Table header rows, subtle panels, segmented-control track |
+| `--band` | `#F4EFE6` | `#1B2230` | Full-width homepage band behind the three steps |
 | `--border` | `#E8E1D4` | `#313C50` | 1 px warm borders |
 | `--input` | `#FFFFFF` | `#1B2230` | Text input background |
 | `--input-border` | `#D9D0C0` | `#3A465B` | Text inputs (1.5 px) |
+| `--outline` | `#A39A8A` | `#56627A` | Outlined button on the homepage (1.5 px) |
 | `--foreground` | `#253041` | `#EAEEF4` | Main text |
 | `--foreground-sub` | `#4A5568` | `#B3BDCC` | Secondary text, body copy |
 | `--muted-foreground` | `#667085` | `#93A0B4` | Labels, hints, meta |
@@ -142,6 +144,7 @@ Every colour is a CSS variable. Components use **semantic tokens only** (e.g. `b
 | `--navbar` | `#2C3648` | `#111722` | Public navbar, join screen stage |
 | `--navbar-foreground` | `#E6EBF2` | `#E6EBF2` | Teacher sign in link |
 | `--navbar-sub` | `#C9D1DD` | `#C9D1DD` | Navbar links, text on the auth panel and stage |
+| `--navbar-muted` | `#A3AEBF` | `#A3AEBF` | Public footer text |
 | `--navbar-border` | `#4A566B` | `#4A566B` | Theme button on navy |
 | `--navbar-outline` | `#8C99AD` | `#8C99AD` | Teacher sign up button |
 | `--accent-on-navy` | `#7DD3F5` | `#7DD3F5` | Avatar initials in the sidebar, ticks on the auth panel |
@@ -229,9 +232,10 @@ shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these h
 4. **Borders:** 1 px warm borders (`--border`). Shadows only on pop-overs, dialogs, dropdowns and the selected segmented item (`0 1px 2px rgba(0,0,0,.08)`).
 5. **Spacing:** 4 px grid. Cards pad 20–24 px. Page padding 32 px desktop, 16 px mobile.
 6. **Touch targets:** student answer options at least **62 px** tall; any tappable control at least 44 × 44 px on mobile.
+   **Widths:** mobile-first; every page works with no sideways scrolling at 360, 390, 768, 1024 and 1440 px. Text never overflows its container.
 7. **Status = colour + label/icon**, never colour alone (accessibility).
 8. **Theme** follows the device setting by default, with a sun/moon override saved per browser (teachers can also set Light / Dark / System in Settings → Appearance).
-9. **Max content widths:** teacher main area 1100 px; public sections 1240 px (hero inner 1180 px); student exam column 820 px; join and result cards 420–640 px.
+9. **Max content widths:** teacher main area 1100 px; public sections 1240 px of content, plus the page padding (`max-w-public`); student exam column 820 px; join and result cards 420–640 px.
 
 ### 4.2 Teacher app shell (desktop ≥ 1024 px)
 
@@ -270,13 +274,22 @@ shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these h
 
 ### 4.4 Public pages
 
-- **Navbar:** navy (`#2C3648`, dark `#111722`), height ~64 px. Left: logo. Centre: How it works, Features, FAQ (anchor links). Right: compact "Student exam code" input with arrow button, **Teacher sign up** (white outline/soft), **Teacher sign in**, theme toggle. On mobile the navbar keeps only logo, Sign in and theme toggle; the code field moves into the hero.
+- **Navbar:** navy (`#2C3648`, dark `#111722`), height ~64 px. Left: logo. Centre: How it works, Features, FAQ (anchor links). Right: compact "Student exam code" input with arrow button, **Teacher sign up** (white outline/soft), **Teacher sign in**, theme toggle. When something doesn't fit, it moves into a **menu** (decided 2026-12-12; this replaces the mockup's phone navbar, which had no menu):
+
+  | Width | Bar | Menu panel |
+  | --- | --- | --- |
+  | < 768 px | logo, theme toggle, menu button | How it works, Features, FAQ, Teacher sign up, Teacher sign in |
+  | 768–1023 px | logo, code field, Teacher sign in, theme toggle, menu button | sections + Teacher sign up |
+  | 1024–1180 px | + Teacher sign up | sections |
+  | ≥ 1181 px | everything, no menu button | — |
+
+  The menu button (44 × 44, Lucide `Menu` / `X`, "Open menu" / "Close menu") is a disclosure with `aria-expanded`. The panel drops below the bar on navy, with items at least 44 px tall. It closes on Esc (focus returns to the button), on a link click and on a route change. Below 768 px the code field moves into the hero.
 - **Hero:**
   - Wavy navy header shape that dips deeper on the right, with an **amber curved band** under it. Draw it as one SVG behind header + hero (no straight strips). The curve must sweep smoothly across the full width (not flat then curved). Keep the navy band shallow.
-  - Headline in **two sizes, weight 500, normal letter spacing (no extra tracking)**: line 1 "Online exams," at **34 px** (mobile 23 px); line 2 "made simple for teachers" at **52 px** (mobile 32 px).
-  - Sub-copy 16–17 px, then **Create a free teacher account** (navy pill) and **I'm a student, join an exam** (secondary pill), then the hint "Students never need an account. They join with a code."
-  - Hero card on the right: **small (~420 px)** simple dashboard glimpse: "My exams", "+ New exam", three rows (Biology quiz · Live, Chemistry test · Scheduled, Algebra practice · Draft) with skeleton lines. It sits fully on the cream ground and must not touch the navy or amber shapes. **No floating stat numbers.**
-- Sections below: "From question paper to results in three steps" (3 numbered cards), "Everything you need to run fair exams" (6 feature cards with Lucide icons, `minmax(300px,1fr)` grid), student band "Students just need the code" with **Try the student view**, FAQ accordion (4 items, +/− sign), footer (Privacy, Terms, Contact, © 2026 Gradify).
+  - Headline in **two sizes, weight 500, normal letter spacing (no extra tracking)**: line 1 "Online exams," at **34 px** (mobile 23 px); line 2 "made simple for teachers" at **52 px** (mobile 32 px). The HTML export still has an older one-size headline; these sizes win.
+  - Sub-copy 16–17 px, then **Create a free teacher account** (navy pill) and **I'm a student, join an exam** (secondary pill), on phones the exam-code card, then the hint "Students never need an account. They join with a code."
+  - Hero card on the right: **small (~420 px)** simple dashboard glimpse: "My exams", "+ New exam", three rows (Biology quiz · Live, Chemistry test · Scheduled, Algebra practice · Draft) with skeleton lines. Its pill colours are decorative and follow the mockup, not §3.3. It sits fully on the cream ground and must not touch the navy or amber shapes. **No floating stat numbers.**
+- Sections below: "From question paper to results in three steps" (3 numbered cards), "Everything you need to run fair exams" (6 feature cards with Lucide icons, `minmax(300px,1fr)` grid), student band "Students just need the code" with **Try the student view**, FAQ accordion (4 items, +/− sign), footer on every public page (Privacy, Terms, Contact, © 2026 Gradify). Contact opens an email to `CONTACT_EMAIL` in `apps/web/src/config.ts`.
 
 ### 4.5 Auth pages (sign up, sign in, password, verify)
 
@@ -285,6 +298,12 @@ shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these h
 - Inputs: 46 px tall, 12 px radius, 1.5 px `--input-border`, label 13/600 above, error text 13 px `--danger-text` below. Focus = 2 px `--ring`.
 - Google button first, then an "or" divider, then email form.
 - New-password placeholder: "At least 10 characters". The mockups say 8, but the minimum is 10 (SECURITY.md).
+- Password strength hint (sign-up, `zxcvbn-ts`, loaded on the first keystroke): four 4 px bars and one 12 px line. Score 0–1: one `--danger` bar, "Weak. Try a longer password or a few unrelated words."; 2: two `--success` bars, "Good. Add a symbol to make it stronger." (or "Good. A few more characters make it stronger." when it has a symbol); 3: three bars, "Strong."; 4: four bars, "Very strong.". The API still enforces the rules.
+- The terms checkbox starts **unticked** (the mockup shows it ticked): consent has to be given. Its error is "Accept the terms to continue.".
+- Wrong credentials, locked out, rate limited and network errors show in a `--danger-soft` alert above the fields, which takes focus. Locked out adds **Reset your password**. A taken email shows under the email field with **Sign in instead**.
+- The Google button is a link (`/api/auth/google/start`) styled as the mockup's button: it leaves the app for Google. On sign-in it carries `next` and the "Keep me signed in" choice.
+- A failed Google sign-in returns to `/signin?error=google`, which shows "We couldn’t sign you in with Google. Try again or use your email and password." in the same alert (not in the mockups).
+- Teacher shell: the avatar in the phone top bar and the avatar/name block at the bottom of the sidebar open an account menu with the name, the email and **Sign out**. If signing out fails, the teacher stays signed in and a toast says "We couldn’t sign you out. Check your connection and try again." (not in the mockups).
 
 ### 4.6 Student screens
 
@@ -397,7 +416,7 @@ Charts (results page): plain SVG or Recharts. Bars `--sky`, hover `--sky-text`, 
 
 ## 9. Theme
 
-Follows the device by default. The sun/moon button (public navbar, teacher top bar, student exam header) and Settings › Appearance (Light / Dark / System) override it. The choice is saved in localStorage as `gr-theme` (`light` | `dark` | `system`) and applied as the `dark` class on `<html>` by a tiny inline script in `app/layout.tsx` **before first paint**, so there is no flash. Use `next-themes` (`attribute="class"`, `storageKey="gr-theme"`) rather than hand-rolling it. A teacher's Settings choice is also saved on their account (`users.theme`) and applied on sign-in. Students' choice stays in localStorage only.
+Follows the device by default. The sun/moon button (public navbar, teacher top bar, student exam header) and Settings › Appearance (Light / Dark / System) override it. The choice is saved in localStorage as `gr-theme` (`light` | `dark` | `system`) and applied as the `dark` class on `<html>` by a tiny inline script in `app/layout.tsx` **before first paint**, so there is no flash. Use `next-themes` (`attribute="class"`, `storageKey="gr-theme"`) rather than hand-rolling it. A teacher's Settings choice is also saved on their account (`users.theme`) and applied on sign-in: `ThemeSync` applies it once per teacher per browser (marker `gr-theme-user` in localStorage, removed on sign-out), so the sun/moon button still overrides it for that browser. Students' choice stays in localStorage only.
 
 Every screen exists in both themes in the mockups. Check both before calling a screen done.
 

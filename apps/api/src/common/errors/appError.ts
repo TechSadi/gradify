@@ -11,7 +11,7 @@ const HTTP_STATUS: Record<ErrorCode, number> = {
 
   EMAIL_TAKEN: 409,
   INVALID_CREDENTIALS: 401,
-  ACCOUNT_LOCKED: 429,
+  ACCOUNT_LOCKED: 423,
   EMAIL_NOT_VERIFIED: 403,
   CODE_INVALID: 400,
   CODE_EXPIRED: 400,
@@ -50,20 +50,25 @@ export interface AppErrorOptions {
   details?: unknown;
   /** The underlying error, for debugging. The client never sees it. */
   cause?: unknown;
+  /** When a refused request may be tried again. Sent as `Retry-After` in whole seconds. */
+  retryAfterMs?: number;
 }
 
 /** An expected failure. AllExceptionsFilter turns it into `{ error: { code, message, details? } }`. */
 export class AppError extends Error {
   readonly status: number;
   readonly details: unknown;
+  readonly retryAfterSec: number | undefined;
 
   constructor(
     readonly code: ErrorCode,
-    { message = ERROR_MESSAGES[code], details, cause }: AppErrorOptions = {},
+    { message = ERROR_MESSAGES[code], details, cause, retryAfterMs }: AppErrorOptions = {},
   ) {
     super(message, { cause });
     this.name = 'AppError';
     this.status = HTTP_STATUS[code];
     this.details = details;
+    this.retryAfterSec =
+      retryAfterMs === undefined ? undefined : Math.max(1, Math.ceil(retryAfterMs / 1000));
   }
 }

@@ -5,7 +5,7 @@ The target layout of the repo. Claude Code builds it in milestone 0 (setup); mos
 ```text
 gradify/
 ├── CLAUDE.md                         # rules Claude Code reads every session (see below)
-├── README.md                         # what it is, how to run it locally
+├── README.md                         # what it is, how to run it locally, deploy checklist
 ├── package.json                      # root scripts: dev, build, test, test:int, lint, typecheck, format, db:*, e2e, py:*
 ├── pnpm-workspace.yaml               # apps/*, packages/*, e2e
 ├── turbo.json                        # task pipeline and caching
@@ -13,6 +13,7 @@ gradify/
 ├── eslint.config.mjs / .prettierrc   # one lint and format config for the repo (ESLint flat config)
 ├── .prettierignore / .editorconfig   # what Prettier skips; editor defaults
 ├── .gitignore / .nvmrc               # ignored files; Node 22
+├── .dockerignore                     # what the API image build never sees (.env files, web app, docs)
 ├── .gitattributes                    # LF line endings on every system
 ├── pnpm-lock.yaml                    # exact dependency versions, always committed
 ├── docker-compose.yml                # local Postgres 16 + Redis 7 (Mailpit for emails)
@@ -54,10 +55,10 @@ gradify/
 │               └── deadline.ts       # deadline maths incl. pause/resume
 ├── apps/
 │   ├── api/                          # @gradify/api — NestJS 11
-│   │   ├── Dockerfile                # node 22 slim + tesseract + python venv (workers/import)
+│   │   ├── Dockerfile                # node 22 slim, built from the repo root; tesseract + python venv (workers/import) from phase 4
 │   │   ├── jest.config.js            # unit tests; jest.int.config.js for integration tests
 │   │   ├── webpack.config.js         # nest build: bundles packages/shared into dist/main.js
-│   │   ├── render.yaml               # one free web service, healthCheckPath /api/health
+│   │   ├── render.yaml               # Render Blueprint: one free web service, every env var listed without its value
 │   │   ├── prisma.config.ts          # Prisma command line: schema path, migration URL
 │   │   ├── prisma/
 │   │   │   ├── schema.prisma
@@ -97,7 +98,7 @@ gradify/
 │   │       │   ├── exports/          #   xlsx (ExcelJS), pdf (pdfmake)
 │   │       │   ├── limits/
 │   │       │   ├── audit/
-│   │       │   ├── email/            #   templates/*.tsx (React Email)
+│   │       │   ├── email/            #   EmailService, transports/ (SMTP, Resend), templates/*.tsx
 │   │       │   └── jobs/             #   JobRunner, MaintenanceService
 │   │       ├── realtime/
 │   │       │   ├── gateway.ts        # Socket.IO setup, registers handlers

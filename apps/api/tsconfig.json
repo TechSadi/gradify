@@ -8,6 +8,8 @@
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
     "noEmit": true,
+    // Email templates (src/modules/email/templates/*.tsx).
+    "jsx": "react-jsx",
     "types": ["node", "jest"]
   },
   "include": ["src", "test", "prisma", "prisma.config.ts"]

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseApiOrigin, parseConfig } from './config';
+import { parseApiOrigin, parseConfig, parseProxySecret } from './config';
 
 const valid = {
   NODE_ENV: 'development',
@@ -59,6 +59,29 @@ describe('parseConfig', () => {
     expect(() => parseConfig({ ...production, NEXT_PUBLIC_SOCKET_URL: 'http://api.test' })).toThrow(
       /NEXT_PUBLIC_SOCKET_URL: must start with https:\/\//,
     );
+  });
+});
+
+describe('parseProxySecret', () => {
+  const PROXY_SECRET = 'p'.repeat(43);
+  const deployed = { NODE_ENV: 'production', API_ORIGIN: 'https://api.test' };
+
+  it('is needed when a production build talks to a deployed API', () => {
+    expect(parseProxySecret({ ...deployed, PROXY_SECRET })).toBe(PROXY_SECRET);
+    expect(() => parseProxySecret(deployed)).toThrow(/PROXY_SECRET: is missing/);
+  });
+
+  it('is optional in development and for a production build on this computer', () => {
+    expect(parseProxySecret({ NODE_ENV: 'development' })).toBeUndefined();
+    expect(
+      parseProxySecret({ NODE_ENV: 'production', API_ORIGIN: 'http://localhost:4000' }),
+    ).toBeUndefined();
+  });
+
+  it('refuses a short one without showing it', () => {
+    const run = () => parseProxySecret({ ...deployed, PROXY_SECRET: 'hunter2' });
+    expect(run).toThrow(/PROXY_SECRET: must be at least 32 characters/);
+    expect(run).not.toThrow(/hunter2/);
   });
 });
 

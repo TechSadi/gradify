@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
-import { NotBuiltYet } from '@/components/common/NotBuiltYet';
+import { Suspense } from 'react';
 import { AuthSplit } from '@/components/layout/AuthSplit';
+import { SignInForm } from '@/features/auth/SignInForm';
 
 export const metadata: Metadata = { title: 'Teacher sign in' };
 
@@ -11,7 +12,10 @@ export default function SignInPage() {
       title="Welcome back"
       description="Sign in to your teacher account."
     >
-      <NotBuiltYet />
+      {/* SignInForm reads ?next=, which needs a Suspense boundary on a static page. */}
+      <Suspense>
+        <SignInForm />
+      </Suspense>
     </AuthSplit>
   );
 }

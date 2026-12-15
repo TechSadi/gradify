@@ -17,9 +17,43 @@ export const MAX_DISPLAY_TITLE_LENGTH = 100;
 export const MAX_SCHOOL_LENGTH = 150;
 export const MAX_EMAIL_LENGTH = 254;
 export const EMAIL_CODE_LENGTH = 6;
+/** How long an email verification code stays valid. */
+export const EMAIL_CODE_TTL_MIN = 15;
+/** Wrong codes allowed before a new code is needed. */
+export const EMAIL_CODE_MAX_ATTEMPTS = 5;
 export const EMAIL_CODE_RESEND_COOLDOWN_SEC = 60;
 /** 32 random bytes in base64url. */
 export const RESET_TOKEN_LENGTH = 43;
+/** How long a password reset link works. */
+export const PASSWORD_RESET_TTL_MIN = 30;
+/** The "resend" countdown on Check your inbox. The API's per-email limit is what enforces. */
+export const PASSWORD_RESET_RESEND_COOLDOWN_SEC = 60;
+
+// Teacher sessions
+/** The `typ` claim of a teacher access token. */
+export const TEACHER_TOKEN_TYPE = 'teacher';
+/** HttpOnly rotating refresh token, sent only to /api/auth. */
+export const REFRESH_COOKIE = 'gr_refresh';
+/** Signed-in hint for Next.js middleware. Grants nothing. */
+export const SIGNED_IN_COOKIE = 'gr_si';
+/** Server-side cap of a refresh token family without "Keep me signed in". */
+export const SESSION_REFRESH_TTL_HOURS = 12;
+/** 5 failed sign-ins per account within 15 min lock the account for 15 min. */
+export const SIGN_IN_LOCKOUT = { maxFailures: 5, windowMs: 15 * 60_000, lockMs: 15 * 60_000 };
+/** HttpOnly cookie holding the Google sign-in's state, PKCE verifier, nonce and next page. */
+export const GOOGLE_OAUTH_COOKIE = 'gr_oauth';
+/** How long a Google sign-in may take between leaving and coming back. */
+export const GOOGLE_OAUTH_TTL_MIN = 10;
+/** `/signin?error=google`: a Google sign-in that did not work. */
+export const GOOGLE_SIGN_IN_ERROR = 'google';
+/** `/settings?tab=profile&google=…`: how linking a Google account from Settings ended. */
+export const GOOGLE_LINK_PARAM = 'google';
+/** linked: done. taken: that Google account belongs to another account. error: anything else. */
+export const GOOGLE_LINK_RESULTS = ['linked', 'taken', 'error'] as const;
+export type GoogleLinkResult = (typeof GOOGLE_LINK_RESULTS)[number];
+
+/** Request header with the secret that proves a request came through the web app's proxy. */
+export const PROXY_SECRET_HEADER = 'x-proxy-secret';
 
 // Exams and questions
 export const MIN_MCQ_OPTIONS = 2;
@@ -54,6 +88,23 @@ export interface RateLimit {
   windowMs: number;
 }
 
+// REST, per IP (SECURITY.md, Rate limits)
+export const GLOBAL_IP_RATE_LIMIT: RateLimit = { max: 300, windowMs: 60_000 };
+export const SIGN_UP_RATE_LIMIT: RateLimit = { max: 5, windowMs: 3_600_000 };
+export const SIGN_IN_RATE_LIMIT: RateLimit = { max: 10, windowMs: 60_000 };
+export const FORGOT_PASSWORD_RATE_LIMIT: RateLimit = { max: 5, windowMs: 3_600_000 };
+/** Also bounds the callback, which needs the cookie that start sets. */
+export const GOOGLE_START_RATE_LIMIT: RateLimit = { max: 20, windowMs: 60_000 };
+/** DELETE /api/users/me, on top of the password lockout. */
+export const DELETE_ACCOUNT_RATE_LIMIT: RateLimit = { max: 5, windowMs: 15 * 60_000 };
+
+// REST, per teacher account
+/** verify-email and verify-email/resend together. */
+export const VERIFY_EMAIL_RATE_LIMIT: RateLimit = { max: 10, windowMs: 15 * 60_000 };
+
+// REST, per email address (whether or not it has an account)
+export const FORGOT_PASSWORD_EMAIL_RATE_LIMIT: RateLimit = { max: 3, windowMs: 3_600_000 };
+
 // Per identity (teacher or participant), across all of their sockets
 export const ANSWER_SAVE_RATE_LIMIT: RateLimit = { max: 20, windowMs: 5_000 };
 export const INTEGRITY_RATE_LIMIT: RateLimit = { max: 20, windowMs: 10_000 };
@@ -62,3 +113,23 @@ export const ATTEMPT_WATCH_RATE_LIMIT: RateLimit = { max: 10, windowMs: 10_000 }
 export const LIVE_WATCH_RATE_LIMIT: RateLimit = { max: 20, windowMs: 10_000 };
 export const SESSION_COMMAND_RATE_LIMIT: RateLimit = { max: 10, windowMs: 10_000 };
 export const REJOIN_RATE_LIMIT: RateLimit = { max: 10, windowMs: 60_000 };
+
+// Error reports (docs/SECURITY.md, Privacy). Sentry 11 collects headers, cookies, bodies,
+// query strings, user details and local variables unless told not to; both apps turn every
+// category off. Each app checks this against Sentry's ExhaustiveDataCollection type, so a new
+// category added by a Sentry update breaks the build instead of being collected silently.
+export const SENTRY_DATA_COLLECTION = {
+  userInfo: false,
+  cookies: false,
+  httpHeaders: false,
+  httpBodies: [] as never[],
+  urlQueryParams: false,
+  graphQL: { document: false, variables: false },
+  genAI: { inputs: false, outputs: false },
+  mcp: { inputs: false, outputs: false },
+  databaseQueryData: false,
+  queues: false,
+  stackFrameVariables: false,
+  // Lines of our own source around each stack frame; no data.
+  frameContextLines: 5,
+};

@@ -10,10 +10,15 @@ const BENEFITS = [
   'Students join with a code. They never need an account',
 ];
 
+/** The heading and sub-copy styles, for children that draw their own heading. */
+export const AUTH_TITLE = 'text-page-title-sm font-extrabold md:text-[28px]';
+export const AUTH_DESCRIPTION = 'text-[15px] leading-[1.55] text-foreground-sub';
+
 interface AuthSplitProps {
   /** On the navy panel, such as "Good to see you again." */
   tagline: string;
-  title: string;
+  /** The page heading. Leave it out when the children draw their own (verify email). */
+  title?: string;
   description?: string;
   children: ReactNode;
 }
@@ -51,7 +56,7 @@ export function AuthSplit({ tagline, title, description, children }: AuthSplitPr
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col px-5 py-4 lg:px-10 lg:py-7">
-        <Link href="/" className="mb-3.5 w-fit lg:hidden">
+        <Link href="/" className="mb-2 flex min-h-11 w-fit items-center lg:hidden">
           <Logo />
         </Link>
         <div className="flex items-center justify-between">
@@ -65,11 +70,15 @@ export function AuthSplit({ tagline, title, description, children }: AuthSplitPr
         </div>
         <div className="flex flex-1 items-center justify-center py-6">
           <div className="w-full max-w-[420px]">
-            <h1 className="text-page-title-sm font-extrabold md:text-[28px]">{title}</h1>
-            {description && (
-              <p className="mt-2 text-[15px] leading-[1.55] text-foreground-sub">{description}</p>
+            {title ? (
+              <>
+                <h1 className={AUTH_TITLE}>{title}</h1>
+                {description && <p className={`mt-2 ${AUTH_DESCRIPTION}`}>{description}</p>}
+                <div className="mt-[26px]">{children}</div>
+              </>
+            ) : (
+              children
             )}
-            <div className="mt-[26px]">{children}</div>
           </div>
         </div>
       </main>

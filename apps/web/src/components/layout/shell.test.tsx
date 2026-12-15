@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { expectAccessible } from '@/test/axe';
 import { FocusHeader } from './FocusHeader';
@@ -11,10 +12,29 @@ import { TopBar } from './TopBar';
 const usePathname = vi.hoisted(() => vi.fn<() => string>());
 vi.mock('next/navigation', () => ({ usePathname }));
 
-const teacher = { name: 'Ms B. Test', title: 'Teacher', initials: 'BT' };
+const teacher = {
+  name: 'Ms B. Test',
+  title: 'Teacher',
+  initials: 'BT',
+  email: 'b.test@example.com',
+};
+const onSignOut = vi.fn();
 const HREFS = ['/dashboard', '/exams', '/sessions', '/analytics', '/settings'];
 
-beforeEach(() => usePathname.mockReturnValue('/exams/new'));
+beforeEach(() => {
+  usePathname.mockReturnValue('/exams/new');
+  onSignOut.mockReset();
+});
+
+/** Opens the account menu from its trigger and signs out. */
+async function signOutFrom(trigger: HTMLElement) {
+  const user = userEvent.setup();
+  await user.click(trigger);
+  const menu = await screen.findByRole('menu');
+  expect(within(menu).getByText('b.test@example.com')).toBeDefined();
+  await user.click(within(menu).getByRole('menuitem', { name: 'Sign out' }));
+  expect(onSignOut).toHaveBeenCalledTimes(1);
+}
 
 const links = () =>
   within(screen.getByRole('navigation', { name: 'Main' })).getAllByRole('link') as HTMLElement[];
@@ -24,7 +44,9 @@ const current = () =>
     .map((link) => link.textContent);
 
 describe('Sidebar', () => {
-  const sidebar = <Sidebar teacher={teacher} attempts={{ used: 250, limit: 1_000 }} />;
+  const sidebar = (
+    <Sidebar teacher={teacher} attempts={{ used: 250, limit: 1_000 }} onSignOut={onSignOut} />
+  );
 
   it('links to the five sections and marks the current one', () => {
     render(sidebar);
@@ -49,6 +71,11 @@ describe('Sidebar', () => {
     expect(screen.getByText('Teacher')).toBeDefined();
     await expectAccessible(container);
   });
+
+  it('signs out from the account menu', async () => {
+    render(sidebar);
+    await signOutFrom(screen.getByRole('button', { name: 'Account menu, Ms B. Test' }));
+  });
 });
 
 describe('MobileTabBar', () => {
@@ -70,11 +97,16 @@ describe('MobileTabBar', () => {
 
 describe('TopBar', () => {
   it('has the logo, the theme button and the teacher', async () => {
-    const { container } = render(<TopBar teacher={teacher} />);
+    const { container } = render(<TopBar teacher={teacher} onSignOut={onSignOut} />);
     expect(screen.getByRole('link', { name: 'Test Name' }).getAttribute('href')).toBe('/dashboard');
     expect(screen.getByRole('button', { name: /^Switch to/ })).toBeDefined();
-    expect(screen.getByRole('img', { name: 'Ms B. Test' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Account menu, Ms B. Test' }).textContent).toBe('BT');
     await expectAccessible(container);
+  });
+
+  it('signs out from the account menu', async () => {
+    render(<TopBar teacher={teacher} onSignOut={onSignOut} />);
+    await signOutFrom(screen.getByRole('button', { name: 'Account menu, Ms B. Test' }));
   });
 });
 

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   changePasswordSchema,
   forgotPasswordSchema,
+  googleCallbackQuerySchema,
+  googleStartQuerySchema,
   resetPasswordSchema,
   signInSchema,
   signUpSchema,
@@ -100,5 +102,40 @@ describe('password schemas', () => {
       changePasswordSchema.safeParse({ currentPassword, newPassword }).success;
     expect(accepts('old', 'correct horse')).toBe(true);
     expect(accepts('correct horse', 'new')).toBe(false);
+  });
+});
+
+describe('Google sign-in queries', () => {
+  it('start takes an optional next page and keep=1, and nothing else', () => {
+    const accepts = (query: object) => googleStartQuerySchema.safeParse(query).success;
+    expect(accepts({})).toBe(true);
+    expect(accepts({ next: '/exams', keep: '1' })).toBe(true);
+    expect(accepts({ keep: 'true' })).toBe(false);
+    expect(accepts({ next: ['/a', '/b'] })).toBe(false);
+    expect(accepts({ next: `/${'a'.repeat(4096)}` })).toBe(false);
+    expect(accepts({ admin: '1' })).toBe(false);
+  });
+
+  it('callback keeps code, state and error and drops what Google adds', () => {
+    expect(
+      googleCallbackQuerySchema.parse({
+        code: '4/0Ab',
+        state: 's'.repeat(43),
+        scope: 'openid email',
+        authuser: '0',
+        prompt: 'consent',
+      }),
+    ).toEqual({ code: '4/0Ab', state: 's'.repeat(43) });
+    expect(googleCallbackQuerySchema.parse({ error: 'access_denied' })).toEqual({
+      error: 'access_denied',
+    });
+  });
+
+  it('callback refuses values of the wrong shape or size', () => {
+    const accepts = (query: object) => googleCallbackQuerySchema.safeParse(query).success;
+    expect(accepts({ code: ['a', 'b'] })).toBe(false);
+    expect(accepts({ code: '' })).toBe(false);
+    expect(accepts({ code: 'c'.repeat(2049) })).toBe(false);
+    expect(accepts({ state: 's'.repeat(129) })).toBe(false);
   });
 });

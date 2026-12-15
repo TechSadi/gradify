@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { deleteAccountSchema, updateUserSchema, userSchema } from './user';
+import {
+  authResponseSchema,
+  deleteAccountSchema,
+  googleLinkResponseSchema,
+  updateUserSchema,
+  userSchema,
+  verifyEmailResponseSchema,
+} from './user';
 
 const user = {
   id: '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5b',
@@ -15,7 +22,9 @@ const user = {
   notifyImportFinished: true,
   notifyUsage80: true,
   hasPassword: true,
+  passwordChangedAt: '2026-09-01T10:00:00.000Z',
   googleLinked: false,
+  googleEmail: null,
 };
 
 describe('userSchema', () => {
@@ -23,8 +32,43 @@ describe('userSchema', () => {
     expect(userSchema.parse(user)).toEqual(user);
   });
 
+  it('accepts a linked Google account and an account without a password', () => {
+    const google = {
+      ...user,
+      hasPassword: false,
+      passwordChangedAt: null,
+      googleLinked: true,
+      googleEmail: 'aminata@gmail.com',
+    };
+    expect(userSchema.parse(google)).toEqual(google);
+  });
+
+  it('needs an ISO time for passwordChangedAt', () => {
+    expect(userSchema.safeParse({ ...user, passwordChangedAt: 'last week' }).success).toBe(false);
+  });
+
   it.each(['passwordHash', 'sessionVersion'])('refuses %s', (key) => {
     expect(userSchema.safeParse({ ...user, [key]: 'x' }).success).toBe(false);
+  });
+});
+
+describe('authResponseSchema', () => {
+  it('pairs an access token with the user', () => {
+    expect(authResponseSchema.safeParse({ accessToken: 'a.b.c', user }).success).toBe(true);
+  });
+
+  it('refuses anything else, such as a refresh token', () => {
+    expect(
+      authResponseSchema.safeParse({ accessToken: 'a.b.c', user, refreshToken: 'x' }).success,
+    ).toBe(false);
+    expect(authResponseSchema.safeParse({ accessToken: '', user }).success).toBe(false);
+  });
+});
+
+describe('verifyEmailResponseSchema', () => {
+  it('holds the user only: the access token does not change', () => {
+    expect(verifyEmailResponseSchema.safeParse({ user }).success).toBe(true);
+    expect(verifyEmailResponseSchema.safeParse({ user, accessToken: 'a.b.c' }).success).toBe(false);
   });
 });
 
@@ -65,5 +109,13 @@ describe('deleteAccountSchema', () => {
       true,
     );
     expect(deleteAccountSchema.safeParse({ password: 'x' }).success).toBe(false);
+  });
+});
+
+describe('googleLinkResponseSchema', () => {
+  it('holds the Google address to go to', () => {
+    const url = 'https://accounts.google.com/o/oauth2/v2/auth?state=x';
+    expect(googleLinkResponseSchema.parse({ url })).toEqual({ url });
+    expect(googleLinkResponseSchema.safeParse({ url: 'not a url' }).success).toBe(false);
   });
 });

@@ -1,7 +1,5 @@
 import { PLANS } from '@gradify/shared';
 
-// The mockups' demo teacher, until sign-in provides the real one. Delete this file then.
+// Nobody can publish yet, so no attempts. Phase 6 reads the real usage; delete this file then.
 
-export const SAMPLE_TEACHER = { name: 'Dr. A. Ndiaye', title: 'Lecturer', initials: 'AN' };
-
-export const SAMPLE_ATTEMPTS = { used: 412, limit: PLANS.free.attemptsPerMonth };
+export const SAMPLE_ATTEMPTS = { used: 0, limit: PLANS.free.attemptsPerMonth };

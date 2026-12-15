@@ -7,4 +7,12 @@ module.exports = (options) => ({
   ...options,
   devtool: 'source-map',
   externals: [nodeExternals({ allowlist: ['@gradify/shared'] })],
+  module: {
+    ...options.module,
+    rules: [
+      ...(options.module?.rules ?? []),
+      // Data files such as the breached-password list are bundled as strings.
+      { test: /\.txt$/, type: 'asset/source' },
+    ],
+  },
 });

@@ -27,6 +27,7 @@ const PRODUCTION = {
   DIRECT_DATABASE_URL: 'postgresql://app:s3cr3t@direct.db.test/app?sslmode=require',
   JWT_SECRET: 'j'.repeat(86),
   IP_HASH_SECRET: 'i'.repeat(43),
+  PROXY_SECRET: 'p'.repeat(43),
   EMAIL_TRANSPORT: 'resend',
   RESEND_API_KEY: 're_key',
   EMAIL_FROM: 'no-reply@app.test',
@@ -100,6 +101,16 @@ describe('parseEnv', () => {
     ]) {
       expect(message).toContain(`${name}: is missing`);
     }
+  });
+
+  it('needs the proxy secret in production only', () => {
+    expect(parseEnv(DEVELOPMENT).PROXY_SECRET).toBeUndefined();
+    expect(failure({ ...PRODUCTION, PROXY_SECRET: undefined }).message).toContain(
+      'PROXY_SECRET: is missing (required in production)',
+    );
+    expect(failure({ ...PRODUCTION, PROXY_SECRET: 'short' }).message).toContain(
+      'PROXY_SECRET: must be at least 32 characters',
+    );
   });
 
   it('reports missing and refused production values together', () => {

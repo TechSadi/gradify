@@ -13,7 +13,9 @@ export default {
       background: 'var(--background)',
       card: 'var(--card)',
       surface: 'var(--surface)',
+      band: 'var(--band)',
       border: 'var(--border)',
+      outline: 'var(--outline)',
       input: { DEFAULT: 'var(--input)', border: 'var(--input-border)' },
       ring: 'var(--ring)',
       track: 'var(--track)',
@@ -22,6 +24,7 @@ export default {
         DEFAULT: 'var(--navbar)',
         foreground: 'var(--navbar-foreground)',
         sub: 'var(--navbar-sub)',
+        muted: 'var(--navbar-muted)',
         border: 'var(--navbar-border)',
         outline: 'var(--navbar-outline)',
       },
@@ -85,6 +88,10 @@ export default {
       boxShadow: {
         segment: 'var(--shadow-segment)',
         popover: 'var(--shadow-popover)',
+      },
+      maxWidth: {
+        // Public pages: 1240 px of content plus 32 px of padding on each side.
+        public: '1304px',
       },
       fontFamily: {
         sans: ['var(--font-jakarta)', 'Inter', 'system-ui', 'sans-serif'],

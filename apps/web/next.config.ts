@@ -1,8 +1,16 @@
 import type { NextConfig } from 'next';
-import { IS_PRODUCTION, readApiOrigin, SOCKET_URL } from './src/config';
+import {
+  IS_PRODUCTION,
+  readApiOrigin,
+  readProxySecret,
+  SENTRY_DSN,
+  SOCKET_URL,
+} from './src/config';
 import { securityHeaders } from './src/lib/securityHeaders';
 
 const apiOrigin = readApiOrigin();
+// Used in middleware.ts; read here too, so that a deploy without it fails at build time.
+readProxySecret();
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
@@ -17,8 +25,13 @@ const nextConfig: NextConfig = {
   headers: () =>
     Promise.resolve([
       {
-        source: '/:path*',
-        headers: securityHeaders({ socketUrl: SOCKET_URL, isProduction: IS_PRODUCTION }),
+        // Every path but /api/*: the API sends its own headers through the rewrite.
+        source: '/((?!api(?:/|$)).*)',
+        headers: securityHeaders({
+          socketUrl: SOCKET_URL,
+          isProduction: IS_PRODUCTION,
+          sentryDsn: SENTRY_DSN,
+        }),
       },
     ]),
 };
