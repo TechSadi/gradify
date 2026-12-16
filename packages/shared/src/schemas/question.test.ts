@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_MATCH_RULES, draftQuestionSchema, publishedQuestionSchema } from './question';
+import {
+  DEFAULT_MATCH_RULES,
+  draftQuestionSchema,
+  publishedQuestionSchema,
+  questionOrderSchema,
+  questionSchema,
+} from './question';
 
 const ID = '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5b';
 const option = (n: number, text = `Option ${n}`) => ({ id: `o${n}`, text });
@@ -85,6 +91,8 @@ describe('draftQuestionSchema', () => {
     ['a long explanation', { ...mcq, explanation: 'a'.repeat(2_001) }],
     ['7 options', { ...mcq, options: [1, 2, 3, 4, 5, 6, 7].map((n) => option(n)) }],
     ['the same option id twice', { ...mcq, options: [option(1), option(1, 'Other')] }],
+    ['a NUL character', { ...mcq, stem: 'a\0b' }],
+    ['a NUL character in an option id', { ...mcq, correct: { optionId: 'o\0' } }],
     ['an empty option id', { ...mcq, options: [{ id: '', text: 'x' }] }],
     ['11 accepted answers', { ...blank, correct: { accepted: Array(11).fill('x') } }],
     ['a long accepted answer', { ...blank, correct: { accepted: ['a'.repeat(101)] } }],
@@ -121,5 +129,40 @@ describe('publishedQuestionSchema', () => {
 
   it('refuses an explanation, which is not part of a version', () => {
     expect(isPublished({ ...published(mcq), explanation: 'Because.' })).toBe(false);
+  });
+});
+
+describe('questionSchema', () => {
+  it.each([mcq, trueFalse, blank])('describes a stored $type question', (question) => {
+    const stored = { ...question, id: ID, source: 'import' };
+    expect(questionSchema.parse(stored)).toEqual(stored);
+  });
+
+  it('may be unfinished, but refuses private columns', () => {
+    const stored = { ...mcq, correct: null, id: ID, source: 'manual' };
+    expect(questionSchema.safeParse(stored).success).toBe(true);
+    expect(questionSchema.safeParse({ ...stored, examId: ID }).success).toBe(false);
+  });
+});
+
+describe('questionOrderSchema', () => {
+  const ids = (count: number) =>
+    Array.from(
+      { length: count },
+      (_, index) => `0193b3c4-5d6e-7f80-8a9b-${String(index).padStart(12, '0')}`,
+    );
+  const isOrder = (questionIds: unknown) => questionOrderSchema.safeParse({ questionIds }).success;
+
+  it('takes up to 200 question ids', () => {
+    expect(isOrder(ids(200))).toBe(true);
+    expect(isOrder(ids(201))).toBe(false);
+  });
+
+  it.each([
+    ['an empty list', []],
+    ['the same id twice', [ID, ID]],
+    ['something that is not an id', ['o1']],
+  ])('refuses %s', (_label, questionIds) => {
+    expect(isOrder(questionIds)).toBe(false);
   });
 });

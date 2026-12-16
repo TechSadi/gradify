@@ -11,7 +11,8 @@ import {
   MIN_MCQ_OPTIONS,
   MIN_QUESTION_POINTS,
 } from '../constants';
-import { clearableText, limitedText } from './text';
+import { PLANS } from '../plans';
+import { clearableText, hasNoNul, limitedText, NUL_MESSAGE } from './text';
 
 /**
  * Questions as teachers edit them and as a version freezes them. Both hold the correct answer,
@@ -35,7 +36,7 @@ export const DEFAULT_MATCH_RULES: Readonly<MatchRules> = {
   ignorePunctuation: false,
 };
 
-const optionIdSchema = z.string().min(1).max(MAX_OPTION_ID_LENGTH);
+const optionIdSchema = z.string().min(1).max(MAX_OPTION_ID_LENGTH).refine(hasNoNul, NUL_MESSAGE);
 /** The id never changes, so shuffling can't change what an answer means. */
 const optionSchema = z.strictObject({ id: optionIdSchema, text: limitedText(MAX_OPTION_LENGTH) });
 export type QuestionOption = z.infer<typeof optionSchema>;
@@ -64,33 +65,60 @@ const draftFields = {
   explanation: clearableText(MAX_EXPLANATION_LENGTH).default(null),
 };
 
+const draftMcqSchema = z.strictObject({
+  type: z.literal('mcq'),
+  ...draftFields,
+  options: mcqOptionsSchema,
+  correct: choiceAnswerSchema.nullable(),
+});
+const draftTrueFalseSchema = z.strictObject({
+  type: z.literal('true_false'),
+  ...draftFields,
+  options: trueFalseOptionsSchema.default((): [true, false] => [true, false]),
+  correct: trueFalseAnswerSchema.nullable(),
+});
+const draftBlankSchema = z.strictObject({
+  type: z.literal('fill_blank'),
+  ...draftFields,
+  options: blankOptionsSchema.default((): [] => []),
+  correct: z
+    .strictObject({ accepted: z.array(acceptedAnswerSchema).max(MAX_ACCEPTED_ANSWERS) })
+    .nullable(),
+});
+
 /**
  * A question in the builder. It may be unfinished, because drafts save as the teacher types:
  * validateExam decides what is missing before publishing.
  */
 export const draftQuestionSchema = z.discriminatedUnion('type', [
-  z.strictObject({
-    type: z.literal('mcq'),
-    ...draftFields,
-    options: mcqOptionsSchema,
-    correct: choiceAnswerSchema.nullable(),
-  }),
-  z.strictObject({
-    type: z.literal('true_false'),
-    ...draftFields,
-    options: trueFalseOptionsSchema.default((): [true, false] => [true, false]),
-    correct: trueFalseAnswerSchema.nullable(),
-  }),
-  z.strictObject({
-    type: z.literal('fill_blank'),
-    ...draftFields,
-    options: blankOptionsSchema.default((): [] => []),
-    correct: z
-      .strictObject({ accepted: z.array(acceptedAnswerSchema).max(MAX_ACCEPTED_ANSWERS) })
-      .nullable(),
-  }),
+  draftMcqSchema,
+  draftTrueFalseSchema,
+  draftBlankSchema,
 ]);
 export type DraftQuestion = z.infer<typeof draftQuestionSchema>;
+
+export const QUESTION_SOURCES = ['manual', 'import'] as const;
+export type QuestionSource = (typeof QUESTION_SOURCES)[number];
+
+const storedFields = { id: z.uuid(), source: z.enum(QUESTION_SOURCES) };
+
+/** A stored question, as the API returns it to the teacher who owns the exam. */
+export const questionSchema = z.discriminatedUnion('type', [
+  draftMcqSchema.extend(storedFields),
+  draftTrueFalseSchema.extend(storedFields),
+  draftBlankSchema.extend(storedFields),
+]);
+export type QuestionDTO = z.infer<typeof questionSchema>;
+
+/** Every question of the exam, in its new order. */
+export const questionOrderSchema = z.strictObject({
+  questionIds: z
+    .array(z.uuid())
+    .min(1)
+    .max(PLANS.free.questionsPerExam)
+    .refine((ids) => new Set(ids).size === ids.length, 'Question ids must be unique.'),
+});
+export type QuestionOrderInput = z.infer<typeof questionOrderSchema>;
 
 const publishedFields = {
   id: z.uuid(),

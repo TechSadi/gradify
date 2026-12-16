@@ -7,7 +7,8 @@ import {
   MIN_TIME_LIMIT_SEC,
 } from '../constants';
 import { PLANS } from '../plans';
-import { publishedQuestionSchema } from './question';
+import type { SessionMode, SessionState } from '../types/realtime';
+import { publishedQuestionSchema, questionSchema } from './question';
 import { clearableText, limitedText } from './text';
 
 export const EXAM_TITLE_MESSAGE = 'Add an exam title.';
@@ -31,6 +32,63 @@ export const updateExamSchema = createExamSchema
   .partial()
   .refine((changes) => Object.keys(changes).length > 0, 'Nothing to update.');
 export type UpdateExamInput = z.infer<typeof updateExamSchema>;
+
+/** What a teacher sees, worked out from the exam's sessions. Also the tabs of My exams. */
+export const EXAM_DISPLAY_STATUSES = ['draft', 'scheduled', 'live', 'closed'] as const;
+export type ExamDisplayStatus = (typeof EXAM_DISPLAY_STATUSES)[number];
+
+/** Without a status: every exam. */
+export const listExamsQuerySchema = z.strictObject({
+  status: z.enum(EXAM_DISPLAY_STATUSES).optional(),
+});
+export type ListExamsQuery = z.infer<typeof listExamsQuerySchema>;
+
+/** The session an exam's status comes from. */
+const examSessionSchema = z.strictObject({
+  id: z.uuid(),
+  mode: z.enum(['live', 'scheduled'] satisfies SessionMode[]),
+  state: z.enum([
+    'lobby',
+    'running',
+    'paused',
+    'scheduled',
+    'open',
+    'ended',
+  ] satisfies SessionState[]),
+  opensAt: z.iso.datetime().nullable(),
+  closesAt: z.iso.datetime().nullable(),
+  startedAt: z.iso.datetime().nullable(),
+  endedAt: z.iso.datetime().nullable(),
+  joinedCount: z.int(),
+  attemptCount: z.int(),
+});
+
+const examFields = {
+  id: z.uuid(),
+  title: z.string(),
+  course: z.string().nullable(),
+  timeLimitSec: z.int(),
+  status: z.enum(EXAM_DISPLAY_STATUSES),
+  questionCount: z.int(),
+  /** Null while the exam has no session. */
+  session: examSessionSchema.nullable(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+};
+
+/** An exam in a list. Strict, so private columns can't slip in. */
+export const examSchema = z.strictObject(examFields);
+export type ExamDTO = z.infer<typeof examSchema>;
+
+export const examListSchema = z.array(examSchema);
+
+/** An exam in the builder, with its questions in order. Holds the answers: teachers only. */
+export const examDetailSchema = z.strictObject({
+  ...examFields,
+  instructions: z.string().nullable(),
+  questions: z.array(questionSchema),
+});
+export type ExamDetailDTO = z.infer<typeof examDetailSchema>;
 
 /** What `exam_versions.snapshot` holds. It has the correct answers, so it never reaches a student. */
 export const examSnapshotSchema = z.strictObject({

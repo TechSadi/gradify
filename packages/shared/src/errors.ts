@@ -25,6 +25,7 @@ export const ERROR_MESSAGES = {
 
   // Exams and limits
   EXAM_INVALID: 'Fix the issues in the checklist before publishing.',
+  EXAM_IN_USE: 'End the running session before deleting this exam.',
   LIMIT_REACHED: 'You’ve reached a limit of your plan.',
 
   // Joining

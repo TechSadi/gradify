@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { createExamSchema, examSnapshotSchema, updateExamSchema } from './exam';
+import {
+  createExamSchema,
+  examDetailSchema,
+  examSchema,
+  examSnapshotSchema,
+  listExamsQuerySchema,
+  updateExamSchema,
+} from './exam';
 import { DEFAULT_MATCH_RULES } from './question';
 
 const exam = {
@@ -105,5 +112,52 @@ describe('examSnapshotSchema', () => {
       }));
     expect(isSnapshot({ ...snapshot, questions: questions(200) })).toBe(true);
     expect(isSnapshot({ ...snapshot, questions: questions(201) })).toBe(false);
+  });
+});
+
+describe('listExamsQuerySchema', () => {
+  it('takes one of the tabs, or none for all exams', () => {
+    expect(listExamsQuerySchema.parse({})).toEqual({});
+    for (const status of ['draft', 'scheduled', 'live', 'closed']) {
+      expect(listExamsQuerySchema.parse({ status })).toEqual({ status });
+    }
+  });
+
+  it.each([{ status: 'all' }, { status: ['draft', 'live'] }, { ownerId: question.id }])(
+    'refuses %j',
+    (query) => {
+      expect(listExamsQuerySchema.safeParse(query).success).toBe(false);
+    },
+  );
+});
+
+describe('examSchema', () => {
+  const dto = {
+    id: question.id,
+    title: exam.title,
+    course: null,
+    timeLimitSec: 900,
+    status: 'draft',
+    questionCount: 0,
+    session: null,
+    createdAt: '2026-12-16T10:00:00.000Z',
+    updatedAt: '2026-12-16T10:00:00.000Z',
+  };
+
+  it('describes an exam that was never published', () => {
+    expect(examSchema.parse(dto)).toEqual(dto);
+  });
+
+  it('refuses private columns', () => {
+    expect(examSchema.safeParse({ ...dto, ownerId: question.id }).success).toBe(false);
+  });
+
+  it('adds the instructions and questions in the detail', () => {
+    const detail = {
+      ...dto,
+      instructions: null,
+      questions: [{ ...question, explanation: null, source: 'manual' }],
+    };
+    expect(examDetailSchema.parse(detail)).toEqual(detail);
   });
 });

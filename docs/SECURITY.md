@@ -69,7 +69,7 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 - **Student scope:** student endpoints and socket handlers take the participant and session **from the token only**, never from the payload, and every query filters by them.
 - **Socket permissions** are checked from the database on every command (owner of the session, owner of the attempt), never cached from the handshake.
 - **Teachers never receive per-question student answers** (decided). No endpoint, export or socket event returns `answers.response` to a teacher. Analytics return aggregates only.
-- **Authorization matrix test:** `apps/api/test/integration/authz.int-spec.ts` creates teacher A, teacher B, student X (session of A) and student Y, then calls **every** route and socket event as each identity and asserts the expected 200/404/401. A new route without a matrix entry fails CI.
+- **Authorization matrix test:** `apps/api/test/integration/authz.int-spec.ts` creates teacher A, teacher B, student X (session of A) and student Y, then calls **every** route and socket event as each identity and asserts the expected 200/404/401. A new route without a matrix entry fails CI. So far it covers `/api/exams` and its questions (step 2.2); widen it with each new teacher or student route.
 - Verified email required for every teacher route (`VerifiedEmailGuard`, global) except `GET /api/users/me`, `verify-email[/resend]` and `signout-all` (`@AllowUnverified`).
 
 ### Answer secrecy and exam integrity

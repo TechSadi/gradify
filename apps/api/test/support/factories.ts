@@ -16,6 +16,24 @@ export function createExam(
   return db.exam.create({ data: { ownerId, title: 'Test exam', timeLimitSec: 900, ...data } });
 }
 
+/** A true/false question without an answer yet. Positions must differ within an exam. */
+export function createQuestion(
+  db: Tx,
+  examId: string,
+  data: Partial<Prisma.QuestionUncheckedCreateInput> = {},
+) {
+  return db.question.create({
+    data: {
+      examId,
+      position: 1,
+      type: 'true_false',
+      stem: 'A tree has no cycles.',
+      options: [true, false],
+      ...data,
+    },
+  });
+}
+
 export function createVersion(
   db: Tx,
   exam: { id: string; ownerId: string },

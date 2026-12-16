@@ -241,15 +241,34 @@ Decided: students never sign up. They join with a 6-digit exam code (or a link t
 
 ## Exams, questions and versions (`modules/exams`, `modules/questions`)
 
-- **Builder saves** are per-question REST calls (`POST/PATCH/DELETE /api/exams/:id/questions[/:qid]`, `PATCH /api/exams/:id/questions/order`). Each bumps `exams.draftRevision`. The builder shows "Draft · saving…/saved".
+All routes need a signed-in, verified teacher. Malformed ids answer 400, unknown ids and other teachers' ids 404.
+
+| Route | Does |
+| --- | --- |
+| `POST /api/exams` | `createExamSchema` → 201 `ExamDTO`, a draft. |
+| `GET /api/exams?status=` | The teacher's `ExamDTO[]`, last edited first. `status` is a tab of My exams (`draft`, `scheduled`, `live`, `closed`); without it, all exams. No paging: the page filters by text itself. |
+| `GET /api/exams/:id` | `ExamDetailDTO`: `ExamDTO` plus the instructions and the questions in order, with their answers. |
+| `PATCH /api/exams/:id` | `updateExamSchema`, any of title, course, instructions, time limit → `ExamDTO`. |
+| `DELETE /api/exams/:id` | 204. Deletes the exam with its versions, sessions and results, in `PrismaService.purge()`. While a session is active (lobby, running, paused or an open window): 409 `EXAM_IN_USE`. |
+| `POST /api/exams/:id/duplicate` | 201 `ExamDTO`, see Duplicate below. |
+| `POST /api/exams/:id/questions` | `draftQuestionSchema` → 201 `QuestionDTO`, added at the end. |
+| `PATCH /api/exams/:id/questions/:questionId` | The **whole** question (`draftQuestionSchema`): what is left out goes back to its default. Id, place and `source` stay. |
+| `DELETE /api/exams/:id/questions/:questionId` | 204. |
+| `PATCH /api/exams/:id/questions/order` | `{ questionIds }`, exactly the exam's questions in their new order → 204. Otherwise 400: another tab changed them. |
+| `POST /api/exams/:id/questions/:questionId/duplicate` | 201 `QuestionDTO`, a copy right after the original. |
+
+- **Every edit** of an exam or its questions starts with `ExamsService.touchDraft` in its transaction. One `UPDATE … WHERE id AND ownerId` checks the owner, bumps `exams.draftRevision` and `updatedAt`, and locks the exam, so parallel edits can't pass the question limit or take the same position. A failed edit bumps nothing. The builder shows "Draft · saving…/saved".
+- **Limit:** adding or duplicating a question past 200 answers 403 `LIMIT_REACHED` with `details: { limit: 'questionsPerExam' }`.
+- **Positions** only give the order: deleting leaves a gap, and the API never returns them.
+- **Status** (`modules/exams/examStatus.ts`) is worked out from the sessions with `effectiveState`, never stored: **live** while students can be in a session (lobby, running, paused or an open scheduled window), else **scheduled**, else **closed**; **draft** when never published. `ExamDTO.session` is the session it comes from: the newest live one, else the next window to open, else the newest ended one.
 - **Validation** (`packages/shared/src/exam/validateExam.ts`, pure, used by the builder's Publish checklist and by the API at publish):
   - every question has a stem; MCQ has 2–6 non-empty options with no two identical, exactly one correct option; TF has a value; fill-blank has 1–10 accepted answers, each 1–100 chars and not empty once normalized; points 1–100;
   - two options are identical when they are equal after trimming and collapsing spaces. Case, accents, punctuation and superscripts count as differences (`String` / `string` is a fair question);
   - the exam has 1–200 questions, a title, a time limit;
   - returns `{ ok, issues: [{ questionId?, code, message }] }`. Messages match the mockups ("Choose the correct answer.", "Add at least one accepted answer.", "Question 14 has two identical options"). The UI counts by `code` for lines like "2 questions need an answer key".
-- **Text limits** (`constants.ts`, enforced by `schemas/exam.ts` and `schemas/question.ts`): title 150, course 100, instructions 2,000, stem 2,000, option 500, explanation 2,000 characters.
+- **Text limits** (`constants.ts`, enforced by `schemas/exam.ts` and `schemas/question.ts`): title 150, course 100, instructions 2,000, stem 2,000, option 500, explanation 2,000 characters. NUL characters are refused, because Postgres can't store them.
 - **Two question schemas:** `draftQuestionSchema` accepts unfinished questions, so drafts can autosave; `publishedQuestionSchema` (inside `examSnapshotSchema`) needs everything grading relies on.
-- **Duplicate an exam:** `POST /api/exams/:id/duplicate` copies the draft and its questions (not sessions or results) into a new draft titled "<title> (copy)".
+- **Duplicate an exam:** `POST /api/exams/:id/duplicate` copies the draft, its questions and `defaultSettings` (not versions, sessions or results) into a new draft titled "<title> (copy)", shortened to fit the title limit.
 - **Versions:** publishing writes an `exam_versions` row only if `draftRevision !== lastPublishedRevision`; otherwise the new session reuses `currentVersionId`. Versions are never edited. Sessions that already started stay on their version.
 
 ## Publishing and sessions (`modules/sessions`)
@@ -533,7 +552,7 @@ Each module folder holds `*.module.ts`, `*.controller.ts`, `*.service.ts`, `*.se
 
 Every REST error and every failed ack uses `{ code, message, details? }`. Codes are a string union in `packages/shared/src/errors.ts`; messages are safe to show. Unknown errors become `INTERNAL_ERROR` ("Something went wrong.") and are logged with the request id. The HTTP status of each code is in `apps/api/src/common/errors/appError.ts`. Framework errors are mapped to these codes and never show the framework's message; a body over 256 kB answers 413 with `VALIDATION_ERROR`. `details` of a `VALIDATION_ERROR` is a list of `{ path, message }` (at most 20).
 
-Codes: `VALIDATION_ERROR`, `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `FORBIDDEN`, `NOT_FOUND`, `RATE_LIMITED`, `INTERNAL_ERROR`, `EMAIL_TAKEN`, `INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `EMAIL_NOT_VERIFIED`, `CODE_INVALID`, `CODE_EXPIRED`, `TOO_MANY_ATTEMPTS`, `REFRESH_TOKEN_REUSED`, `RESET_TOKEN_INVALID`, `EXAM_INVALID`, `LIMIT_REACHED`, `CODE_NOT_FOUND`, `EXAM_NOT_OPEN`, `EXAM_CLOSED`, `SESSION_FULL`, `NAME_TAKEN`, `PARTICIPANT_REPLACED`, `SESSION_PAUSED`, `DEADLINE_PASSED`, `ATTEMPT_SUBMITTED`, `QUESTION_NOT_IN_EXAM`, `RESPONSE_INVALID`, `INVALID_TRANSITION`, `NO_STUDENTS`, `IMPORT_FILE_INVALID`, `IMPORT_FAILED`.
+Codes: `VALIDATION_ERROR`, `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `FORBIDDEN`, `NOT_FOUND`, `RATE_LIMITED`, `INTERNAL_ERROR`, `EMAIL_TAKEN`, `INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `EMAIL_NOT_VERIFIED`, `CODE_INVALID`, `CODE_EXPIRED`, `TOO_MANY_ATTEMPTS`, `REFRESH_TOKEN_REUSED`, `RESET_TOKEN_INVALID`, `EXAM_INVALID`, `EXAM_IN_USE`, `LIMIT_REACHED`, `CODE_NOT_FOUND`, `EXAM_NOT_OPEN`, `EXAM_CLOSED`, `SESSION_FULL`, `NAME_TAKEN`, `PARTICIPANT_REPLACED`, `SESSION_PAUSED`, `DEADLINE_PASSED`, `ATTEMPT_SUBMITTED`, `QUESTION_NOT_IN_EXAM`, `RESPONSE_INVALID`, `INVALID_TRANSITION`, `NO_STUDENTS`, `IMPORT_FILE_INVALID`, `IMPORT_FAILED`.
 
 ## Configuration (`apps/api/src/config/env.ts`)
 

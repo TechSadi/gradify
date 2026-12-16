@@ -20,6 +20,7 @@ const HTTP_STATUS: Record<ErrorCode, number> = {
   RESET_TOKEN_INVALID: 400,
 
   EXAM_INVALID: 422,
+  EXAM_IN_USE: 409,
   LIMIT_REACHED: 403,
 
   CODE_NOT_FOUND: 404,

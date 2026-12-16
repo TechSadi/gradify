@@ -1,7 +1,7 @@
 import type { DeleteAccountInput, UpdateUserInput } from '@gradify/shared';
 import { Injectable } from '@nestjs/common';
 import { AppError } from '../../common/errors/appError';
-import type { Prisma } from '../../generated/prisma/client';
+import { definedOnly } from '../../lib/definedOnly';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
 import { CredentialsService } from '../auth/credentials';
 import type { UserRow } from './users.serializer';
@@ -94,13 +94,6 @@ export class UsersService {
     });
     await this.storage.scheduleUserPurge(user.id);
   }
-}
-
-/** Drops keys the client didn't send: Prisma's input types don't take `undefined`. */
-function definedOnly(changes: UpdateUserInput): Prisma.UserUpdateManyMutationInput {
-  return Object.fromEntries(
-    Object.entries(changes).filter(([, value]) => value !== undefined),
-  ) as Prisma.UserUpdateManyMutationInput;
 }
 
 const fieldError = (path: string, message: string) =>

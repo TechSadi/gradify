@@ -1,11 +1,9 @@
+import type { ExamDisplayStatus } from '@gradify/shared';
 import type { ComponentProps } from 'react';
 import { Badge } from '@/components/ui/badge';
 
-/** What a teacher sees, worked out from the exam and its latest session. */
-export type DisplayStatus = 'draft' | 'scheduled' | 'live' | 'closed';
-
 const STATUS: Record<
-  DisplayStatus,
+  ExamDisplayStatus,
   { label: string; variant: NonNullable<ComponentProps<typeof Badge>['variant']> }
 > = {
   draft: { label: 'Draft', variant: 'neutral' },
@@ -14,7 +12,7 @@ const STATUS: Record<
   closed: { label: 'Closed', variant: 'amber' },
 };
 
-export function StatusPill({ status }: { status: DisplayStatus }) {
+export function StatusPill({ status }: { status: ExamDisplayStatus }) {
   const { label, variant } = STATUS[status];
   return (
     <Badge variant={variant} dot>
