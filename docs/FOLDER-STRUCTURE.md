@@ -42,7 +42,7 @@ gradify/
 │           ├── plans.ts              # free-plan limits (Pro later = config change)
 │           ├── errors.ts             # error code union + default messages
 │           ├── events.ts             # Socket.IO event names, payload types, clientEventSchemas
-│           ├── schemas/              # zod: auth, user, exam, question, session, student, import, results
+│           ├── schemas/              # zod: auth, user, exam, question, session, student, import, results; text.ts (shared text fields)
 │           ├── types/                # DTOs: ExamDTO, StudentQuestion, RosterRow, ResultsDTO, realtime.ts…
 │           ├── exam/
 │           │   ├── validateExam.ts   # publish checklist rules (builder + API)

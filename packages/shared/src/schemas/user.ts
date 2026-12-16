@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { MAX_DISPLAY_TITLE_LENGTH, MAX_SCHOOL_LENGTH } from '../constants';
 import type { Plan } from '../plans';
 import { emailSchema, existingPasswordSchema, teacherNameSchema } from './auth';
+import { clearableText } from './text';
 
 export const themeSchema = z.enum(['light', 'dark', 'system']);
 export type Theme = z.infer<typeof themeSchema>;
@@ -41,15 +42,6 @@ export type AuthResponse = z.infer<typeof authResponseSchema>;
 /** Body of a successful verify-email. The access token doesn't change. */
 export const verifyEmailResponseSchema = z.strictObject({ user: userSchema });
 export type VerifyEmailResponse = z.infer<typeof verifyEmailResponseSchema>;
-
-/** Optional profile text: sending an empty string or null clears it. */
-const clearableText = (maxLength: number) =>
-  z
-    .string()
-    .trim()
-    .max(maxLength, `Use ${maxLength} characters or fewer.`)
-    .transform((value) => value || null)
-    .nullable();
 
 export const updateUserSchema = z
   .strictObject({

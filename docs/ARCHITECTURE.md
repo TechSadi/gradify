@@ -243,9 +243,12 @@ Decided: students never sign up. They join with a 6-digit exam code (or a link t
 
 - **Builder saves** are per-question REST calls (`POST/PATCH/DELETE /api/exams/:id/questions[/:qid]`, `PATCH /api/exams/:id/questions/order`). Each bumps `exams.draftRevision`. The builder shows "Draft · saving…/saved".
 - **Validation** (`packages/shared/src/exam/validateExam.ts`, pure, used by the builder's Publish checklist and by the API at publish):
-  - every question has a stem; MCQ has 2–6 non-empty options with no two identical (normalized), exactly one correct option; TF has a value; fill-blank has 1–10 accepted answers, each 1–100 chars; points 1–100;
+  - every question has a stem; MCQ has 2–6 non-empty options with no two identical, exactly one correct option; TF has a value; fill-blank has 1–10 accepted answers, each 1–100 chars and not empty once normalized; points 1–100;
+  - two options are identical when they are equal after trimming and collapsing spaces. Case, accents, punctuation and superscripts count as differences (`String` / `string` is a fair question);
   - the exam has 1–200 questions, a title, a time limit;
-  - returns `{ ok, issues: [{ questionId?, code, message }] }`. Messages match the mockups ("Choose the correct answer.", "Add at least one accepted answer.", "Question 14 has two identical options").
+  - returns `{ ok, issues: [{ questionId?, code, message }] }`. Messages match the mockups ("Choose the correct answer.", "Add at least one accepted answer.", "Question 14 has two identical options"). The UI counts by `code` for lines like "2 questions need an answer key".
+- **Text limits** (`constants.ts`, enforced by `schemas/exam.ts` and `schemas/question.ts`): title 150, course 100, instructions 2,000, stem 2,000, option 500, explanation 2,000 characters.
+- **Two question schemas:** `draftQuestionSchema` accepts unfinished questions, so drafts can autosave; `publishedQuestionSchema` (inside `examSnapshotSchema`) needs everything grading relies on.
 - **Duplicate an exam:** `POST /api/exams/:id/duplicate` copies the draft and its questions (not sessions or results) into a new draft titled "<title> (copy)".
 - **Versions:** publishing writes an `exam_versions` row only if `draftRevision !== lastPublishedRevision`; otherwise the new session reuses `currentVersionId`. Versions are never edited. Sessions that already started stay on their version.
 
@@ -334,8 +337,9 @@ scheduled:  scheduled ──(now ≥ opensAt)──▶ open ──(now ≥ close
 - **Pause (live only):** `session:pause` sets `pausedAt = now`, broadcasts `session:paused`. Clients freeze the display and block input ("Paused by your teacher"). Saves are refused while paused (`SESSION_PAUSED`). `session:resume` adds `d = now − pausedAt` to `endsAt`, to every open attempt's `deadlineAt` (one UPDATE), and to `pausedTotalSec`, then broadcasts `session:resumed { endsAt, serverNow }`.
 - **Auto-submit without the browser** (`DeadlineScheduler`, in-process, decided):
   - **Exact timeouts:** one `setTimeout` per running live session for `endsAt` (re-armed on resume), and one per in-progress scheduled attempt for `deadlineAt + graceSec`. Node handles thousands of timers cheaply. Timeouts longer than 24 days are capped and re-armed.
-  - **Sweeper:** while at least one attempt is in progress (an in-memory counter, seeded at boot), every 15 s run `UPDATE … RETURNING` on `attempts WHERE status='in_progress' AND deadlineAt + grace < now()` and finalize each. When nothing is open, the sweeper stops, so Neon can sleep.
+  - **Sweeper:** while at least one attempt is in progress (an in-memory counter, seeded at boot), every 15 s run `UPDATE … RETURNING` on `attempts WHERE status='in_progress' AND deadlineAt + grace < now()`, leaving out attempts of paused sessions, and finalize each. When nothing is open, the sweeper stops, so Neon can sleep.
   - **Lazy enforcement:** any request that touches an attempt whose deadline has passed finalizes it first.
+  - **Paused sessions are skipped** by the sweeper, lazy enforcement and boot recovery: an attempt's `deadlineAt` only moves on resume, so during a long pause it can already lie in the past. `isPastDeadline` and `timeLeftMs` (`packages/shared/src/session/deadline.ts`) take the session's `pausedAt` for this.
   - **Boot recovery:** on start, load open live sessions and in-progress attempts, re-arm timeouts, and finalize anything already overdue (catches up after a restart or a cold start).
   - **Window close:** scheduled sessions get a timeout at `closesAt` that sets `state = 'ended'`, `endedReason = 'window_closed'`. Attempts already have `deadlineAt ≤ closesAt`, so the sweeper handles them.
 - **Per-session lock:** commands and timeouts for the same session run through `lib/keyedLock.ts` (in-memory mutex keyed by session id), so their load → save never interleave. DB conditions (`WHERE state = …`) are the second line of defence.
@@ -350,7 +354,7 @@ Pure functions with exhaustive unit tests, run on the server only against the at
 | True/False | `response.value === correct.value` | all or nothing |
 | Fill in the blank | `normalize(response.text)` equals `normalize(a)` for any accepted `a` | all or nothing |
 
-`normalize(s, rules)`: Unicode NFKC, trim, collapse internal whitespace to one space, lowercase unless `caseSensitive`, strip diacritics if `ignoreAccents` (default true), strip punctuation `.,;:!?'"()` if `ignorePunctuation`. Unanswered = 0. Score = sum of points; percent = round(score / maxScore × 100). No negative marking, no partial credit in v1.
+`normalize(s, rules)`, in this order: curly quotes become straight (phones type them on their own), Unicode NFKC except on superscripts and subscripts (so `10⁵` is not `105`; a teacher who accepts `10^5` adds it), lowercase unless `caseSensitive`, strip diacritics if `ignoreAccents` (default true), strip punctuation `.,;:!?'"()` if `ignorePunctuation`, collapse whitespace to one space and trim. An answer that normalizes to nothing is never correct. Unanswered = 0. Score = sum of points; percent = round(score / maxScore × 100). No negative marking, no partial credit in v1.
 
 **Regrade:** if a teacher fixes an answer key, they publish a new version; past attempts keep their version and score. A per-session "Accept another answer for question N" regrade (adds an accepted alternative to that session's grading and re-scores) is a v1.1 candidate; nothing in the data model blocks it.
 

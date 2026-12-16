@@ -56,6 +56,12 @@ export type GoogleLinkResult = (typeof GOOGLE_LINK_RESULTS)[number];
 export const PROXY_SECRET_HEADER = 'x-proxy-secret';
 
 // Exams and questions
+export const MAX_EXAM_TITLE_LENGTH = 150;
+export const MAX_COURSE_LENGTH = 100;
+export const MAX_INSTRUCTIONS_LENGTH = 2_000;
+export const MAX_STEM_LENGTH = 2_000;
+export const MAX_OPTION_LENGTH = 500;
+export const MAX_EXPLANATION_LENGTH = 2_000;
 export const MIN_MCQ_OPTIONS = 2;
 export const MAX_MCQ_OPTIONS = 6;
 export const MAX_OPTION_ID_LENGTH = 20;
