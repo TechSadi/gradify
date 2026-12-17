@@ -250,7 +250,7 @@ All routes need a signed-in, verified teacher. Malformed ids answer 400, unknown
 | `GET /api/exams/:id` | `ExamDetailDTO`: `ExamDTO` plus the instructions and the questions in order, with their answers. |
 | `PATCH /api/exams/:id` | `updateExamSchema`, any of title, course, instructions, time limit → `ExamDTO`. |
 | `DELETE /api/exams/:id` | 204. Deletes the exam with its versions, sessions and results, in `PrismaService.purge()`. While a session is active (lobby, running, paused or an open window): 409 `EXAM_IN_USE`. |
-| `POST /api/exams/:id/duplicate` | 201 `ExamDTO`, see Duplicate below. |
+| `POST /api/exams/:id/duplicate` | Optional body `duplicateExamSchema`: what the copy changes → 201 `ExamDTO`, see Duplicate below. |
 | `POST /api/exams/:id/questions` | `draftQuestionSchema` → 201 `QuestionDTO`, added at the end. |
 | `PATCH /api/exams/:id/questions/:questionId` | The **whole** question (`draftQuestionSchema`): what is left out goes back to its default. Id, place and `source` stay. |
 | `DELETE /api/exams/:id/questions/:questionId` | 204. |
@@ -268,8 +268,19 @@ All routes need a signed-in, verified teacher. Malformed ids answer 400, unknown
   - returns `{ ok, issues: [{ questionId?, code, message }] }`. Messages match the mockups ("Choose the correct answer.", "Add at least one accepted answer.", "Question 14 has two identical options"). The UI counts by `code` for lines like "2 questions need an answer key".
 - **Text limits** (`constants.ts`, enforced by `schemas/exam.ts` and `schemas/question.ts`): title 150, course 100, instructions 2,000, stem 2,000, option 500, explanation 2,000 characters. NUL characters are refused, because Postgres can't store them.
 - **Two question schemas:** `draftQuestionSchema` accepts unfinished questions, so drafts can autosave; `publishedQuestionSchema` (inside `examSnapshotSchema`) needs everything grading relies on.
-- **Duplicate an exam:** `POST /api/exams/:id/duplicate` copies the draft, its questions and `defaultSettings` (not versions, sessions or results) into a new draft titled "<title> (copy)", shortened to fit the title limit.
+- **Duplicate an exam:** `POST /api/exams/:id/duplicate` copies the draft, its questions and `defaultSettings` (not versions, sessions or results) into a new draft titled "<title> (copy)", shortened to fit the title limit (`copyTitle` in `packages/shared`). Title, course, instructions and time limit sent in the body replace the copied ones, in the same transaction.
 - **Versions:** publishing writes an `exam_versions` row only if `draftRevision !== lastPublishedRevision`; otherwise the new session reuses `currentVersionId`. Versions are never edited. Sessions that already started stay on their version.
+
+## Dashboard (`modules/dashboard`)
+
+`GET /api/dashboard/stats` → `DashboardStatsDTO`, the four stat cards. The exams table uses `GET /api/exams`.
+
+| Field | Means |
+| --- | --- |
+| `publishedExams`, `publishedThisWeek` | The teacher's exams that are not drafts, and those whose first version was published in the last 7 days. |
+| `activeStudents`, `liveSessions` | Sessions that are live now (as in Status above) and the students who joined them. |
+| `attemptsThisMonth` | `usage_counters.attempts` of the current UTC month. |
+| `averageScore`, `averageScoreChange` | Mean percentage of the attempts submitted in the last 30 days, and the points' difference with the 30 days before. Null without attempts. |
 
 ## Publishing and sessions (`modules/sessions`)
 
@@ -516,6 +527,7 @@ Production uses the Resend HTTPS API (Render blocks SMTP). Development sends ove
 - **Rendering:** public pages (`/`, legal pages) are static (SSG). Auth, teacher and student pages are client components inside server layouts; data comes from the API via TanStack Query. No server-side data fetching with user credentials in v1 (keeps auth in one place).
 - **Route groups:** `(public)`, `(auth)`, `(teacher)` (`RequireTeacher`, split into `(shell)` with the app shell and `(focus)` for full-width screens), `(student)` (no shell, minimal JS). Routes are listed in DESIGN-NOTES §2.
 - **Student bundle budget:** `/join`, `/exam/*` under 120 KB gzipped JS on first load (no charting, no shadcn components they don't use, `next/dynamic` for dialogs). Tested in CI with `@next/bundle-analyzer` output check. Works on slow 3G and cheap Android phones.
+- **REST cache** (`lib/query/QueryProvider.tsx`): TanStack Query, on teacher pages only, with a new cache for each teacher. Data counts as fresh for 30 s, then is fetched again when a page opens or the tab gets focus, never on a timer. Requests the API refuses are not retried. Each feature keeps its hooks in `features/<name>/api.ts`; a change to an exam refreshes the exam list and the dashboard's numbers.
 - **API client** (`lib/api.ts`): typed `fetch` wrapper, parses `{ error }`, throws `ApiError(code, message)`, refreshes once on 401. Response bodies are validated with the shared zod schemas in development only.
 - **Socket client** (`lib/socket.ts`): one socket per tab, created after auth or join; reconnection with backoff (max 10 s); exposes `emitWithAck(event, payload, timeoutMs = 8000)`. A `ConnectionBanner` shows "Connection lost, reconnecting…" after 3 s disconnected (DESIGN-NOTES errors · Offline).
 - **Exam feature** (`features/exam/`): `useAttempt` (load + cache), `useAnswer` (local state + debounce + queue), `offlineQueue.ts` (IndexedDB via `idb-keyval`), `useServerClock`, `TimerPill`, `Navigator`, `monitoring/` (listeners per level), `SubmitDialog`. Keyboard: arrow keys move between options, `N`/`P` next/previous, `F` flag.
@@ -534,6 +546,7 @@ Production uses the Resend HTTPS API (Render blocks SMTP). Development sends ove
 | `users` | Profile, settings, notification prefs, avatar, deletion | `/api/users/me` |
 | `exams` | Drafts, duplicate, delete, validation, versions | `/api/exams`, `/api/exams/:id` |
 | `questions` | Question CRUD, reorder | `/api/exams/:id/questions` |
+| `dashboard` | The dashboard's stat cards | `GET /api/dashboard/stats` |
 | `imports` | Upload URLs, jobs, drafts, approve | `/api/imports/*` |
 | `sessions` | Publish, run again, list, end, rejoin permission | `/api/exams/:id/publish`, `/api/sessions/*` |
 | `student` | Join, token, attempt read/start/submit | `/api/student/*` |

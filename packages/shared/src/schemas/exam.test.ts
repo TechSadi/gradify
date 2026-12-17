@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createExamSchema,
+  duplicateExamSchema,
   examDetailSchema,
   examSchema,
   examSnapshotSchema,
@@ -25,6 +26,19 @@ const question = {
   matchRules: DEFAULT_MATCH_RULES,
   points: 1,
 };
+
+describe('duplicateExamSchema', () => {
+  it.each([undefined, {}, { title: 'Quiz 4' }, exam])('accepts %j', (changes) => {
+    expect(duplicateExamSchema.parse(changes)).toEqual(changes);
+  });
+
+  it.each([{ title: ' ' }, { timeLimitSec: 59 }, { ownerId: 'x' }, null])(
+    'refuses %j',
+    (changes) => {
+      expect(duplicateExamSchema.safeParse(changes).success).toBe(false);
+    },
+  );
+});
 
 describe('createExamSchema', () => {
   it('accepts the fields of the create screen', () => {

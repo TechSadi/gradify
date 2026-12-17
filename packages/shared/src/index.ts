@@ -1,6 +1,7 @@
 export * from './constants';
 export * from './errors';
 export * from './events';
+export * from './exam/copyTitle';
 export * from './exam/shuffle';
 export * from './exam/validateExam';
 export * from './grading/grade';
@@ -8,6 +9,7 @@ export * from './grading/normalize';
 export * from './plans';
 export * from './safeNextPath';
 export * from './schemas/auth';
+export * from './schemas/dashboard';
 export * from './schemas/exam';
 export * from './schemas/question';
 export * from './schemas/user';

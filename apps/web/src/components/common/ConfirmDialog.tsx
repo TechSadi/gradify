@@ -13,25 +13,37 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { SETTINGS } from './messages';
 
 interface ConfirmDialogProps {
-  /** The button that opens it. */
-  trigger: ReactNode;
+  /** The button that opens it. Without one, use `open` and `onOpenChange`. */
+  trigger?: ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   title: string;
   description: string;
   confirmLabel: string;
+  /** `danger` for what can't be undone. */
+  variant?: 'primary' | 'danger';
+  /** What went wrong, above the buttons. */
+  error?: ReactNode;
   /** Resolves when done; a rejection keeps the dialog open. */
   onConfirm: () => Promise<void>;
+  /** Moves the focus when it closes. By default it goes back to where it was. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /** "Are you sure?" with Cancel and one action. */
 export function ConfirmDialog({
   trigger,
+  open,
+  onOpenChange,
   title,
   description,
   confirmLabel,
+  variant = 'primary',
+  error,
   onConfirm,
+  onCloseAutoFocus,
 }: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false);
 
@@ -47,18 +59,19 @@ export function ConfirmDialog({
   };
 
   return (
-    <Dialog>
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent>
+    <Dialog {...(open !== undefined && { open })} {...(onOpenChange && { onOpenChange })}>
+      {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
+      <DialogContent {...(onCloseAutoFocus && { onCloseAutoFocus })}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
+        {error}
         <DialogFooter>
           <DialogClose asChild>
-            <Button variant="secondary">{SETTINGS.cancel}</Button>
+            <Button variant="secondary">Cancel</Button>
           </DialogClose>
-          <Button onClick={() => void confirm()} disabled={busy} aria-busy={busy}>
+          <Button variant={variant} onClick={() => void confirm()} disabled={busy} aria-busy={busy}>
             {busy && <LoaderCircle aria-hidden="true" className="animate-spin" />}
             {confirmLabel}
           </Button>

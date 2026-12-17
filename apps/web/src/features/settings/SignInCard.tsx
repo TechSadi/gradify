@@ -4,6 +4,7 @@ import { googleLinkResponseSchema, type UserDTO, userSchema } from '@gradify/sha
 import { LoaderCircle } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import { messageOf } from '@/features/auth/formErrors';
 import { GoogleMark } from '@/features/auth/GoogleButton';
@@ -12,7 +13,6 @@ import { updateUser } from '@/lib/auth/session';
 import { useAuth } from '@/lib/auth/useAuth';
 import { AppearancePicker } from './AppearancePicker';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
-import { ConfirmDialog } from './ConfirmDialog';
 import { timeAgo } from './dates';
 import { leaveFor } from './leavePage';
 import { SETTINGS } from './messages';

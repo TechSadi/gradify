@@ -5,9 +5,9 @@ import { createExam, createQuestion, createTeacher } from '../support/factories'
 
 /**
  * The authorization matrix (docs/SECURITY.md, Authorization): every route as each identity.
- * It covers /api/exams so far; widen COVERED as other teacher routes are built.
+ * Widen COVERED as other teacher routes are built.
  */
-const COVERED = '/api/exams';
+const COVERED = ['/api/exams', '/api/dashboard'];
 
 interface Route {
   method: 'get' | 'post' | 'patch' | 'delete';
@@ -18,6 +18,7 @@ interface Route {
 const QUESTION = { type: 'true_false', stem: 'Changed', correct: null, points: 1 };
 
 const ROUTES: Route[] = [
+  { method: 'get', path: '/api/dashboard/stats' },
   { method: 'get', path: '/api/exams' },
   { method: 'post', path: '/api/exams', body: () => ({ title: 'Mine', timeLimitSec: 900 }) },
   { method: 'get', path: '/api/exams/:id' },
@@ -77,7 +78,9 @@ describe('authorization matrix', () => {
     db.prisma.exam.findMany({ where: { ownerId: teacherId }, include: { questions: true } });
 
   it('has an entry for every route', () => {
-    const registered = registeredRoutes(t).filter((route) => route.includes(` ${COVERED}`));
+    const registered = registeredRoutes(t).filter((route) =>
+      COVERED.some((prefix) => route.includes(` ${prefix}`)),
+    );
 
     expect(registered.sort()).toEqual(ROUTES.map(nameOf).sort());
   });

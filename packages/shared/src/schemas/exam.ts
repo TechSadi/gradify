@@ -33,6 +33,10 @@ export const updateExamSchema = createExamSchema
   .refine((changes) => Object.keys(changes).length > 0, 'Nothing to update.');
 export type UpdateExamInput = z.infer<typeof updateExamSchema>;
 
+/** Duplicating an exam: what the copy should change. Nothing, or no body, copies it as it is. */
+export const duplicateExamSchema = createExamSchema.partial().optional();
+export type DuplicateExamInput = z.infer<typeof duplicateExamSchema>;
+
 /** What a teacher sees, worked out from the exam's sessions. Also the tabs of My exams. */
 export const EXAM_DISPLAY_STATUSES = ['draft', 'scheduled', 'live', 'closed'] as const;
 export type ExamDisplayStatus = (typeof EXAM_DISPLAY_STATUSES)[number];

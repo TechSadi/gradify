@@ -86,6 +86,7 @@ gradify/
 │   │       │   ├── users/
 │   │       │   ├── exams/
 │   │       │   ├── questions/
+│   │       │   ├── dashboard/        #   the stat cards
 │   │       │   ├── imports/
 │   │       │   ├── sessions/
 │   │       │   ├── student/          #   join, token, attempt read/start/submit
@@ -152,13 +153,13 @@ gradify/
 │           │   ├── ui/               # shadcn/ui: Button, Input, Card, Dialog, Tabs, Switch, Badge, Table, Sonner…
 │           │   ├── layout/           # Sidebar, TopBar, MobileTabBar, navigation.ts, PageContainer, PageHeader, FocusHeader, PublicNavbar, ExamCodeField, AuthSplit, Stage, SkipLink
 │           │   ├── brand/            # Logo
-│           │   └── common/           # ThemeProvider, ThemeToggle, Avatar, StatusPill, StatCard, EmptyState, MessageCard, UsageMeter, ConnectionBanner, QrCode
+│           │   └── common/           # ThemeProvider, ThemeToggle, Avatar, StatusPill, StatCard, EmptyState, LoadError, ConfirmDialog, MessageCard, UsageMeter, ConnectionBanner, QrCode
 │           ├── features/             # one folder per feature: components, hooks, api, messages.ts
 │           │   ├── home/  auth/  dashboard/  exams/  builder/  import/  publish/
 │           │   ├── sessions/  live/  results/  submissions/  settings/
 │           │   ├── join/
 │           │   └── exam/             # useAttempt, useAnswer, offlineQueue, useServerClock, TimerPill, monitoring/
-│           ├── lib/                  # api.ts, socket.ts, auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations)
+│           ├── lib/                  # api.ts, query/ (QueryProvider), socket.ts, auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations)
 │           └── hooks/
 ├── scripts/
 │   └── py.mjs                        # runs pytest and ruff with the worker's venv (py:test, py:lint)

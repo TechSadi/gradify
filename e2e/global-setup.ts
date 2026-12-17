@@ -38,6 +38,9 @@ export default async function globalSetup() {
     '/signup',
     '/verify-email',
     '/dashboard',
+    '/exams',
+    '/exams/new',
+    '/exams/sample/edit',
     '/sessions',
     '/settings',
   ]) {

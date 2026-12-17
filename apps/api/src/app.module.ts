@@ -7,6 +7,7 @@ import { ENV, type Env } from './config/env';
 import { RedisModule } from './lib/redis';
 import { flushSentry } from './lib/sentry';
 import { AuthModule } from './modules/auth/auth.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { ExamsModule } from './modules/exams/exams.module';
 import { HealthModule } from './modules/health/health.module';
 import { QuestionsModule } from './modules/questions/questions.module';
@@ -35,6 +36,7 @@ export class AppModule implements OnApplicationShutdown {
         UsersModule,
         ExamsModule,
         QuestionsModule,
+        DashboardModule,
       ],
       providers: [
         { provide: ENV, useValue: env },

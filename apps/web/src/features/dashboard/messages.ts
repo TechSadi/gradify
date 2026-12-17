@@ -1,8 +1,6 @@
-// Dashboard copy (docs/design: StyleCDashboard). The empty state was decided in step 1.7.
+// Dashboard copy (docs/design: StyleCDashboard). Shared exam copy is in features/exams.
 
 export const DASHBOARD = {
-  importExam: 'Import PDF / Word',
-  newExam: 'New exam',
   statsLabel: 'Overview',
   stats: {
     published: 'Published exams',
@@ -10,17 +8,18 @@ export const DASHBOARD = {
     attempts: 'Attempts this month',
     averageScore: 'Average score',
   },
+  none: '—',
+  statsLoading: 'Loading your numbers…',
+  statsFailed: 'We couldn’t load your numbers.',
+  tryAgain: 'Try again',
   examsTitle: 'Exams',
-  filterLabel: 'Filter exams',
-  tabs: [
-    { id: 'all', label: 'All' },
-    { id: 'draft', label: 'Drafts' },
-    { id: 'scheduled', label: 'Scheduled' },
-    { id: 'live', label: 'Live' },
-    { id: 'closed', label: 'Closed' },
-  ],
-  empty: {
-    title: 'No exams yet',
-    description: 'Create your first exam, or import one from a PDF or Word file.',
+  tableLabel: 'Exams table',
+  columns: {
+    exam: 'Exam',
+    mode: 'Mode',
+    status: 'Status',
+    questions: 'Questions',
+    attempts: 'Attempts',
+    date: 'Date',
   },
 } as const;

@@ -1,9 +1,10 @@
 import {
+  copyTitle,
   type CreateExamInput,
+  type DuplicateExamInput,
   type ExamDetailDTO,
   type ExamDTO,
   type ListExamsQuery,
-  MAX_EXAM_TITLE_LENGTH,
   type UpdateExamInput,
 } from '@gradify/shared';
 import { Injectable } from '@nestjs/common';
@@ -13,8 +14,6 @@ import { PrismaService, type Tx } from '../../prisma/prisma.service';
 import { QUESTION_COPY_SELECT, toQuestionCopy } from '../questions/questions.serializer';
 import { EXAM_DETAIL_SELECT, EXAM_SELECT, toExamDetailDTO, toExamDTO } from './exams.serializer';
 import { isActive, stateAt } from './examStatus';
-
-const COPY_SUFFIX = ' (copy)';
 
 /** Every method takes the signed-in teacher and answers NOT_FOUND for anyone else's exam. */
 @Injectable()
@@ -82,8 +81,11 @@ export class ExamsService {
     });
   }
 
-  /** A new draft with the same content. Versions, sessions and results stay with the original. */
-  duplicate(ownerId: string, id: string): Promise<ExamDTO> {
+  /**
+   * A new draft with the same content, apart from `changes`. Versions, sessions and results stay
+   * with the original.
+   */
+  duplicate(ownerId: string, id: string, changes: DuplicateExamInput = {}): Promise<ExamDTO> {
     return this.prisma.transaction(async (tx) => {
       const original = await tx.exam.findFirst({
         where: { id, ownerId },
@@ -104,6 +106,7 @@ export class ExamsService {
           ...details,
           ownerId,
           title: copyTitle(title),
+          ...definedOnly(changes),
           defaultSettings: defaultSettings ?? {},
           questions: {
             createMany: {
@@ -137,8 +140,4 @@ export class ExamsService {
     });
     if (count === 0) throw new AppError('NOT_FOUND');
   }
-}
-
-function copyTitle(title: string): string {
-  return title.slice(0, MAX_EXAM_TITLE_LENGTH - COPY_SUFFIX.length).trimEnd() + COPY_SUFFIX;
 }

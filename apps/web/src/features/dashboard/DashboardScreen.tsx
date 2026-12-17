@@ -1,19 +1,24 @@
 'use client';
 
-import { PLANS, type UserDTO } from '@gradify/shared';
-import { FileText, FileUp, Plus } from 'lucide-react';
-import Link from 'next/link';
-import { EmptyState } from '@/components/common/EmptyState';
-import { StatCard } from '@/components/common/StatCard';
+import type { UserDTO } from '@gradify/shared';
+import { useState } from 'react';
+import { LoadError } from '@/components/common/LoadError';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { messageOf } from '@/features/auth/formErrors';
+import { useExams } from '@/features/exams/api';
+import { filterExams } from '@/features/exams/examDisplay';
+import { ExamsEmpty } from '@/features/exams/ExamsEmpty';
+import { ExamTabs } from '@/features/exams/ExamTabs';
+import { EXAM_TABS, EXAMS, type ExamTab } from '@/features/exams/messages';
+import { NewExamButtons } from '@/features/exams/NewExamButtons';
 import { useAuth } from '@/lib/auth/useAuth';
+import { ExamsTable } from './ExamsTable';
 import { formatToday, greetingFor } from './greeting';
 import { DASHBOARD } from './messages';
-
-const formatNumber = (value: number) => value.toLocaleString('en');
+import { StatCards } from './StatCards';
 
 /** /dashboard for the signed-in teacher. The shell renders pages only when signed in. */
 export function Dashboard() {
@@ -21,10 +26,7 @@ export function Dashboard() {
   return user ? <DashboardScreen user={user} /> : null;
 }
 
-/**
- * Overview (DESIGN-NOTES 2.2 row 8). Exams and sessions arrive in later steps, so the numbers
- * are zero and the exams list is empty; the LIVE NOW banner shows only while a session runs.
- */
+/** Overview (DESIGN-NOTES 2.2 row 8). The LIVE NOW banner comes with live sessions. */
 export function DashboardScreen({ user }: { user: UserDTO }) {
   // Teacher pages render in the browser only (the shell waits for the session), so the
   // browser's clock is safe to read here.
@@ -33,77 +35,66 @@ export function DashboardScreen({ user }: { user: UserDTO }) {
   return (
     <PageContainer>
       <PageHeader title={greetingFor(user.name, now)} eyebrow={formatToday(now)} size="lg">
-        <Button asChild variant="secondary">
-          <Link href="/exams/new">
-            <FileUp aria-hidden="true" />
-            {DASHBOARD.importExam}
-          </Link>
-        </Button>
-        <Button asChild>
-          <Link href="/exams/new">
-            <Plus aria-hidden="true" />
-            {DASHBOARD.newExam}
-          </Link>
-        </Button>
+        <NewExamButtons />
       </PageHeader>
-
-      <ul aria-label={DASHBOARD.statsLabel} className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
-        <li>
-          <StatCard label={DASHBOARD.stats.published} value="0" />
-        </li>
-        <li>
-          <StatCard label={DASHBOARD.stats.activeNow} value="0" />
-        </li>
-        <li>
-          <StatCard
-            label={DASHBOARD.stats.attempts}
-            value="0"
-            trend={`of ${formatNumber(PLANS.free.attemptsPerMonth)}`}
-          />
-        </li>
-        <li>
-          <StatCard label={DASHBOARD.stats.averageScore} value="0%" />
-        </li>
-      </ul>
-
+      <StatCards />
       <ExamsSection />
     </PageContainer>
   );
 }
 
 function ExamsSection() {
+  const exams = useExams();
+  const [tab, setTab] = useState<ExamTab>('all');
+
+  const contentOf = (id: ExamTab) => {
+    if (!exams.data) {
+      return exams.isError ? (
+        <LoadError
+          title={EXAMS.loadFailed}
+          message={messageOf(exams.error)}
+          onRetry={() => void exams.refetch()}
+        />
+      ) : (
+        <LoadingRows />
+      );
+    }
+    const shown = filterExams(exams.data, id);
+    if (shown.length > 0) return <ExamsTable exams={shown} />;
+    return <ExamsEmpty reason={exams.data.length === 0 ? 'none' : 'tab'} />;
+  };
+
   return (
-    <section aria-labelledby="dashboard-exams" className="rounded-card border bg-card">
-      <Tabs defaultValue="all">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4 md:px-[22px]">
+    <section
+      aria-labelledby="dashboard-exams"
+      className="overflow-hidden rounded-card border bg-card"
+    >
+      <Tabs value={tab} onValueChange={(value) => setTab(value as ExamTab)}>
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 md:px-[22px]">
           <h2 id="dashboard-exams" className="text-card-title">
             {DASHBOARD.examsTitle}
           </h2>
-          <TabsList aria-label={DASHBOARD.filterLabel}>
-            {DASHBOARD.tabs.map((tab) => (
-              <TabsTrigger key={tab.id} value={tab.id}>
-                {tab.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
+          <ExamTabs />
         </div>
-        {DASHBOARD.tabs.map((tab) => (
-          <TabsContent key={tab.id} value={tab.id} className="pt-0">
-            <EmptyState
-              icon={FileText}
-              title={DASHBOARD.empty.title}
-              description={DASHBOARD.empty.description}
-            >
-              <Button asChild>
-                <Link href="/exams/new">
-                  <Plus aria-hidden="true" />
-                  {DASHBOARD.newExam}
-                </Link>
-              </Button>
-            </EmptyState>
+        {EXAM_TABS.map(({ id }) => (
+          <TabsContent key={id} value={id} className="pt-0">
+            {contentOf(id)}
           </TabsContent>
         ))}
       </Tabs>
     </section>
+  );
+}
+
+function LoadingRows() {
+  return (
+    <div className="flex flex-col gap-5 border-t px-[22px] py-5">
+      <p role="status" className="sr-only">
+        {EXAMS.loading}
+      </p>
+      {[1, 2, 3].map((key) => (
+        <Skeleton key={key} className="h-9 w-full" />
+      ))}
+    </div>
   );
 }

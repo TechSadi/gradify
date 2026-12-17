@@ -402,6 +402,44 @@ describe('/api/exams', () => {
       expect(copy.body.questions[0].id).not.toBe(original.body.questions[0].id);
     });
 
+    it('applies the changes sent with it to the copy only', async () => {
+      const { teacher, api } = await signedIn();
+      const exam = await createExam(db.prisma, teacher.id, {
+        title: 'Quiz 3',
+        course: 'CS 201',
+        instructions: 'Read carefully.',
+      });
+      await createQuestion(db.prisma, exam.id);
+
+      const res = await api
+        .post(`/api/exams/${exam.id}/duplicate`)
+        .send({ title: 'Quiz 4', course: '', timeLimitSec: 1_200 })
+        .expect(201);
+
+      expect(res.body).toMatchObject({
+        title: 'Quiz 4',
+        course: null,
+        timeLimitSec: 1_200,
+        questionCount: 1,
+      });
+      expect((await stored(res.body.id)).instructions).toBe('Read carefully.');
+      expect(await stored(exam.id)).toEqual(exam);
+    });
+
+    it.each([
+      ['an empty title', { title: ' ' }],
+      ['a time limit out of range', { timeLimitSec: 59 }],
+      ['another owner', { ownerId: UNKNOWN_ID }],
+    ])('refuses %s and copies nothing', async (_name, body) => {
+      const { teacher, api } = await signedIn();
+      const exam = await createExam(db.prisma, teacher.id);
+
+      const res = await api.post(`/api/exams/${exam.id}/duplicate`).send(body).expect(400);
+
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+      expect(await db.prisma.exam.count({ where: { ownerId: teacher.id } })).toBe(1);
+    });
+
     it('keeps the title within its limit', async () => {
       const { teacher, api } = await signedIn();
       const exam = await createExam(db.prisma, teacher.id, { title: 'a'.repeat(150) });

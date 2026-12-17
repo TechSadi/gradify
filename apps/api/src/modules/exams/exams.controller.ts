@@ -1,6 +1,8 @@
 import {
   type CreateExamInput,
   createExamSchema,
+  type DuplicateExamInput,
+  duplicateExamSchema,
   type ExamDetailDTO,
   type ExamDTO,
   type ListExamsQuery,
@@ -81,7 +83,8 @@ export class ExamsController {
   duplicate(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', uuidParam) id: string,
+    @Body(new ZodValidationPipe(duplicateExamSchema)) body: DuplicateExamInput,
   ): Promise<ExamDTO> {
-    return this.exams.duplicate(user.id, id);
+    return this.exams.duplicate(user.id, id, body);
   }
 }

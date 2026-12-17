@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Page } from '@playwright/test';
-import { resetSignInLimit } from './limits';
+import { type APIRequestContext, expect, type Page } from '@playwright/test';
+import { resetSignInLimit, resetSignUpLimit } from './limits';
+import { verificationCode } from './mailpit';
 
 export const WEB_URL = 'http://localhost:3000';
 
@@ -20,6 +21,25 @@ export const E2E_TEACHER = {
 /** A fresh address per test, so sign-up never collides with an earlier run. */
 export const uniqueEmail = (label: string) =>
   `e2e.${label}.${randomUUID().slice(0, 8)}@example.com`;
+
+/** A verified teacher for one test, made through the API, so it starts without any exams. */
+export async function createTeacher(request: APIRequestContext, name: string) {
+  const email = uniqueEmail('teacher');
+  const password = 'a long passphrase for e2e';
+  resetSignUpLimit();
+  const signUp = await request.post('/api/auth/signup', {
+    headers: FROM_WEB,
+    data: { name, email, password, acceptTerms: true },
+  });
+  expect(signUp.status(), await signUp.text()).toBe(201);
+  const { accessToken } = (await signUp.json()) as { accessToken: string };
+  const verify = await request.post('/api/auth/verify-email', {
+    headers: { ...FROM_WEB, Authorization: `Bearer ${accessToken}` },
+    data: { code: await verificationCode(request, email) },
+  });
+  expect(verify.status(), await verify.text()).toBe(200);
+  return { name, email, password };
+}
 
 /**
  * Signs in through the API: page.request shares the page's cookies, so the next page load
