@@ -191,7 +191,7 @@ Decided: students never sign up. They join with a 6-digit exam code (or a link t
 | `refresh_tokens` | `id`, `userId`, `familyId`, `tokenHash` (unique), `persistent`, `expiresAt`, `usedAt?`, `ip`, `userAgent`, `createdAt` | Hourly cleanup only while the process is awake. |
 | `email_codes` | `id`, `userId`, `purpose` (`verify_email`), `codeHash`, `attempts`, `expiresAt`, `usedAt?` | One active per user and purpose. |
 | `password_resets` | `id`, `userId`, `tokenHash` (unique), `expiresAt`, `usedAt?` | 30 min. |
-| `exams` | `id`, `ownerId`, `title`, `course?`, `instructions?`, `timeLimitSec`, `status` (`draft`/`published`/`archived`), `draftRevision` (int, bumps on every edit), `lastPublishedRevision?`, `currentVersionId?`, `defaultSettings` (JSONB: last-used session settings), `createdAt`, `updatedAt` | The editable draft. "Draft · saved" in the builder reflects `updatedAt`. |
+| `exams` | `id`, `ownerId`, `title`, `course?`, `instructions?`, `timeLimitSec`, `status` (`draft`/`published`/`archived`), `draftRevision` (int, bumps on every edit), `lastPublishedRevision?`, `currentVersionId?`, `defaultSettings` (JSONB: the builder's Delivery settings and the last-used session settings), `createdAt`, `updatedAt` | The editable draft. How the builder saves: see Builder saves. |
 | `questions` | `id`, `examId`, `position` (int), `type` (`mcq`/`true_false`/`fill_blank`), `stem` (text, plain + limited markdown), `options` (JSONB `[{ id: 'o1', text }]`, MCQ 2–6, TF fixed `[true,false]`), `correct?` (JSONB, null until the teacher chooses the answer: MCQ `{ optionId }`, TF `{ value: boolean }`, blank `{ accepted: string[] }`), `matchRules` (JSONB `{ caseSensitive=false, ignoreAccents=true, ignorePunctuation=false }`), `points` (int 1–100), `explanation?`, `source` (`manual`/`import`), `importConfidence?` (0–1), `importDraftId?`, `createdAt`, `updatedAt` | Unique `(examId, position)` deferrable. Option ids are stable strings, so shuffling never changes what an answer means. |
 | `exam_versions` | `id`, `examId`, `versionNo` (unique with examId), `snapshot` (JSONB: title, instructions, timeLimitSec, ordered questions with options, correct, matchRules, points), `totalPoints`, `questionCount`, `contentHash` (SHA-256 of canonical snapshot), `publishedAt`, `publishedBy` | **Immutable.** No `UPDATE` path exists in code; a DB trigger rejects every update, and deletes outside a purge (below). |
 | `exam_sessions` | `id`, `examId`, `versionId`, `ownerId`, `mode` (`live`/`scheduled`), `joinCode` (6 digits), `state` (see state machine), `opensAt?`, `closesAt?` (scheduled), `timeLimitSec`, `startedAt?`, `endsAt?` (live, server deadline for everyone), `pausedAt?`, `pausedTotalSec`, `endedAt?`, `endedReason?` (`teacher`/`time`/`window_closed`), `settings` (JSONB, below), `maxStudents` (150 on free), `createdAt` | Partial unique index on `joinCode` where `state <> 'ended'`. Index `(ownerId, state)`, `(state, closesAt)`. |
@@ -247,8 +247,9 @@ All routes need a signed-in, verified teacher. Malformed ids answer 400, unknown
 | --- | --- |
 | `POST /api/exams` | `createExamSchema` → 201 `ExamDTO`, a draft. |
 | `GET /api/exams?status=` | The teacher's `ExamDTO[]`, last edited first. `status` is a tab of My exams (`draft`, `scheduled`, `live`, `closed`); without it, all exams. No paging: the page filters by text itself. |
-| `GET /api/exams/:id` | `ExamDetailDTO`: `ExamDTO` plus the instructions and the questions in order, with their answers. |
+| `GET /api/exams/:id` | `ExamDetailDTO`: `ExamDTO` plus the instructions, `delivery` and the questions in order, with their answers. |
 | `PATCH /api/exams/:id` | `updateExamSchema`, any of title, course, instructions, time limit → `ExamDTO`. |
+| `PATCH /api/exams/:id/delivery` | `deliverySchema`: mode, shuffle questions, shuffle options, late joining → 204. Merged into `defaultSettings`; doesn't bump `draftRevision`, because the exam itself hasn't changed and publishing would otherwise write a needless version. |
 | `DELETE /api/exams/:id` | 204. Deletes the exam with its versions, sessions and results, in `PrismaService.purge()`. While a session is active (lobby, running, paused or an open window): 409 `EXAM_IN_USE`. |
 | `POST /api/exams/:id/duplicate` | Optional body `duplicateExamSchema`: what the copy changes → 201 `ExamDTO`, see Duplicate below. |
 | `POST /api/exams/:id/questions` | `draftQuestionSchema` → 201 `QuestionDTO`, added at the end. |
@@ -257,10 +258,17 @@ All routes need a signed-in, verified teacher. Malformed ids answer 400, unknown
 | `PATCH /api/exams/:id/questions/order` | `{ questionIds }`, exactly the exam's questions in their new order → 204. Otherwise 400: another tab changed them. |
 | `POST /api/exams/:id/questions/:questionId/duplicate` | 201 `QuestionDTO`, a copy right after the original. |
 
-- **Every edit** of an exam or its questions starts with `ExamsService.touchDraft` in its transaction. One `UPDATE … WHERE id AND ownerId` checks the owner, bumps `exams.draftRevision` and `updatedAt`, and locks the exam, so parallel edits can't pass the question limit or take the same position. A failed edit bumps nothing. The builder shows "Draft · saving…/saved".
+- **Every edit** of an exam or its questions starts with `ExamsService.touchDraft` in its transaction. One `UPDATE … WHERE id AND ownerId` checks the owner, bumps `exams.draftRevision` and `updatedAt`, and locks the exam, so parallel edits can't pass the question limit or take the same position. A failed edit bumps nothing.
 - **Limit:** adding or duplicating a question past 200 answers 403 `LIMIT_REACHED` with `details: { limit: 'questionsPerExam' }`.
 - **Positions** only give the order: deleting leaves a gap, and the API never returns them.
 - **Status** (`modules/exams/examStatus.ts`) is worked out from the sessions with `effectiveState`, never stored: **live** while students can be in a session (lobby, running, paused or an open scheduled window), else **scheduled**, else **closed**; **draft** when never published. `ExamDTO.session` is the session it comes from: the newest live one, else the next window to open, else the newest ended one.
+- **Builder saves** (`apps/web/src/features/builder/`): the builder loads the exam once, then what is on screen is the truth; it never refetches by itself, so typing is never overwritten.
+  - A change saves 800 ms after the last one, as a whole question, the whole order or the whole `delivery`. One request at a time, always with the latest content, so an older save can't land last.
+  - Add, duplicate, delete and Settings first save what is pending, then run.
+  - Hiding the tab, leaving the page, and the connection coming back save at once. On `pagehide` (close or refresh) every pending change is sent in parallel with `keepalive`.
+  - Points that aren't 1–100 stay on screen and are flagged; the question saves with its last valid points.
+  - A failed save shows "Draft · not saved" with **Try again** and is retried on the next edit, never on a timer. Only then does the browser warn before leaving.
+  - A question that is gone (404) or a refused order (400) means another tab changed the exam: a toast, then the exam reloads.
 - **Validation** (`packages/shared/src/exam/validateExam.ts`, pure, used by the builder's Publish checklist and by the API at publish):
   - every question has a stem; MCQ has 2–6 non-empty options with no two identical, exactly one correct option; TF has a value; fill-blank has 1–10 accepted answers, each 1–100 chars and not empty once normalized; points 1–100;
   - two options are identical when they are equal after trimming and collapsing spaces. Case, accents, punctuation and superscripts count as differences (`String` / `string` is a fair question);

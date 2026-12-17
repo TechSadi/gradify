@@ -133,4 +133,20 @@ describe('FocusHeader', () => {
     expect(back.getAttribute('href')).toBe('/dashboard');
     await expectAccessible(container);
   });
+
+  it('shows a breadcrumb and a status, and leaves the heading to the page', async () => {
+    const { container } = render(
+      <FocusHeader
+        title="Quiz 3"
+        parent={{ label: 'Exams', href: '/exams' }}
+        status={<span>Draft · saved</span>}
+      />,
+    );
+    const trail = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(trail).getByRole('link', { name: 'Exams' }).getAttribute('href')).toBe('/exams');
+    expect(within(trail).getByText('Quiz 3').getAttribute('aria-current')).toBe('page');
+    expect(screen.queryByRole('heading')).toBeNull();
+    expect(screen.getByText('Draft · saved')).toBeDefined();
+    await expectAccessible(container);
+  });
 });

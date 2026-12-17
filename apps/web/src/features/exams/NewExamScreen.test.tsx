@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ExamDetailDTO } from '@gradify/shared';
+import { DEFAULT_DELIVERY, type ExamDetailDTO } from '@gradify/shared';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -22,7 +22,12 @@ const listOf =
   (...exams: unknown[]) =>
   () =>
     jsonResponse(200, exams);
-const DETAIL: ExamDetailDTO = { ...EXAM, instructions: 'No calculators.', questions: [] };
+const DETAIL: ExamDetailDTO = {
+  ...EXAM,
+  instructions: 'No calculators.',
+  delivery: DEFAULT_DELIVERY,
+  questions: [],
+};
 
 const field = (name: string | RegExp) => screen.getByRole<HTMLInputElement>('textbox', { name });
 const submit = () => screen.getByRole('button', { name: 'Create exam' });

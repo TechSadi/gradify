@@ -1,3 +1,4 @@
+import { DEFAULT_DELIVERY } from '@gradify/shared';
 import { TokensService } from '../../src/modules/auth/tokens';
 import { createTestApp, type TestApp } from '../support/app';
 import { createTestDatabase, type TestDatabase } from '../support/database';
@@ -15,6 +16,7 @@ interface Route {
   body?: (questionId: string) => object;
 }
 
+const DELIVERY = { ...DEFAULT_DELIVERY, mode: 'scheduled' };
 const QUESTION = { type: 'true_false', stem: 'Changed', correct: null, points: 1 };
 
 const ROUTES: Route[] = [
@@ -23,6 +25,7 @@ const ROUTES: Route[] = [
   { method: 'post', path: '/api/exams', body: () => ({ title: 'Mine', timeLimitSec: 900 }) },
   { method: 'get', path: '/api/exams/:id' },
   { method: 'patch', path: '/api/exams/:id', body: () => ({ title: 'Changed' }) },
+  { method: 'patch', path: '/api/exams/:id/delivery', body: () => DELIVERY },
   { method: 'delete', path: '/api/exams/:id' },
   { method: 'post', path: '/api/exams/:id/duplicate' },
   { method: 'post', path: '/api/exams/:id/questions', body: () => QUESTION },

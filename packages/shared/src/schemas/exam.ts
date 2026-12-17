@@ -47,10 +47,46 @@ export const listExamsQuerySchema = z.strictObject({
 });
 export type ListExamsQuery = z.infer<typeof listExamsQuerySchema>;
 
+const SESSION_MODES = ['live', 'scheduled'] as const satisfies SessionMode[];
+
+/**
+ * How the exam will be given: what the builder's Delivery card sets and publishing starts from.
+ * Auto-submit at the time limit is always on, so it is not a choice.
+ */
+export const deliverySchema = z.strictObject({
+  mode: z.enum(SESSION_MODES),
+  shuffleQuestions: z.boolean(),
+  shuffleOptions: z.boolean(),
+  /** Live exams only. */
+  allowLateJoin: z.boolean(),
+});
+export type Delivery = z.infer<typeof deliverySchema>;
+
+export const DEFAULT_DELIVERY: Readonly<Delivery> = {
+  mode: 'live',
+  shuffleQuestions: true,
+  shuffleOptions: true,
+  allowLateJoin: true,
+};
+
+const deliveryFields = deliverySchema.shape;
+const storedDeliverySchema = z
+  .object({
+    mode: deliveryFields.mode.catch(DEFAULT_DELIVERY.mode),
+    shuffleQuestions: deliveryFields.shuffleQuestions.catch(DEFAULT_DELIVERY.shuffleQuestions),
+    shuffleOptions: deliveryFields.shuffleOptions.catch(DEFAULT_DELIVERY.shuffleOptions),
+    allowLateJoin: deliveryFields.allowLateJoin.catch(DEFAULT_DELIVERY.allowLateJoin),
+  })
+  .catch({ ...DEFAULT_DELIVERY });
+
+/** The delivery part of `exams.default_settings`. What was never set gets its default. */
+export const deliveryOf = (defaultSettings: unknown): Delivery =>
+  storedDeliverySchema.parse(defaultSettings);
+
 /** The session an exam's status comes from. */
 const examSessionSchema = z.strictObject({
   id: z.uuid(),
-  mode: z.enum(['live', 'scheduled'] satisfies SessionMode[]),
+  mode: z.enum(SESSION_MODES),
   state: z.enum([
     'lobby',
     'running',
@@ -90,6 +126,7 @@ export const examListSchema = z.array(examSchema);
 export const examDetailSchema = z.strictObject({
   ...examFields,
   instructions: z.string().nullable(),
+  delivery: deliverySchema,
   questions: z.array(questionSchema),
 });
 export type ExamDetailDTO = z.infer<typeof examDetailSchema>;

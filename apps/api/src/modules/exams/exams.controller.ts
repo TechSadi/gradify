@@ -1,6 +1,8 @@
 import {
   type CreateExamInput,
   createExamSchema,
+  type Delivery,
+  deliverySchema,
   type DuplicateExamInput,
   duplicateExamSchema,
   type ExamDetailDTO,
@@ -67,6 +69,16 @@ export class ExamsController {
     @Body(new ZodValidationPipe(updateExamSchema)) body: UpdateExamInput,
   ): Promise<ExamDTO> {
     return this.exams.update(user.id, id, body);
+  }
+
+  @Patch(':id/delivery')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  setDelivery(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', uuidParam) id: string,
+    @Body(new ZodValidationPipe(deliverySchema)) body: Delivery,
+  ): Promise<void> {
+    return this.exams.setDelivery(user.id, id, body);
   }
 
   @Delete(':id')

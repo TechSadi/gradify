@@ -1,4 +1,4 @@
-import { examDetailSchema, examSchema } from '@gradify/shared';
+import { DEFAULT_DELIVERY, examDetailSchema, examSchema } from '@gradify/shared';
 import { type ExamDetailRow, type ExamRow, toExamDetailDTO, toExamDTO } from './exams.serializer';
 
 const NOW = Date.parse('2026-12-16T12:00:00Z');
@@ -74,14 +74,20 @@ describe('toExamDTO', () => {
 });
 
 describe('toExamDetailDTO', () => {
-  it('adds the instructions and the questions', () => {
-    const detail: ExamDetailRow = { ...row, instructions: 'No calculators.', questions: [] };
+  it('adds the instructions, the delivery settings and the questions', () => {
+    const detail: ExamDetailRow = {
+      ...row,
+      instructions: 'No calculators.',
+      defaultSettings: { mode: 'scheduled', monitoring: 'strict' },
+      questions: [],
+    };
     const dto = toExamDetailDTO(detail, NOW);
 
     expect(examDetailSchema.parse(dto)).toEqual(dto);
     expect(dto).toEqual({
       ...toExamDTO(row, NOW),
       instructions: 'No calculators.',
+      delivery: { ...DEFAULT_DELIVERY, mode: 'scheduled' },
       questions: [],
     });
   });

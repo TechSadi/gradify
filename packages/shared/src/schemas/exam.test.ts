@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   createExamSchema,
+  DEFAULT_DELIVERY,
+  deliveryOf,
+  deliverySchema,
   duplicateExamSchema,
   examDetailSchema,
   examSchema,
@@ -26,6 +29,30 @@ const question = {
   matchRules: DEFAULT_MATCH_RULES,
   points: 1,
 };
+
+describe('deliverySchema', () => {
+  it('needs every setting and nothing else', () => {
+    expect(deliverySchema.parse(DEFAULT_DELIVERY)).toEqual(DEFAULT_DELIVERY);
+    expect(deliverySchema.safeParse({ mode: 'live' }).success).toBe(false);
+    expect(deliverySchema.safeParse({ ...DEFAULT_DELIVERY, mode: 'draft' }).success).toBe(false);
+    expect(deliverySchema.safeParse({ ...DEFAULT_DELIVERY, graceSec: 900 }).success).toBe(false);
+  });
+});
+
+describe('deliveryOf', () => {
+  it.each([{}, null, 'x', { mode: 'other' }])('falls back to the defaults for %j', (stored) => {
+    expect(deliveryOf(stored)).toEqual(DEFAULT_DELIVERY);
+  });
+
+  it('reads what is set and leaves out the other session settings', () => {
+    const stored = { mode: 'scheduled', shuffleOptions: false, monitoring: 'strict' };
+    expect(deliveryOf(stored)).toEqual({
+      ...DEFAULT_DELIVERY,
+      mode: 'scheduled',
+      shuffleOptions: false,
+    });
+  });
+});
 
 describe('duplicateExamSchema', () => {
   it.each([undefined, {}, { title: 'Quiz 4' }, exam])('accepts %j', (changes) => {
@@ -170,6 +197,7 @@ describe('examSchema', () => {
     const detail = {
       ...dto,
       instructions: null,
+      delivery: DEFAULT_DELIVERY,
       questions: [{ ...question, explanation: null, source: 'manual' }],
     };
     expect(examDetailSchema.parse(detail)).toEqual(detail);

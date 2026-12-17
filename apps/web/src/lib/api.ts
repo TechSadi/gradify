@@ -15,6 +15,8 @@ export interface ApiOptions<T> {
   /** false for the public endpoints (sign in, sign up, sign out): no token, no refresh. */
   auth?: boolean;
   signal?: AbortSignal;
+  /** Lets the request finish after the page is gone, for autosaves. Bodies up to 64 kB. */
+  keepalive?: boolean;
 }
 
 /** Only these say the access token itself is the problem. */
@@ -44,7 +46,7 @@ export async function api<T = void>(path: string, options: ApiOptions<T> = {}): 
 
 async function send<T>(
   path: string,
-  { method = 'GET', body, schema, auth = true, signal }: ApiOptions<T>,
+  { method = 'GET', body, schema, auth = true, signal, keepalive }: ApiOptions<T>,
 ): Promise<T> {
   const headers = new Headers({ Accept: 'application/json' });
   if (body !== undefined) headers.set('Content-Type', 'application/json');
@@ -57,6 +59,7 @@ async function send<T>(
     credentials: 'same-origin',
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     ...(signal ? { signal } : {}),
+    ...(keepalive ? { keepalive } : {}),
   });
   if (!res.ok) throw await toApiError(res);
   if (res.status === 204) return undefined as T;

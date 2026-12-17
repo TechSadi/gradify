@@ -1,4 +1,4 @@
-import type { ExamDetailDTO, ExamDTO } from '@gradify/shared';
+import { deliveryOf, type ExamDetailDTO, type ExamDTO } from '@gradify/shared';
 import type { Prisma } from '../../generated/prisma/client';
 import { QUESTION_SELECT, toQuestionDTO } from '../questions/questions.serializer';
 import { pickSession, statusOf } from './examStatus';
@@ -31,6 +31,7 @@ export const EXAM_SELECT = {
 export const EXAM_DETAIL_SELECT = {
   ...EXAM_SELECT,
   instructions: true,
+  defaultSettings: true,
   questions: { select: QUESTION_SELECT, orderBy: { position: 'asc' } },
 } as const satisfies Prisma.ExamSelect;
 
@@ -70,6 +71,7 @@ export function toExamDetailDTO(row: ExamDetailRow, now: number): ExamDetailDTO 
   return {
     ...toExamDTO(row, now),
     instructions: row.instructions,
+    delivery: deliveryOf(row.defaultSettings),
     questions: row.questions.map(toQuestionDTO),
   };
 }

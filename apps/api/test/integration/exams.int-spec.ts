@@ -1,4 +1,4 @@
-import { examDetailSchema, examListSchema, examSchema } from '@gradify/shared';
+import { DEFAULT_DELIVERY, examDetailSchema, examListSchema, examSchema } from '@gradify/shared';
 import type { Prisma } from '../../src/generated/prisma/client';
 import { TokensService } from '../../src/modules/auth/tokens';
 import { createTestApp, type TestApp } from '../support/app';
@@ -269,6 +269,47 @@ describe('/api/exams', () => {
         await api.patch(`/api/exams/${exam.id}`).send(body).expect(400);
 
         expect(await stored(exam.id)).toEqual(exam);
+      },
+    );
+  });
+
+  describe('PATCH /:id/delivery', () => {
+    const DELIVERY = { ...DEFAULT_DELIVERY, mode: 'scheduled', shuffleOptions: false };
+
+    it('saves the settings and keeps the others', async () => {
+      const { teacher, api } = await signedIn();
+      const exam = await createExam(db.prisma, teacher.id, {
+        defaultSettings: { monitoring: 'strict', shuffleOptions: true },
+      });
+
+      await api.patch(`/api/exams/${exam.id}/delivery`).send(DELIVERY).expect(204);
+
+      const after = await stored(exam.id);
+      expect(after.defaultSettings).toEqual({ monitoring: 'strict', ...DELIVERY });
+      expect(after.updatedAt.getTime()).toBeGreaterThan(exam.updatedAt.getTime());
+      const res = await api.get(`/api/exams/${exam.id}`).expect(200);
+      expect(res.body.delivery).toEqual(DELIVERY);
+    });
+
+    it('does not count as an edit of the questions', async () => {
+      const { teacher, api } = await signedIn();
+      const exam = await createExam(db.prisma, teacher.id);
+
+      await api.patch(`/api/exams/${exam.id}/delivery`).send(DELIVERY).expect(204);
+
+      expect((await stored(exam.id)).draftRevision).toBe(exam.draftRevision);
+    });
+
+    it.each([{}, { mode: 'live' }, { ...DELIVERY, graceSec: 900 }, { ...DELIVERY, mode: 'x' }])(
+      'refuses %j',
+      async (body) => {
+        const { teacher, api } = await signedIn();
+        const exam = await createExam(db.prisma, teacher.id);
+
+        const res = await api.patch(`/api/exams/${exam.id}/delivery`).send(body).expect(400);
+
+        expect(res.body.error.code).toBe('VALIDATION_ERROR');
+        expect((await stored(exam.id)).defaultSettings).toEqual(exam.defaultSettings);
       },
     );
   });

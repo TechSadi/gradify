@@ -1,6 +1,7 @@
 import {
   copyTitle,
   type CreateExamInput,
+  type Delivery,
   type DuplicateExamInput,
   type ExamDetailDTO,
   type ExamDTO,
@@ -62,6 +63,19 @@ export class ExamsService {
       const exam = await tx.exam.findFirstOrThrow({ where: { id, ownerId }, select: EXAM_SELECT });
       return toExamDTO(exam, Date.now());
     });
+  }
+
+  /**
+   * Keeps the other session settings. Not a touchDraft edit: delivery is not part of a version,
+   * so changing it must not make publishing create a new one.
+   */
+  async setDelivery(ownerId: string, id: string, delivery: Delivery): Promise<void> {
+    const count = await this.prisma.$executeRaw`
+      UPDATE exams
+      SET default_settings = default_settings || ${JSON.stringify(delivery)}::jsonb,
+          updated_at = now()
+      WHERE id = ${id}::uuid AND owner_id = ${ownerId}::uuid`;
+    if (count === 0) throw new AppError('NOT_FOUND');
   }
 
   /** Deletes the exam with its versions, sessions and results, unless students may be in it. */

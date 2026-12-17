@@ -6,7 +6,13 @@ import {
   examListSchema,
   examSchema,
 } from '@gradify/shared';
-import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type QueryClient,
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { api } from '@/lib/api';
 
 const LIST_KEY = ['exams', 'list'] as const;
@@ -25,6 +31,16 @@ export const examQuery = (id: string) =>
     queryKey: ['exams', 'detail', id],
     queryFn: ({ signal }) => api(`/api/exams/${id}`, { schema: examDetailSchema, signal }),
   });
+
+/**
+ * For the builder, which keeps its own copy: the lists and the dashboard fetch again the next
+ * time they are shown.
+ */
+export function markExamStale(client: QueryClient, id: string): void {
+  for (const queryKey of [LIST_KEY, DASHBOARD_KEY, examQuery(id).queryKey]) {
+    void client.invalidateQueries({ queryKey, refetchType: 'none' });
+  }
+}
 
 /** Shows the change at once, then asks the API again. */
 function useListUpdate() {

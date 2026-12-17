@@ -11,13 +11,12 @@ import { useForm } from 'react-hook-form';
 import { PageContainer } from '@/components/layout/PageContainer';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 import { FormAlert } from '@/features/auth/FormAlert';
 import { messageOf, setFieldErrors } from '@/features/auth/formErrors';
-import { Field, fieldAria, TextField } from '@/features/auth/TextField';
+import { Field, fieldAria } from '@/features/auth/TextField';
 import { examQuery, useCreateExam, useDuplicateExam, useExams } from './api';
 import { builderPath } from './examDisplay';
+import { ExamDetailsFields } from './ExamDetailsFields';
 import { NEW_EXAM } from './messages';
 import {
   changesOf,
@@ -117,7 +116,6 @@ export function NewExamScreen() {
     void handleSubmit(onSubmit)(event);
   };
 
-  const { details } = NEW_EXAM;
   return (
     <PageContainer width="narrow">
       <PageHeader title={NEW_EXAM.title} eyebrow={NEW_EXAM.eyebrow} />
@@ -149,59 +147,9 @@ export function NewExamScreen() {
 
         <section aria-labelledby="new-exam-details" aria-busy={loadingSource} className={CARD}>
           <h2 id="new-exam-details" className="mb-[18px] text-card-title">
-            {details.title}
+            {NEW_EXAM.details.title}
           </h2>
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="md:col-span-2">
-              <TextField
-                id="ne-title"
-                label={details.examTitle}
-                autoComplete="off"
-                error={errors.title?.message}
-                {...register('title')}
-              />
-            </div>
-            <TextField
-              id="ne-course"
-              label={details.course}
-              autoComplete="off"
-              error={errors.course?.message}
-              {...register('course')}
-            />
-            <Field id="ne-time" label={details.timeLimit} error={errors.timeLimitSec?.message}>
-              <div className="relative">
-                <Input
-                  id="ne-time"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  className="pr-20"
-                  {...fieldAria('ne-time', errors.timeLimitSec?.message, 'ne-time-unit')}
-                  {...register('timeLimitSec')}
-                />
-                <span
-                  id="ne-time-unit"
-                  className="pointer-events-none absolute inset-y-0 right-3.5 flex items-center text-body text-muted-foreground"
-                >
-                  {details.minutes}
-                </span>
-              </div>
-            </Field>
-            <div className="md:col-span-2">
-              <Field
-                id="ne-instructions"
-                label={details.instructions}
-                labelHint={details.optional}
-                error={errors.instructions?.message}
-              >
-                <Textarea
-                  id="ne-instructions"
-                  rows={3}
-                  {...fieldAria('ne-instructions', errors.instructions?.message)}
-                  {...register('instructions')}
-                />
-              </Field>
-            </div>
-          </div>
+          <ExamDetailsFields idPrefix="ne" register={register} errors={errors} />
         </section>
 
         {failure !== null && <FormAlert>{messageOf(failure)}</FormAlert>}

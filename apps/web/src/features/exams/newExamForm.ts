@@ -32,15 +32,23 @@ export const EMPTY_FORM: NewExamInput = {
   instructions: '',
 };
 
-/** What the copy of an exam starts with, as the API would name it. */
-export const formOfCopy = (exam: ExamDetailDTO): NewExamInput => ({
-  title: copyTitle(exam.title),
+type ExamDetails = Pick<ExamDetailDTO, 'title' | 'course' | 'timeLimitSec' | 'instructions'>;
+
+/** The form filled with an exam's details. */
+export const formOf = (exam: ExamDetails): NewExamInput => ({
+  title: exam.title,
   course: exam.course ?? '',
   timeLimitSec: String(Math.max(1, Math.round(exam.timeLimitSec / 60))),
   instructions: exam.instructions ?? '',
 });
 
-/** Only the fields the teacher changed: the API copies the rest exactly as it is. */
+/** What the copy of an exam starts with, as the API would name it. */
+export const formOfCopy = (exam: ExamDetails): NewExamInput => ({
+  ...formOf(exam),
+  title: copyTitle(exam.title),
+});
+
+/** Only the fields the teacher changed: the API keeps the rest exactly as it is. */
 export function changesOf(
   values: NewExamValues,
   dirty: Partial<Record<(typeof FIELDS)[number], boolean>>,

@@ -33,6 +33,12 @@ describe('api', () => {
     expect(headersOf(0).get('Content-Type')).toBe('application/json');
   });
 
+  it('can outlive the page', async () => {
+    fetchMock.mockResolvedValue(json(200, {}));
+    await api('/api/things', { method: 'PATCH', body: {}, keepalive: true });
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ keepalive: true });
+  });
+
   it('sends no token when auth is false', async () => {
     fetchMock.mockResolvedValue(json(200, {}));
     await api('/api/auth/signin', { method: 'POST', body: {}, auth: false });
