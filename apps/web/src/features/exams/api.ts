@@ -33,6 +33,19 @@ export const examQuery = (id: string) =>
   });
 
 /**
+ * For a screen that starts from the exam: always the latest version, then never again by itself.
+ * Fetching while the teacher types would put older content back. Show the exam once
+ * `isFetchedAfterMount` is true.
+ */
+export const useLatestExam = (id: string) =>
+  useQuery({
+    ...examQuery(id),
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+
+/**
  * For the builder, which keeps its own copy: the lists and the dashboard fetch again the next
  * time they are shown.
  */

@@ -17,7 +17,7 @@ export type QuestionRow = Prisma.QuestionGetPayload<{ select: typeof QUESTION_SE
 
 /**
  * A question for the teacher who owns it, with the correct answer. Never for students: they get
- * modules/student/student.serializer.ts. Parsing gives the JSON columns their types.
+ * toStudentQuestion in packages/shared. Parsing gives the JSON columns their types.
  */
 export function toQuestionDTO(row: QuestionRow): QuestionDTO {
   return questionSchema.parse({

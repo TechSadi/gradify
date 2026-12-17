@@ -47,6 +47,8 @@ const TOPIC_OF: Record<ExamIssueCode, Topic> = {
 interface ExamParts {
   questionCount: number;
   hasImported: boolean;
+  /** The last row, while the exam's own time limit is fine. Publishing has a schedule too. */
+  timing?: ChecklistRow;
 }
 
 /**
@@ -55,7 +57,7 @@ interface ExamParts {
  */
 export function checklistRows(
   issues: readonly ExamIssue[],
-  { questionCount, hasImported }: ExamParts,
+  { questionCount, hasImported, timing = { ok: true, text: CHECKLIST.time } }: ExamParts,
 ): ChecklistRow[] {
   const about = (topic: Topic) => issues.filter(({ code }) => TOPIC_OF[code] === topic);
   const questionsWith = (topic: Topic) =>
@@ -86,6 +88,6 @@ export function checklistRows(
       CHECKLIST.points(count, MIN_QUESTION_POINTS, MAX_QUESTION_POINTS),
     ),
     ...(hasImported ? [{ ok: true, text: CHECKLIST.imported }] : []),
-    ...(time.length > 0 ? time : [{ ok: true, text: CHECKLIST.time }]),
+    ...(time.length > 0 ? time : [timing]),
   ];
 }

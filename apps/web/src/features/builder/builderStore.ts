@@ -148,6 +148,11 @@ export class BuilderStore {
     return this.queue.flush();
   }
 
+  /** Saves everything, also what is being sent now. Rejects when that fails. */
+  saveAll(): Promise<void> {
+    return this.queue.run(() => Promise.resolve());
+  }
+
   /** For a page that is going away. */
   sendNow(): void {
     this.queue.sendNow();

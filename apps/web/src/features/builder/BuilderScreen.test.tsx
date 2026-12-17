@@ -1,23 +1,27 @@
 // @vitest-environment jsdom
-import {
-  DEFAULT_DELIVERY,
-  DEFAULT_MATCH_RULES,
-  type DraftQuestion,
-  type ExamDetailDTO,
-  type QuestionDTO,
-} from '@gradify/shared';
+import type { DraftQuestion, ExamDetailDTO } from '@gradify/shared';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { expectAccessible } from '@/test/axe';
-import { errorResponse, EXAM, jsonResponse } from '@/test/fixtures';
+import {
+  BLANK,
+  errorResponse,
+  EXAM,
+  EXAM_DETAIL,
+  jsonResponse,
+  MCQ,
+  questionId,
+  TRUE_FALSE,
+} from '@/test/fixtures';
 import { renderWithQuery, stubApi } from '@/test/render';
 import { BuilderScreen } from './BuilderScreen';
 import { newQuestion } from './questionDraft';
 
 const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+const push = vi.hoisted(() => vi.fn());
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 
 // Each test drives the whole screen, which takes over 5 s when every suite runs at once.
 vi.setConfig({ testTimeout: 15_000 });
@@ -27,49 +31,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const questionId = (number: number) => `0193b3c4-5d6e-7f80-8a9b-0000000000b${number}`;
-const MCQ: QuestionDTO = {
-  id: questionId(1),
-  type: 'mcq',
-  stem: 'Which structure is LIFO?',
-  points: 1,
-  options: [
-    { id: 'o1', text: 'Queue' },
-    { id: 'o2', text: 'Stack' },
-    { id: 'o3', text: 'Heap' },
-  ],
-  correct: { optionId: 'o2' },
-  matchRules: DEFAULT_MATCH_RULES,
-  explanation: null,
-  source: 'manual',
-};
-const TRUE_FALSE: QuestionDTO = {
-  ...MCQ,
-  id: questionId(2),
-  type: 'true_false',
-  stem: 'A tree is a graph.',
-  options: [true, false],
-  correct: { value: true },
-};
-const BLANK: QuestionDTO = {
-  ...MCQ,
-  id: questionId(3),
-  type: 'fill_blank',
-  stem: 'Binary search is O(_____).',
-  points: 2,
-  options: [],
-  correct: { accepted: ['log n', 'logn'] },
-  matchRules: { caseSensitive: false, ignoreAccents: true, ignorePunctuation: false },
-};
-const DETAIL: ExamDetailDTO = {
-  ...EXAM,
-  title: 'Data Structures quiz',
-  timeLimitSec: 900,
-  instructions: null,
-  delivery: DEFAULT_DELIVERY,
-  questions: [MCQ, TRUE_FALSE, BLANK],
-};
-
+const DETAIL = EXAM_DETAIL;
 const PATH = `/api/exams/${EXAM.id}`;
 const QUESTIONS = `${PATH}/questions`;
 const ok = () => new Response(null, { status: 204 });
@@ -134,6 +96,43 @@ describe('BuilderScreen', () => {
     expect(link('Preview')).toBe(`/exams/${EXAM.id}/preview`);
     expect(link('Publish')).toBe(`/exams/${EXAM.id}/publish`);
     await expectAccessible(container);
+  });
+
+  it('opens the preview and the publish page once the last edit is saved', async () => {
+    let finish = () => {};
+    const { ue, bodiesOf } = await openBuilder(
+      {},
+      {
+        [`PATCH ${PATH}/delivery`]: () =>
+          new Promise((resolve) => {
+            finish = () => resolve(ok());
+          }),
+      },
+    );
+    await ue.click(screen.getByRole('switch', { name: 'Shuffle options' }));
+    await ue.click(screen.getByRole('link', { name: 'Publish' }));
+
+    // At once, and without leaving yet.
+    expect(bodiesOf(`PATCH ${PATH}/delivery`)).toHaveLength(1);
+    expect(push).not.toHaveBeenCalled();
+    finish();
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/exams/${EXAM.id}/publish`));
+
+    await ue.click(screen.getByRole('link', { name: 'Preview' }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/exams/${EXAM.id}/preview`));
+  });
+
+  it('stays in the builder when the last edit can’t be saved', async () => {
+    const { ue } = await openBuilder(
+      {},
+      { [`PATCH ${PATH}/delivery`]: () => errorResponse(500, 'INTERNAL_ERROR', 'Oops.') },
+    );
+    await ue.click(screen.getByRole('switch', { name: 'Shuffle options' }));
+    await ue.click(screen.getByRole('link', { name: 'Publish' }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Oops.'));
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.getByText('Draft · not saved')).toBeDefined();
   });
 
   it('marks imported questions', async () => {
@@ -347,6 +346,7 @@ describe('BuilderScreen', () => {
     await ue.click(setting('Allow late joining'));
     await statusIs('Draft · saved');
     expect(bodiesOf(`PATCH ${PATH}/delivery`).at(-1)).toEqual({
+      ...DETAIL.delivery,
       mode: 'scheduled',
       shuffleQuestions: true,
       shuffleOptions: false,

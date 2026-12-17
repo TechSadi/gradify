@@ -3,10 +3,10 @@
 import { type Theme, type UserDTO, userSchema } from '@gradify/shared';
 import { useTheme } from 'next-themes';
 import { toast } from 'sonner';
+import { SegmentedRadio } from '@/components/common/SegmentedRadio';
 import { useMounted } from '@/hooks/useMounted';
 import { api } from '@/lib/api';
 import { updateUser } from '@/lib/auth/session';
-import { cn } from '@/lib/utils';
 import { SETTINGS } from './messages';
 
 const THEMES = new Set<string>(SETTINGS.appearance.options.map((option) => option.id));
@@ -36,32 +36,12 @@ export function AppearancePicker({ user, labelledBy }: { user: UserDTO; labelled
   };
 
   return (
-    <div
-      role="radiogroup"
-      aria-labelledby={labelledBy}
-      className="flex w-fit max-w-full gap-0.5 rounded-[11px] bg-surface p-[3px]"
-    >
-      {SETTINGS.appearance.options.map((option) => (
-        <label
-          key={option.id}
-          className={cn(
-            'flex h-11 cursor-pointer items-center rounded-segment px-3.5 text-[13px] font-semibold whitespace-nowrap transition-colors duration-150 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring has-[:focus-visible]:outline-solid md:h-[34px]',
-            current === option.id
-              ? 'bg-segment-active text-foreground shadow-segment'
-              : 'text-foreground-sub hover:text-foreground',
-          )}
-        >
-          <input
-            type="radio"
-            name="appearance"
-            value={option.id}
-            checked={current === option.id}
-            onChange={() => void choose(option.id)}
-            className="sr-only"
-          />
-          {option.label}
-        </label>
-      ))}
-    </div>
+    <SegmentedRadio
+      name="appearance"
+      labelledBy={labelledBy}
+      options={SETTINGS.appearance.options}
+      value={current}
+      onChange={(next) => void choose(next)}
+    />
   );
 }

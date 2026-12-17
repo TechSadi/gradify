@@ -1,10 +1,11 @@
 'use client';
 
 import type { Delivery } from '@gradify/shared';
+import { SegmentedRadio } from '@/components/common/SegmentedRadio';
 import { Switch } from '@/components/ui/switch';
 import { DELIVERY } from './messages';
 
-const MODES = ['live', 'scheduled'] as const satisfies Delivery['mode'][];
+const MODES = (['live', 'scheduled'] as const).map((id) => ({ id, label: DELIVERY.modes[id] }));
 
 interface DeliveryCardProps {
   delivery: Delivery;
@@ -21,27 +22,14 @@ export function DeliveryCard({ delivery, onChange }: DeliveryCardProps) {
       <h2 id="delivery-title" className="text-body font-bold">
         {DELIVERY.title}
       </h2>
-      <div
-        role="radiogroup"
-        aria-label={DELIVERY.mode}
-        className="grid grid-cols-2 gap-[3px] rounded-[10px] bg-surface p-[3px]"
-      >
-        {MODES.map((mode) => (
-          <label
-            key={mode}
-            className="relative flex h-11 cursor-pointer items-center justify-center rounded-[8px] text-[13px] font-semibold text-foreground-sub has-checked:bg-segment-active has-checked:text-foreground has-checked:shadow-segment has-focus-visible:outline-2 has-focus-visible:outline-ring md:h-8"
-          >
-            <input
-              type="radio"
-              name="delivery-mode"
-              checked={delivery.mode === mode}
-              onChange={() => onChange({ mode })}
-              className="absolute size-px opacity-0"
-            />
-            {DELIVERY.modes[mode]}
-          </label>
-        ))}
-      </div>
+      <SegmentedRadio
+        isFullWidth
+        name="delivery-mode"
+        label={DELIVERY.mode}
+        options={MODES}
+        value={delivery.mode}
+        onChange={(mode) => onChange({ mode })}
+      />
       <Setting
         id="delivery-shuffle-questions"
         label={DELIVERY.shuffleQuestions}

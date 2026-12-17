@@ -1,25 +1,17 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { LoadError } from '@/components/common/LoadError';
 import { FocusHeader } from '@/components/layout/FocusHeader';
 import { Skeleton } from '@/components/ui/skeleton';
 import { messageOf } from '@/features/auth/formErrors';
-import { examQuery } from '@/features/exams/api';
+import { useLatestExam } from '@/features/exams/api';
 import { Builder } from './Builder';
 import { BUILDER } from './messages';
 
 /** The exam builder (DESIGN-NOTES 2.2 row 11). */
 export function BuilderScreen({ examId }: { examId: string }) {
-  // Always the latest version to start from, then never again by itself: fetching while the
-  // teacher types would put older text back.
-  const { data, dataUpdatedAt, error, isFetchedAfterMount, refetch } = useQuery({
-    ...examQuery(examId),
-    staleTime: 0,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  });
+  const { data, dataUpdatedAt, error, isFetchedAfterMount, refetch } = useLatestExam(examId);
 
   if (data && !error && isFetchedAfterMount) {
     return (

@@ -76,7 +76,7 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 
 | Control | Where |
 | --- | --- |
-| Student question payload built by one serializer copying `id, number, type, stem, points, options` only; snapshot test fails if a field is added | `modules/student/student.serializer.ts` |
+| Student question payload built by one serializer copying `id, number, type, stem, points, options` only; a test fails if a field is added. The teacher's preview uses the same function | `packages/shared/src/exam/studentQuestion.ts` |
 | Grading runs only on the server against the frozen version | `modules/grading` |
 | Option ids are opaque (`o1`…), not the correct index; shuffled per attempt | `packages/shared/src/exam/shuffle.ts` |
 | Student pages and API responses: `Cache-Control: no-store`; no answer data in URLs | `common/interceptors/noStore.ts` |

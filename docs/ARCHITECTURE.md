@@ -249,7 +249,7 @@ All routes need a signed-in, verified teacher. Malformed ids answer 400, unknown
 | `GET /api/exams?status=` | The teacher's `ExamDTO[]`, last edited first. `status` is a tab of My exams (`draft`, `scheduled`, `live`, `closed`); without it, all exams. No paging: the page filters by text itself. |
 | `GET /api/exams/:id` | `ExamDetailDTO`: `ExamDTO` plus the instructions, `delivery` and the questions in order, with their answers. |
 | `PATCH /api/exams/:id` | `updateExamSchema`, any of title, course, instructions, time limit → `ExamDTO`. |
-| `PATCH /api/exams/:id/delivery` | `deliverySchema`: mode, shuffle questions, shuffle options, late joining → 204. Merged into `defaultSettings`; doesn't bump `draftRevision`, because the exam itself hasn't changed and publishing would otherwise write a needless version. |
+| `PATCH /api/exams/:id/delivery` | `deliverySchema`: mode, shuffle questions, shuffle options, late joining, monitoring level, `strictAutoSubmitAfter` → 204. The builder shows the first four and sends the rest back unchanged. Merged into `defaultSettings`; doesn't bump `draftRevision`, because the exam itself hasn't changed and publishing would otherwise write a needless version. |
 | `DELETE /api/exams/:id` | 204. Deletes the exam with its versions, sessions and results, in `PrismaService.purge()`. While a session is active (lobby, running, paused or an open window): 409 `EXAM_IN_USE`. |
 | `POST /api/exams/:id/duplicate` | Optional body `duplicateExamSchema`: what the copy changes → 201 `ExamDTO`, see Duplicate below. |
 | `POST /api/exams/:id/questions` | `draftQuestionSchema` → 201 `QuestionDTO`, added at the end. |
@@ -261,10 +261,11 @@ All routes need a signed-in, verified teacher. Malformed ids answer 400, unknown
 - **Every edit** of an exam or its questions starts with `ExamsService.touchDraft` in its transaction. One `UPDATE … WHERE id AND ownerId` checks the owner, bumps `exams.draftRevision` and `updatedAt`, and locks the exam, so parallel edits can't pass the question limit or take the same position. A failed edit bumps nothing.
 - **Limit:** adding or duplicating a question past 200 answers 403 `LIMIT_REACHED` with `details: { limit: 'questionsPerExam' }`.
 - **Positions** only give the order: deleting leaves a gap, and the API never returns them.
-- **Status** (`modules/exams/examStatus.ts`) is worked out from the sessions with `effectiveState`, never stored: **live** while students can be in a session (lobby, running, paused or an open scheduled window), else **scheduled**, else **closed**; **draft** when never published. `ExamDTO.session` is the session it comes from: the newest live one, else the next window to open, else the newest ended one.
+- **Status** (`modules/exams/examStatus.ts`) is worked out from the sessions with `effectiveState`, never stored: **live** while students can be in a session (lobby, running, paused or an open scheduled window), else **scheduled**, else **closed**; **draft** when never published. `ExamDTO.session` is the session it comes from, with its join code: the newest live one, else the next window to open, else the newest ended one.
 - **Builder saves** (`apps/web/src/features/builder/`): the builder loads the exam once, then what is on screen is the truth; it never refetches by itself, so typing is never overwritten.
   - A change saves 800 ms after the last one, as a whole question, the whole order or the whole `delivery`. One request at a time, always with the latest content, so an older save can't land last.
   - Add, duplicate, delete and Settings first save what is pending, then run.
+  - **Preview** and **Publish** load the exam from the API, so the builder opens them once every edit is saved. If that fails, the teacher stays in the builder.
   - Hiding the tab, leaving the page, and the connection coming back save at once. On `pagehide` (close or refresh) every pending change is sent in parallel with `keepalive`.
   - Points that aren't 1–100 stay on screen and are flagged; the question saves with its last valid points.
   - A failed save shows "Draft · not saved" with **Try again** and is retried on the next edit, never on a timer. Only then does the browser warn before leaving.
@@ -294,14 +295,22 @@ All routes need a signed-in, verified teacher. Malformed ids answer 400, unknown
 
 The mockups' **Settings and publish** screen is one action: choose mode and settings, then **Publish exam**.
 
-`POST /api/exams/:id/publish { mode, opensAt?, closesAt?, timeLimitSec, settings }`, in one transaction:
+`POST /api/exams/:id/publish` → 201, 30 per hour per teacher. Body (`publishExamSchema`):
 
-1. Load the exam with `ownerId` filter; run `validateExam`; refuse with `422 EXAM_INVALID { issues }` if not ok.
-2. Check limits: published exams this month < 20 (`LIMIT_REACHED: exams_published`).
+- `mode: 'live'`, or `mode: 'scheduled'` with `opensAt` and `closesAt` (UTC). `closesAt` must be after `opensAt` and not in the past; `opensAt` may be in the past, and the session is then open at once.
+- `timeLimitSec`, for this session only. The exam keeps its own, so changing it here creates no new version.
+- `settings`: only what the teacher chooses (`shuffleQuestions`, `shuffleOptions`, `allowLateJoin`, `monitoring`, `strictAutoSubmitAfter`). The API adds what is always on (`autoSubmitAtZero`, `oneMinuteSound`, `showScoreAfterSubmit`) and `graceSec`, and drops `strictAutoSubmitAfter` unless monitoring is Strict. The choices and the mode also become the exam's `defaultSettings`.
+
+In one transaction:
+
+1. Lock the exam (`SELECT … FOR UPDATE`, filtered by `ownerId`), so edits and other publishes of it wait; run `validateExam`; refuse with `422 EXAM_INVALID { issues }` if not ok.
+2. Check limits: published exams this month < 20 (`LIMIT_REACHED: exams_published`). From phase 6.
 3. Create or reuse the version (above). Increment `usage_counters.examsPublished` only when a new version is created.
 4. Create an `exam_sessions` row with a fresh join code (below), `state = 'lobby'` (live) or `'scheduled'`.
 5. Audit `exam.published`, `session.created`.
-6. Respond `{ session, joinUrl: APP_URL/j/<code>, qrSvg }`. The success state shows code, link (Copy) and QR.
+6. Respond `{ session, joinUrl: APP_URL/j/<code>, qrSvg }` (`publishResultSchema`). The QR code is drawn after the commit. The success state shows code, link (Copy) and QR.
+
+Publishing an exam that already has an upcoming or live session is allowed: it creates a separate session with its own code, and the other one doesn't change.
 
 `POST /api/sessions/:id/duplicate` ("Run again") creates a new session from the latest version with the same settings.
 
@@ -321,7 +330,7 @@ scheduled:  scheduled ──(now ≥ opensAt)──▶ open ──(now ≥ close
 
 ### Join codes and links
 
-- 6 digits, displayed `482 913`, generated with `crypto.randomInt(0, 1_000_000)`, zero-padded, unique among non-ended sessions (retry on unique violation, max 10 tries). Codes `000000`, `123456` and repeated digits are skipped.
+- 6 digits, displayed `482 913`, generated with `crypto.randomInt(0, 1_000_000)`, zero-padded, unique among non-ended sessions (inserted with `ON CONFLICT DO NOTHING`, because an error would end the transaction; max 10 tries). Codes `000000`, `123456` and repeated digits are skipped.
 - Links: `APP_URL/j/<code>` (prefills the join page). QR encodes that link (`qrcode` package server-side → SVG string; `qrcode.react` on the client for the projector).
 - Brute-force protection on `/api/student/join` and the code lookup: SECURITY.md › Guest access.
 
@@ -343,7 +352,7 @@ scheduled:  scheduled ──(now ≥ opensAt)──▶ open ──(now ≥ close
 
 `GET /api/student/attempt` → `{ attempt: { id, status, startedAt, deadlineAt, questionCount }, questions: StudentQuestion[], answers: { [questionId]: { response, clientSeq } }, flags: string[], serverNow, monitoring }`
 
-`StudentQuestion = { id, number, type, stem, points, options?: [{ id, text }] }` in the attempt's order. Built by `toStudentQuestion()` (`modules/student/student.serializer.ts`), which copies only those fields. **No `correct`, `matchRules`, `explanation` or `source`.** A unit test snapshots the serializer output and fails if a new field appears.
+`StudentQuestion = { id, number, type, stem, points, options?: [{ id, text }] }` in the attempt's order. Built by `toStudentQuestion()` (`packages/shared/src/exam/studentQuestion.ts`), which copies only those fields. It is shared because the teacher's preview uses it too. **No `correct`, `matchRules`, `explanation` or `source`.** A unit test pins its output and fails if a new field appears.
 
 ### Autosave
 

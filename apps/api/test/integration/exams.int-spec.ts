@@ -279,13 +279,13 @@ describe('/api/exams', () => {
     it('saves the settings and keeps the others', async () => {
       const { teacher, api } = await signedIn();
       const exam = await createExam(db.prisma, teacher.id, {
-        defaultSettings: { monitoring: 'strict', shuffleOptions: true },
+        defaultSettings: { graceSec: 5, shuffleOptions: true },
       });
 
       await api.patch(`/api/exams/${exam.id}/delivery`).send(DELIVERY).expect(204);
 
       const after = await stored(exam.id);
-      expect(after.defaultSettings).toEqual({ monitoring: 'strict', ...DELIVERY });
+      expect(after.defaultSettings).toEqual({ graceSec: 5, ...DELIVERY });
       expect(after.updatedAt.getTime()).toBeGreaterThan(exam.updatedAt.getTime());
       const res = await api.get(`/api/exams/${exam.id}`).expect(200);
       expect(res.body.delivery).toEqual(DELIVERY);

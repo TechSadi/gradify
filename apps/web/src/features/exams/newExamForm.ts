@@ -7,7 +7,7 @@ import {
 import { z } from 'zod';
 
 /** The time limit is typed in whole minutes. Anything else fails the shared rule's message. */
-const minutesToSeconds = (text: string) => (/^\d+$/.test(text) ? Number(text) * 60 : NaN);
+export const minutesToSeconds = (text: string) => (/^\d+$/.test(text) ? Number(text) * 60 : NaN);
 
 export const newExamFormSchema = z.object({
   title: createExamSchema.shape.title,

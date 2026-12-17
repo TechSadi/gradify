@@ -45,12 +45,13 @@ describe('deliveryOf', () => {
   });
 
   it('reads what is set and leaves out the other session settings', () => {
-    const stored = { mode: 'scheduled', shuffleOptions: false, monitoring: 'strict' };
-    expect(deliveryOf(stored)).toEqual({
-      ...DEFAULT_DELIVERY,
+    const changed = {
       mode: 'scheduled',
       shuffleOptions: false,
-    });
+      monitoring: 'strict',
+      strictAutoSubmitAfter: 3,
+    };
+    expect(deliveryOf({ ...changed, graceSec: 5 })).toEqual({ ...DEFAULT_DELIVERY, ...changed });
   });
 });
 

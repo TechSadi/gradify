@@ -17,6 +17,8 @@ interface Route {
 }
 
 const DELIVERY = { ...DEFAULT_DELIVERY, mode: 'scheduled' };
+const { mode: _mode, ...settings } = DEFAULT_DELIVERY;
+const PUBLISH = { mode: 'live', timeLimitSec: 900, settings };
 const QUESTION = { type: 'true_false', stem: 'Changed', correct: null, points: 1 };
 
 const ROUTES: Route[] = [
@@ -28,6 +30,7 @@ const ROUTES: Route[] = [
   { method: 'patch', path: '/api/exams/:id/delivery', body: () => DELIVERY },
   { method: 'delete', path: '/api/exams/:id' },
   { method: 'post', path: '/api/exams/:id/duplicate' },
+  { method: 'post', path: '/api/exams/:id/publish', body: () => PUBLISH },
   { method: 'post', path: '/api/exams/:id/questions', body: () => QUESTION },
   {
     method: 'patch',
@@ -58,11 +61,11 @@ describe('authorization matrix', () => {
     await db.close();
   });
 
-  /** A teacher with one exam of one question. */
+  /** A teacher with one exam of one question, ready to publish. */
   const createOwner = async (emailVerifiedAt: Date | null = new Date()) => {
     const teacher = await createTeacher(db.prisma, { emailVerifiedAt });
     const exam = await createExam(db.prisma, teacher.id);
-    const question = await createQuestion(db.prisma, exam.id);
+    const question = await createQuestion(db.prisma, exam.id, { correct: { value: true } });
     return {
       teacherId: teacher.id,
       examId: exam.id,
@@ -78,7 +81,10 @@ describe('authorization matrix', () => {
     return route.body ? req.send(route.body(ids.questionId)) : req;
   };
   const examsOf = ({ teacherId }: { teacherId: string }) =>
-    db.prisma.exam.findMany({ where: { ownerId: teacherId }, include: { questions: true } });
+    db.prisma.exam.findMany({
+      where: { ownerId: teacherId },
+      include: { questions: true, versions: true, sessions: true },
+    });
 
   it('has an entry for every route', () => {
     const registered = registeredRoutes(t).filter((route) =>

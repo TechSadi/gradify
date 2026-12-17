@@ -79,6 +79,8 @@ export const MAX_TIME_SPENT_MS = 3_600_000;
 /** Default time after the deadline during which saves already on their way still count. */
 export const GRACE_SEC = 5;
 export const MAX_GRACE_SEC = 30;
+/** Highest number of violations a teacher can allow before strict monitoring submits. */
+export const MAX_STRICT_VIOLATIONS = 50;
 
 // Sockets
 export const SOCKET_ACK_TIMEOUT_MS = 8_000;
@@ -107,6 +109,8 @@ export const DELETE_ACCOUNT_RATE_LIMIT: RateLimit = { max: 5, windowMs: 15 * 60_
 // REST, per teacher account
 /** verify-email and verify-email/resend together. */
 export const VERIFY_EMAIL_RATE_LIMIT: RateLimit = { max: 10, windowMs: 15 * 60_000 };
+/** POST /api/exams/:id/publish. */
+export const PUBLISH_RATE_LIMIT: RateLimit = { max: 30, windowMs: 3_600_000 };
 
 // REST, per email address (whether or not it has an account)
 export const FORGOT_PASSWORD_EMAIL_RATE_LIMIT: RateLimit = { max: 3, windowMs: 3_600_000 };

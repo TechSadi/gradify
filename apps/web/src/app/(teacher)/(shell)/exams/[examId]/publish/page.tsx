@@ -1,18 +1,9 @@
 import type { Metadata } from 'next';
-import { NotBuiltYet } from '@/components/common/NotBuiltYet';
-import { PageContainer } from '@/components/layout/PageContainer';
-import { PageHeader } from '@/components/layout/PageHeader';
-import { Card } from '@/components/ui/card';
+import { PublishScreen } from '@/features/publish/PublishScreen';
 
 export const metadata: Metadata = { title: 'Settings and publish' };
 
-export default function PublishPage() {
-  return (
-    <PageContainer>
-      <PageHeader title="Settings and publish" eyebrow="Exams" />
-      <Card>
-        <NotBuiltYet />
-      </Card>
-    </PageContainer>
-  );
+export default async function PublishPage({ params }: { params: Promise<{ examId: string }> }) {
+  const { examId } = await params;
+  return <PublishScreen examId={examId} />;
 }

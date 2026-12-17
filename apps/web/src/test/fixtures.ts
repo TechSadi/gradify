@@ -1,4 +1,11 @@
-import type { ExamDTO, UserDTO } from '@gradify/shared';
+import {
+  DEFAULT_DELIVERY,
+  DEFAULT_MATCH_RULES,
+  type ExamDetailDTO,
+  type ExamDTO,
+  type QuestionDTO,
+  type UserDTO,
+} from '@gradify/shared';
 
 /** A signed-in teacher, as the API returns them. */
 export const USER: UserDTO = {
@@ -33,10 +40,56 @@ export const EXAM: ExamDTO = {
   updatedAt: '2026-12-09T16:00:00.000Z',
 };
 
+export const questionId = (number: number) => `0193b3c4-5d6e-7f80-8a9b-0000000000b${number}`;
+/** One question of each type, as the API returns them to the teacher. */
+export const MCQ: QuestionDTO = {
+  id: questionId(1),
+  type: 'mcq',
+  stem: 'Which structure is LIFO?',
+  points: 1,
+  options: [
+    { id: 'o1', text: 'Queue' },
+    { id: 'o2', text: 'Stack' },
+    { id: 'o3', text: 'Heap' },
+  ],
+  correct: { optionId: 'o2' },
+  matchRules: DEFAULT_MATCH_RULES,
+  explanation: null,
+  source: 'manual',
+};
+export const TRUE_FALSE: QuestionDTO = {
+  ...MCQ,
+  id: questionId(2),
+  type: 'true_false',
+  stem: 'A tree is a graph.',
+  options: [true, false],
+  correct: { value: true },
+};
+export const BLANK: QuestionDTO = {
+  ...MCQ,
+  id: questionId(3),
+  type: 'fill_blank',
+  stem: 'Binary search is O(_____).',
+  points: 2,
+  options: [],
+  correct: { accepted: ['log n', 'logn'] },
+  matchRules: { caseSensitive: false, ignoreAccents: true, ignorePunctuation: false },
+};
+/** A draft that is ready to publish. */
+export const EXAM_DETAIL: ExamDetailDTO = {
+  ...EXAM,
+  title: 'Data Structures quiz',
+  timeLimitSec: 900,
+  instructions: null,
+  delivery: DEFAULT_DELIVERY,
+  questions: [MCQ, TRUE_FALSE, BLANK],
+};
+
 const SESSION: NonNullable<ExamDTO['session']> = {
   id: '0193b3c4-5d6e-7f80-8a9b-0000000000a1',
   mode: 'live',
   state: 'ended',
+  joinCode: '482913',
   opensAt: null,
   closesAt: null,
   startedAt: null,

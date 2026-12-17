@@ -20,6 +20,7 @@ const row: ExamRow = {
       mode: 'scheduled',
       // Stored before the window opened; the answer follows the clock.
       state: 'scheduled',
+      joinCode: '482913',
       opensAt: new Date('2026-12-16T11:00:00Z'),
       closesAt: new Date('2026-12-16T13:00:00Z'),
       startedAt: null,
@@ -47,6 +48,7 @@ describe('toExamDTO', () => {
         id: SESSION_ID,
         mode: 'scheduled',
         state: 'open',
+        joinCode: '482913',
         opensAt: '2026-12-16T11:00:00.000Z',
         closesAt: '2026-12-16T13:00:00.000Z',
         startedAt: null,
@@ -87,7 +89,7 @@ describe('toExamDetailDTO', () => {
     expect(dto).toEqual({
       ...toExamDTO(row, NOW),
       instructions: 'No calculators.',
-      delivery: { ...DEFAULT_DELIVERY, mode: 'scheduled' },
+      delivery: { ...DEFAULT_DELIVERY, mode: 'scheduled', monitoring: 'strict' },
       questions: [],
     });
   });

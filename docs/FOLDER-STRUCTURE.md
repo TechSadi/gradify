@@ -116,7 +116,7 @@ gradify/
 │   │           ├── storage/          # B2 client, presign, keys
 │   │           ├── redis.ts          # Upstash client with in-memory fallback
 │   │           ├── importProcess.ts  # spawns the Python worker with limits
-│   │           └── ids.ts            # uuidv7, join codes
+│   │           └── ids.ts            # join codes
 │   └── web/                          # @gradify/web — Next.js 15 App Router
 │       ├── next.config.ts            # rewrites /api/* → API_ORIGIN, security headers, CSP
 │       ├── tailwind.config.ts        # maps tokens.css to Tailwind names
@@ -153,12 +153,12 @@ gradify/
 │           │   ├── ui/               # shadcn/ui: Button, Input, Card, Dialog, Tabs, Switch, Badge, Table, Sonner…
 │           │   ├── layout/           # Sidebar, TopBar, MobileTabBar, navigation.ts, PageContainer, PageHeader, FocusHeader, PublicNavbar, ExamCodeField, AuthSplit, Stage, SkipLink
 │           │   ├── brand/            # Logo
-│           │   └── common/           # ThemeProvider, ThemeToggle, Avatar, StatusPill, StatCard, EmptyState, LoadError, ConfirmDialog, MessageCard, UsageMeter, ConnectionBanner, QrCode
+│           │   └── common/           # ThemeProvider, ThemeToggle, SegmentedRadio, Avatar, StatusPill, StatCard, EmptyState, LoadError, ConfirmDialog, MessageCard, UsageMeter, ConnectionBanner, QrCode
 │           ├── features/             # one folder per feature: components, hooks, api, messages.ts
-│           │   ├── home/  auth/  dashboard/  exams/  builder/  import/  publish/
+│           │   ├── home/  auth/  dashboard/  exams/  builder/  import/  publish/  preview/
 │           │   ├── sessions/  live/  results/  submissions/  settings/
 │           │   ├── join/
-│           │   └── exam/             # useAttempt, useAnswer, offlineQueue, useServerClock, TimerPill, monitoring/
+│           │   └── exam/             # ExamView, QuestionCard, QuestionNavigator, useAttempt, useAnswer, offlineQueue, useServerClock, TimerPill, monitoring/
 │           ├── lib/                  # api.ts, query/ (QueryProvider), socket.ts, auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations)
 │           └── hooks/
 ├── scripts/

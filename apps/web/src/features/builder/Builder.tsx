@@ -3,7 +3,8 @@
 import { type ExamDetailDTO, type QuestionType, validateExam } from '@gradify/shared';
 import { FileUp, ListChecks } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { type MouseEvent, useCallback, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { EmptyState } from '@/components/common/EmptyState';
@@ -33,6 +34,7 @@ const showError = (error: unknown) => {
 };
 
 export function Builder({ initialExam, onConflict }: BuilderProps) {
+  const router = useRouter();
   const { store, exam, save } = useBuilder(initialExam, onConflict);
   const { questions } = exam;
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -67,6 +69,20 @@ export function Builder({ initialExam, onConflict }: BuilderProps) {
     [store],
   );
 
+  /** The next page loads the exam from the API, so every edit must be there first. */
+  const leave = async (event: MouseEvent<HTMLAnchorElement>) => {
+    // Opens a new tab: this page stays, and hiding it saves.
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+    event.preventDefault();
+    const href = event.currentTarget.pathname;
+    try {
+      await store.saveAll();
+      router.push(href);
+    } catch (error) {
+      showError(error);
+    }
+  };
+
   const deletingNumber = questions.findIndex(({ id }) => id === deletingId) + 1;
   const isDeleted = useRef(false);
   const confirmDelete = async () => {
@@ -99,10 +115,14 @@ export function Builder({ initialExam, onConflict }: BuilderProps) {
           onSave={(changes) => store.updateDetails(changes)}
         />
         <Button asChild variant="ghost" size="sm" className="text-body">
-          <Link href={`/exams/${exam.id}/preview`}>{BUILDER.preview}</Link>
+          <Link href={`/exams/${exam.id}/preview`} onClick={(event) => void leave(event)}>
+            {BUILDER.preview}
+          </Link>
         </Button>
         <Button asChild size="sm" className="px-[18px] text-body">
-          <Link href={`/exams/${exam.id}/publish`}>{BUILDER.publish}</Link>
+          <Link href={`/exams/${exam.id}/publish`} onClick={(event) => void leave(event)}>
+            {BUILDER.publish}
+          </Link>
         </Button>
       </FocusHeader>
 
