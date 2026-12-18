@@ -42,6 +42,16 @@ const ROUTES: Route[] = [
   { method: 'post', path: '/api/exams/:id/questions/:questionId/duplicate' },
 ];
 
+/**
+ * Student routes need no teacher (students have no accounts). Lookup and join are open to
+ * anyone with a code; the token route needs the session's participant cookie.
+ */
+const STUDENT_ROUTES: Route[] = [
+  { method: 'post', path: '/api/student/lookup' },
+  { method: 'post', path: '/api/student/join' },
+  { method: 'post', path: '/api/student/sessions/:id/token' },
+];
+
 const nameOf = ({ method, path }: Route) => `${method.toUpperCase()} ${path}`;
 const named = (routes: Route[]) => routes.map((route) => [nameOf(route), route] as const);
 const having = (param: string) => named(ROUTES.filter(({ path }) => path.includes(param)));
@@ -92,6 +102,56 @@ describe('authorization matrix', () => {
     );
 
     expect(registered.sort()).toEqual(ROUTES.map(nameOf).sort());
+  });
+
+  it('has an entry for every student route', () => {
+    const registered = registeredRoutes(t).filter((route) => route.includes(' /api/student'));
+
+    expect(registered.sort()).toEqual(STUDENT_ROUTES.map(nameOf).sort());
+  });
+
+  it('answers student lookups and joins without a teacher', async () => {
+    const owner = await createOwner();
+    await call(
+      { method: 'post', path: '/api/exams/:id/publish', body: () => PUBLISH },
+      owner,
+      owner.token,
+    ).expect(201);
+    const [session] = await db.prisma.examSession.findMany({ where: { examId: owner.examId } });
+    const code = session?.joinCode ?? '';
+
+    await t.http().post('/api/student/lookup').send({ code }).expect(200);
+    await t.http().post('/api/student/join').send({ code, name: 'Ama Owusu' }).expect(201);
+  });
+
+  it('gives a student token only for the cookie of that session', async () => {
+    const owner = await createOwner();
+    const publish = {
+      method: 'post',
+      path: '/api/exams/:id/publish',
+      body: () => PUBLISH,
+    } as const;
+    await call(publish, owner, owner.token).expect(201);
+    await call(publish, owner, owner.token).expect(201);
+    const [a, b] = await db.prisma.examSession.findMany({
+      where: { examId: owner.examId },
+      orderBy: { createdAt: 'asc' },
+    });
+    const student = t.http();
+    await student
+      .post('/api/student/join')
+      .send({ code: a?.joinCode, name: 'Ama Owusu' })
+      .expect(201);
+
+    await student.post(`/api/student/sessions/${a?.id}/token`).expect(200);
+    const res = await student.post(`/api/student/sessions/${b?.id}/token`).expect(401);
+    expect(res.body.error.code).toBe('UNAUTHENTICATED');
+    // A teacher token is not a participant cookie, even the owner's.
+    await t
+      .http()
+      .post(`/api/student/sessions/${a?.id}/token`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .expect(401);
   });
 
   it.each(named(ROUTES))('%s lets the owner in', async (_name, route) => {

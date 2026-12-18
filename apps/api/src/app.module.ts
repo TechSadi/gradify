@@ -12,6 +12,7 @@ import { ExamsModule } from './modules/exams/exams.module';
 import { HealthModule } from './modules/health/health.module';
 import { QuestionsModule } from './modules/questions/questions.module';
 import { SessionsModule } from './modules/sessions/sessions.module';
+import { StudentModule } from './modules/student/student.module';
 import { UsersModule } from './modules/users/users.module';
 import { PrismaModule } from './prisma/prisma.module';
 
@@ -38,6 +39,7 @@ export class AppModule implements OnApplicationShutdown {
         ExamsModule,
         QuestionsModule,
         SessionsModule,
+        StudentModule,
         DashboardModule,
       ],
       providers: [

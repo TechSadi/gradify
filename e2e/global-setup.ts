@@ -30,7 +30,7 @@ export default async function globalSetup() {
     await mailpit.dispose();
   }
 
-  // Compile the routes the auth tests move between, so their first visit isn't a race.
+  // Compile the routes the auth and join tests move between, so their first visit isn't a race.
   // The hint cookie gets the teacher routes past middleware.ts (they render a loading state).
   for (const route of [
     '/',
@@ -43,6 +43,9 @@ export default async function globalSetup() {
     '/exams/sample/edit',
     '/sessions',
     '/settings',
+    '/join',
+    '/j/000000',
+    '/exam/000000/lobby',
   ]) {
     await api.get(route, { headers: { cookie: 'gr_si=1' }, maxRedirects: 0, timeout: 180_000 });
   }

@@ -1,16 +1,14 @@
 import type { Metadata } from 'next';
-import { NotBuiltYet } from '@/components/common/NotBuiltYet';
 import { Stage } from '@/components/layout/Stage';
+import { Lobby } from '@/features/join/Lobby';
 
 export const metadata: Metadata = { title: 'Waiting room' };
 
-export default function LobbyPage() {
+export default async function LobbyPage({ params }: { params: Promise<{ code: string }> }) {
+  const { code } = await params;
   return (
-    <Stage>
-      <div className="w-full max-w-[640px] rounded-[24px] bg-card px-5 py-7 text-center shadow-popover md:px-12 md:py-11">
-        <h1 className="text-page-title-sm">Waiting room</h1>
-        <NotBuiltYet />
-      </div>
+    <Stage homeLink>
+      <Lobby code={code} />
     </Stage>
   );
 }

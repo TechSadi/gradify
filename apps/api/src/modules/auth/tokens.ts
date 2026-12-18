@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { TEACHER_TOKEN_TYPE } from '@gradify/shared';
+import { STUDENT_TOKEN_TYPE, TEACHER_TOKEN_TYPE } from '@gradify/shared';
 import { Inject, Injectable } from '@nestjs/common';
 import jwt from 'jsonwebtoken';
 import { AppError } from '../../common/errors/appError';
@@ -7,10 +7,22 @@ import { ENV, type Env } from '../../config/env';
 
 const ALGORITHM = 'HS256';
 const SECRET_TOKEN_BYTES = 32;
+// Hex characters of the participant token's hash that a student token carries.
+const BINDING_LENGTH = 16;
 
 export interface AccessClaims {
   userId: string;
   sessionVersion: number;
+}
+
+export interface StudentClaims {
+  participantId: string;
+  sessionId: string;
+  /**
+   * Which participant token the access token was issued for. Another device taking the
+   * participant over replaces the token, so older access tokens stop matching (StudentGuard).
+   */
+  binding: string;
 }
 
 @Injectable()
@@ -29,14 +41,7 @@ export class TokensService {
 
   /** Throws TOKEN_EXPIRED for an expired teacher token and UNAUTHENTICATED for anything else. */
   verifyAccess(token: string): AccessClaims {
-    let payload: string | jwt.JwtPayload;
-    try {
-      // The algorithm is pinned: "none" and every other algorithm are refused.
-      payload = jwt.verify(token, this.env.JWT_SECRET, { algorithms: [ALGORITHM] });
-    } catch (error) {
-      if (error instanceof jwt.TokenExpiredError) throw new AppError('TOKEN_EXPIRED');
-      throw new AppError('UNAUTHENTICATED', { cause: error });
-    }
+    const payload = this.verifySigned(token);
     if (
       typeof payload === 'string' ||
       payload['typ'] !== TEACHER_TOKEN_TYPE ||
@@ -47,6 +52,54 @@ export class TokensService {
       throw new AppError('UNAUTHENTICATED');
     }
     return { userId: payload.sub, sessionVersion: payload['sv'] as number };
+  }
+
+  /** For one participant in one session (docs/ARCHITECTURE.md, Student access). */
+  signStudent(participant: {
+    participantId: string;
+    sessionId: string;
+    tokenHash: string;
+  }): string {
+    const claims = {
+      typ: STUDENT_TOKEN_TYPE,
+      sid: participant.sessionId,
+      ph: this.bindingOf(participant.tokenHash),
+    };
+    return jwt.sign(claims, this.env.JWT_SECRET, {
+      algorithm: ALGORITHM,
+      subject: participant.participantId,
+      expiresIn: this.env.ACCESS_TOKEN_TTL_SECONDS,
+    });
+  }
+
+  /** Throws TOKEN_EXPIRED for an expired student token and UNAUTHENTICATED for anything else. */
+  verifyStudent(token: string): StudentClaims {
+    const payload = this.verifySigned(token);
+    if (
+      typeof payload === 'string' ||
+      payload['typ'] !== STUDENT_TOKEN_TYPE ||
+      typeof payload.sub !== 'string' ||
+      typeof payload['sid'] !== 'string' ||
+      typeof payload['ph'] !== 'string'
+    ) {
+      throw new AppError('UNAUTHENTICATED');
+    }
+    return { participantId: payload.sub, sessionId: payload['sid'], binding: payload['ph'] };
+  }
+
+  /** The part of a participant token's hash that binds access tokens to it. */
+  bindingOf(tokenHash: string): string {
+    return tokenHash.slice(0, BINDING_LENGTH);
+  }
+
+  private verifySigned(token: string): string | jwt.JwtPayload {
+    try {
+      // The algorithm is pinned: "none" and every other algorithm are refused.
+      return jwt.verify(token, this.env.JWT_SECRET, { algorithms: [ALGORITHM] });
+    } catch (error) {
+      if (error instanceof jwt.TokenExpiredError) throw new AppError('TOKEN_EXPIRED');
+      throw new AppError('UNAUTHENTICATED', { cause: error });
+    }
   }
 
   /**

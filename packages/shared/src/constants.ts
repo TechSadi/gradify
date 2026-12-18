@@ -7,6 +7,14 @@ export const MIN_STUDENT_NAME_LENGTH = 2;
 export const MAX_STUDENT_NAME_LENGTH = 60;
 /** How long "Let them continue on another device" stays open. */
 export const REJOIN_WINDOW_MIN = 10;
+/** The `typ` claim of a student access token. */
+export const STUDENT_TOKEN_TYPE = 'student';
+/** HttpOnly participant token cookie, `gr_pt_<sessionId>`, sent only to /api/student. */
+export const PARTICIPANT_COOKIE_PREFIX = 'gr_pt_';
+/** A scheduled session's participant cookie lasts until it closes plus this. */
+export const PARTICIPANT_COOKIE_GRACE_HOURS = 24;
+/** A live session has no closing time, so its participant cookie lasts this long from joining. */
+export const LIVE_PARTICIPANT_COOKIE_HOURS = 48;
 
 // Teacher accounts
 export const MIN_PASSWORD_LENGTH = 10;
@@ -105,6 +113,16 @@ export const FORGOT_PASSWORD_RATE_LIMIT: RateLimit = { max: 5, windowMs: 3_600_0
 export const GOOGLE_START_RATE_LIMIT: RateLimit = { max: 20, windowMs: 60_000 };
 /** DELETE /api/users/me, on top of the password lockout. */
 export const DELETE_ACCOUNT_RATE_LIMIT: RateLimit = { max: 5, windowMs: 15 * 60_000 };
+/** POST /api/student/join and /api/student/lookup together: 10 / min and 50 / hour. */
+export const JOIN_RATE_LIMITS: readonly RateLimit[] = [
+  { max: 10, windowMs: 60_000 },
+  { max: 50, windowMs: 3_600_000 },
+];
+/**
+ * More than `maxWrongCodes` wrong join codes within `windowMs`, across all IPs, flags join as
+ * under attack for `flagMs` (docs/SECURITY.md, Student access).
+ */
+export const JOIN_ANOMALY = { maxWrongCodes: 200, windowMs: 60_000, flagMs: 15 * 60_000 };
 
 // REST, per teacher account
 /** verify-email and verify-email/resend together. */

@@ -51,6 +51,10 @@ describe('constants', () => {
       GOOGLE_LINK_PARAM: 'google',
       GOOGLE_LINK_RESULTS: ['linked', 'taken', 'error'],
       SESSION_REFRESH_TTL_HOURS: 12,
+      STUDENT_TOKEN_TYPE: 'student',
+      PARTICIPANT_COOKIE_PREFIX: 'gr_pt_',
+      PARTICIPANT_COOKIE_GRACE_HOURS: 24,
+      LIVE_PARTICIPANT_COOKIE_HOURS: 48,
     });
   });
 
@@ -67,6 +71,15 @@ describe('constants', () => {
     expect(constants.FORGOT_PASSWORD_RATE_LIMIT).toEqual({ max: 5, windowMs: 3_600_000 });
     expect(constants.FORGOT_PASSWORD_EMAIL_RATE_LIMIT).toEqual({ max: 3, windowMs: 3_600_000 });
     expect(constants.DELETE_ACCOUNT_RATE_LIMIT).toEqual({ max: 5, windowMs: 900_000 });
+    expect(constants.JOIN_RATE_LIMITS).toEqual([
+      { max: 10, windowMs: 60_000 },
+      { max: 50, windowMs: 3_600_000 },
+    ]);
+    expect(constants.JOIN_ANOMALY).toEqual({
+      maxWrongCodes: 200,
+      windowMs: 60_000,
+      flagMs: 900_000,
+    });
   });
 
   it('match the rate limit table in SOCKET-EVENTS.md', () => {

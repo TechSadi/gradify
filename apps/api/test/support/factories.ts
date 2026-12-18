@@ -1,4 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
+import { DEFAULT_DELIVERY, GRACE_SEC, type SessionSettings } from '@gradify/shared';
 import type { Prisma } from '../../src/generated/prisma/client';
 import type { Tx } from '../../src/prisma/prisma.service';
 
@@ -53,6 +54,17 @@ export function createVersion(
   });
 }
 
+const { mode: _mode, ...DEFAULT_CHOICES } = DEFAULT_DELIVERY;
+
+/** Valid `exam_sessions.settings`: the default delivery and what is always on. */
+export const DEFAULT_SESSION_SETTINGS: SessionSettings = {
+  ...DEFAULT_CHOICES,
+  autoSubmitAtZero: true,
+  oneMinuteSound: true,
+  showScoreAfterSubmit: true,
+  graceSec: GRACE_SEC,
+};
+
 export function createSession(
   db: Tx,
   version: { id: string; examId: string; publishedBy: string },
@@ -67,7 +79,7 @@ export function createSession(
       state: 'lobby',
       joinCode: String(randomInt(1_000_000)).padStart(6, '0'),
       timeLimitSec: 900,
-      settings: {},
+      settings: { ...DEFAULT_SESSION_SETTINGS },
       maxStudents: 150,
       ...data,
     },

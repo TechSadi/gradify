@@ -1,0 +1,175 @@
+import { describe, expect, it } from 'vitest';
+import {
+  joinCodeSchema,
+  joinResponseSchema,
+  joinSchema,
+  lookupSchema,
+  studentNameSchema,
+  studentSessionInfoSchema,
+  toNameKey,
+} from './student';
+
+const LENGTH_MESSAGE = 'Enter your full name (2–60 letters).';
+const CHARS_MESSAGE = 'Use letters, spaces, apostrophes, dots or hyphens only.';
+
+const nameOf = (input: string) => studentNameSchema.parse(input);
+const errorOf = (input: unknown) => {
+  const result = studentNameSchema.safeParse(input);
+  expect(result.success).toBe(false);
+  return result.error?.issues[0]?.message;
+};
+
+describe('studentNameSchema', () => {
+  it('accepts 2 and 60 letters', () => {
+    expect(nameOf('Al')).toBe('Al');
+    expect(nameOf('a'.repeat(60))).toBe('a'.repeat(60));
+  });
+
+  it('refuses 1 and 61 letters', () => {
+    expect(errorOf('A')).toBe(LENGTH_MESSAGE);
+    expect(errorOf('a'.repeat(61))).toBe(LENGTH_MESSAGE);
+  });
+
+  it('refuses an empty name or only spaces', () => {
+    expect(errorOf('')).toBe(LENGTH_MESSAGE);
+    expect(errorOf('    ')).toBe(LENGTH_MESSAGE);
+    expect(errorOf('\t\n ')).toBe(LENGTH_MESSAGE);
+  });
+
+  it('trims the edges and collapses inner spaces', () => {
+    expect(nameOf('  Aminata   Diallo \t')).toBe('Aminata Diallo');
+    expect(nameOf('Aminata\u00a0\u00a0Diallo')).toBe('Aminata Diallo');
+  });
+
+  it('counts letters after trimming', () => {
+    expect(nameOf(`  ${'a'.repeat(60)}  `)).toBe('a'.repeat(60));
+    expect(errorOf('  A  ')).toBe(LENGTH_MESSAGE);
+  });
+
+  it('accepts accents, composed or decomposed, and stores them composed', () => {
+    expect(nameOf('José Núñez')).toBe('José Núñez');
+    const decomposed = 'Jose\u0301';
+    expect(nameOf(decomposed)).toBe('José');
+    expect(nameOf(decomposed)).toHaveLength(4);
+  });
+
+  it('counts a decomposed accent as one letter', () => {
+    // 59 letters and one é written as e + combining accent: 60 after NFC.
+    expect(nameOf(`${'a'.repeat(59)}e\u0301`)).toHaveLength(60);
+  });
+
+  it('accepts Arabic, CJK and other scripts', () => {
+    expect(nameOf('فاطمة الزهراء')).toBe('فاطمة الزهراء');
+    expect(nameOf('王小明')).toBe('王小明');
+    expect(nameOf('Ngozi Ọkọnkwọ')).toBe('Ngozi Ọkọnkwọ');
+    expect(nameOf('Дмитрий')).toBe('Дмитрий');
+  });
+
+  it('accepts dots, apostrophes and hyphens, straight or curly', () => {
+    expect(nameOf("Mary-Jane O'Neil Jr.")).toBe("Mary-Jane O'Neil Jr.");
+    expect(nameOf('N’Golo Kanté')).toBe("N'Golo Kanté");
+  });
+
+  it('refuses digits', () => {
+    expect(errorOf('Student 1')).toBe(CHARS_MESSAGE);
+    expect(errorOf('١٢٣ أحمد')).toBe(CHARS_MESSAGE);
+  });
+
+  it('refuses emoji', () => {
+    expect(errorOf('Ama 😀')).toBe(CHARS_MESSAGE);
+    expect(errorOf('Ama ❤️')).toBe(CHARS_MESSAGE);
+  });
+
+  it('refuses NUL and other control characters', () => {
+    expect(errorOf('Ama\u0000Owusu')).toBe(CHARS_MESSAGE);
+    expect(errorOf('Ama\u200bOwusu')).toBe(CHARS_MESSAGE);
+  });
+
+  it('refuses symbols and markup', () => {
+    expect(errorOf('<script>')).toBe(CHARS_MESSAGE);
+    expect(errorOf('Ama_Owusu')).toBe(CHARS_MESSAGE);
+    expect(errorOf('Ama@Owusu')).toBe(CHARS_MESSAGE);
+  });
+
+  it('needs at least one letter', () => {
+    expect(errorOf("-.'")).toBe(CHARS_MESSAGE);
+    expect(errorOf('. -')).toBe(CHARS_MESSAGE);
+  });
+
+  it('refuses a name that is not a string or is huge', () => {
+    expect(errorOf(42)).toBeDefined();
+    expect(errorOf('a'.repeat(10_000))).toBe(LENGTH_MESSAGE);
+  });
+});
+
+describe('toNameKey', () => {
+  it('is the same for case, accent and spacing variants', () => {
+    const key = toNameKey('José Núñez');
+    expect(toNameKey('jose nunez')).toBe(key);
+    expect(toNameKey('JOSÉ  NÚÑEZ')).toBe(key);
+    expect(toNameKey(' Jose\u0301 Nu\u0301n\u0303ez ')).toBe(key);
+  });
+
+  it('treats curly and straight apostrophes alike', () => {
+    expect(toNameKey('N’Golo')).toBe(toNameKey("n'golo"));
+  });
+
+  it('keeps different names apart', () => {
+    expect(toNameKey('Ama Owusu')).not.toBe(toNameKey('Ama Owusua'));
+    expect(toNameKey('王小明')).toBe('王小明');
+  });
+});
+
+describe('joinCodeSchema', () => {
+  const CODE_MESSAGE = 'Codes are 6 digits, like 482 913.';
+
+  it('accepts 6 digits, with or without spaces', () => {
+    expect(joinCodeSchema.parse('482913')).toBe('482913');
+    expect(joinCodeSchema.parse('482 913')).toBe('482913');
+    expect(joinCodeSchema.parse(' 48 29 13 ')).toBe('482913');
+  });
+
+  it.each(['48291', '4829134', '48291a', 'abcdef', '', '４８２９１３'])('refuses %j', (code) => {
+    const result = joinCodeSchema.safeParse(code);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.message).toBe(CODE_MESSAGE);
+  });
+});
+
+describe('request and response schemas', () => {
+  it('parse a lookup and a join', () => {
+    expect(lookupSchema.parse({ code: '482 913' })).toEqual({ code: '482913' });
+    expect(joinSchema.parse({ code: '482913', name: '  Ama  Owusu ' })).toEqual({
+      code: '482913',
+      name: 'Ama Owusu',
+    });
+  });
+
+  const info = {
+    sessionId: '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5b',
+    joinCode: '482913',
+    mode: 'live',
+    state: 'lobby',
+    examTitle: 'Data Structures',
+    teacherName: 'Dr. Mensah',
+    questionCount: 15,
+    timeLimitSec: 1800,
+    opensAt: null,
+    closesAt: null,
+  };
+
+  it('describe the session a student sees', () => {
+    expect(studentSessionInfoSchema.parse(info)).toEqual(info);
+    expect(
+      joinResponseSchema.parse({
+        participant: { id: info.sessionId, name: 'Ama Owusu' },
+        session: info,
+        accessToken: 'a.b.c',
+      }).session,
+    ).toEqual(info);
+  });
+
+  it('let nothing else into the session a student sees', () => {
+    expect(studentSessionInfoSchema.safeParse({ ...info, maxStudents: 150 }).success).toBe(false);
+  });
+});

@@ -6,7 +6,7 @@ import type { AuthenticatedRequest } from '../decorators/currentUser.decorator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { AppError } from '../errors/appError';
 
-const BEARER = /^Bearer ([A-Za-z0-9_.-]+)$/;
+export const BEARER = /^Bearer ([A-Za-z0-9_.-]+)$/;
 
 /**
  * Every route needs a teacher access token unless it is @Public. The session version is

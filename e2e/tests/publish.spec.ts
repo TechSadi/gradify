@@ -1,56 +1,11 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { createTeacher, signIn } from './accounts';
+import { buildExam, button, choose, publishedCard, readCode } from './exams';
 import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
 
 // Step 2.5: preview and publish. Runs on both projects.
 
 const LONG_WORD = 'Entropieuntersuchung'.repeat(5);
-
-const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-const publishedCard = (page: Page) => page.getByRole('region', { name: 'Published' });
-/** The radio itself is 1 px; people click its label. */
-const choose = (page: Page, text: string) =>
-  page.locator('label').filter({ hasText: text }).click();
-
-/** A new exam in the builder: one multiple choice and one true/false question, both answered. */
-async function buildExam(page: Page, title: string, stem: string, option = 'Queue') {
-  await page.goto('/exams/new');
-  await page.getByLabel('Exam title').fill(title);
-  await page.getByLabel('Time limit').fill('15');
-  await button(page, 'Create exam').click();
-  await expect(page).toHaveURL(/\/edit$/);
-
-  await button(page, 'Add question').click();
-  await page.getByRole('menuitem', { name: 'Multiple choice' }).click();
-  await expect(page.getByRole('textbox', { name: 'Question text' })).toBeFocused();
-  await page.getByRole('textbox', { name: 'Question text' }).fill(stem);
-  await page.getByRole('textbox', { name: 'Option 1', exact: true }).fill(option);
-  await page.getByRole('textbox', { name: 'Option 2', exact: true }).fill('Stack');
-  await button(page, 'Remove option 4').click();
-  await button(page, 'Remove option 3').click();
-  await page.getByRole('radio', { name: 'Option 2 is correct' }).check({ force: true });
-
-  await button(page, 'Add question').click();
-  await page.getByRole('menuitem', { name: 'True / False' }).click();
-  await expect(page.getByRole('textbox', { name: 'Question text' })).toBeFocused();
-  await page.getByRole('textbox', { name: 'Question text' }).fill('A tree is a graph.');
-  await page
-    .getByRole('article', { name: 'Question 2' })
-    .locator('label')
-    .filter({ hasText: 'True' })
-    .click();
-  await expect(page.getByRole('region', { name: 'Publish checklist' })).toContainText(
-    'Ready to publish',
-  );
-}
-
-/** The code on the success card, as digits. */
-async function readCode(page: Page): Promise<string> {
-  const text = await publishedCard(page)
-    .getByText(/^\d{3} \d{3}$/)
-    .innerText();
-  return text.replace(' ', '');
-}
 
 test('preview, publish on a schedule, then edit and publish live', async ({ page, request }) => {
   test.slow();

@@ -56,11 +56,11 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 
 | Control | Where |
 | --- | --- |
-| Participant token: 32 random bytes, stored hashed, cookie scoped to `/api/student`, valid until session close + 24 h | `modules/student/student.service.ts` |
-| Student JWT bound to one participant and one session (`sub`, `sid`); refused once the participant is replaced | `realtime/socketAuth.ts`, `StudentGuard` |
+| Participant token: 32 random bytes, stored hashed, cookie scoped to `/api/student`, works until 24 h after the session ends; cookie `Max-Age` = scheduled `closesAt` + 24 h, live 48 h from joining | `modules/student/student.service.ts`, `modules/student/access.ts` |
+| Student JWT bound to one participant and one session (`sub`, `sid`) and to its participant token (`ph`, the first 16 hex characters of the token's SHA-256); refused with `PARTICIPANT_REPLACED` once another device takes the participant over | `realtime/socketAuth.ts`, `StudentGuard` |
 | Name uniqueness per session (normalized) so typing someone else's name can't resume their attempt; other-device resume only after the teacher allows it for 10 min | `participants.nameKey`, `rejoinAllowedUntil` |
 | Join codes: 6 digits from `crypto.randomInt`, valid only while the session isn't ended, trivial codes skipped | `lib/ids.ts` |
-| Code guessing: per-IP limit on `/api/student/join` and code lookups (10/min, 50/hour), global anomaly limit (more than 200 wrong codes/min across all IPs → CAPTCHA required on join for 15 min, Cloudflare Turnstile), same response time for wrong and right codes | `modules/student/join.guard.ts` |
+| Code guessing: `POST /api/student/lookup` and `/api/student/join` share one per-IP budget (10/min, 50/hour), counted before the body is validated; every lookup and join takes at least 150 ms, found or not, so timing doesn't tell which codes exist; global anomaly alarm (more than 200 wrong codes/min across all IPs → join flagged for 15 min and a `warn` security log). For now the flag is detection only: a CAPTCHA on join while flagged (Cloudflare Turnstile) comes later, and the web CSP must then allow `https://challenges.cloudflare.com` in `script-src` and `frame-src` | `modules/student/join.guard.ts` |
 | 150-student cap enforced in the join transaction (`SELECT … FOR UPDATE` on the session row) | `modules/student` |
 
 ### Authorization (ASVS V4)
@@ -130,7 +130,7 @@ REST limits use a sliding window keyed by IP (`req.ip`, from `TRUST_PROXY_HOPS`;
 | `DELETE /api/users/me` | 5 / 15 min / IP, plus the account lockout on wrong passwords |
 | `POST /api/auth/password/forgot` | 5 / hour / IP, 3 / hour / email (counted for every email, with or without an account, in `PasswordResetService`) |
 | `POST /api/auth/verify-email[/resend]` | 10 / 15 min / account, both together (counted in `EmailVerificationService`, since the guard runs before sign-in is known); resend 60 s cooldown |
-| `POST /api/student/join`, code lookup | 10 / min and 50 / hour / IP; global wrong-code anomaly → Turnstile |
+| `POST /api/student/lookup` and `POST /api/student/join` | 10 / min and 50 / hour / IP, both together (invalid bodies count too); more than 200 wrong codes / min across all IPs flags join for 15 min (detection and `warn` log only until Turnstile is added) |
 | `POST /api/student/attempt/submit` | 10 / min / participant (idempotent anyway) |
 | `POST /api/imports/upload-url`, `POST /api/imports` | 10 / hour / teacher |
 | Exports | 10 / min / teacher |
