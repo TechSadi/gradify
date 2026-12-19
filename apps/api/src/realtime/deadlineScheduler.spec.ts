@@ -135,6 +135,43 @@ describe('DeadlineScheduler', () => {
     });
   });
 
+  describe('a timer that fires early by the scheduler clock', () => {
+    // Node may run a timer a millisecond before Date.now() reaches its due time. Fired then,
+    // the close finds `closes_at <= now` false and nothing would ever try again.
+    let lag: number;
+    let early: DeadlineScheduler;
+    beforeEach(() => {
+      lag = 0;
+      const prisma = { $queryRaw: queryRaw, $executeRaw: executeRaw } as unknown as PrismaService;
+      early = new DeadlineScheduler(prisma, new KeyedLock(), {
+        sweepIntervalMs: SWEEP_MS,
+        now: () => Date.now() - lag,
+      });
+      early.setFinalizer(finalize);
+    });
+    afterEach(() => early.stop());
+
+    it('waits out the rest before closing the window', async () => {
+      early.armWindowClose('s', Date.now() + 5_000);
+      lag = 1;
+
+      await jest.advanceTimersByTimeAsync(5_000);
+      expect(executeRaw).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(executeRaw).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits out the rest before submitting the attempt', async () => {
+      early.armAttempt('a', Date.now() + 5_000);
+      lag = 1;
+
+      await jest.advanceTimersByTimeAsync(5_000);
+      expect(finalize).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(finalize).toHaveBeenCalledWith('a', 'time_up');
+    });
+  });
+
   describe('sweeper', () => {
     it('runs only while an attempt is open, and stops when none is', async () => {
       expect(scheduler.isSweeping()).toBe(false);

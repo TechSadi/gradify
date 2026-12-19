@@ -282,19 +282,22 @@ export class DeadlineScheduler
     }
   }
 
-  /** setTimeout takes at most MAX_TIMEOUT_MS: longer waits are capped and armed again. */
+  /**
+   * setTimeout takes at most MAX_TIMEOUT_MS: longer waits are capped and armed again. A timer
+   * can also run a little before `now()` reaches `dueAt` (Node fires on its own clock); then the
+   * rest is waited out, so the work never runs early and finds nothing due.
+   */
   private arm(timers: Timers, key: string, dueAt: number, fire: () => void): void {
     if (this.stopped) return;
     this.clear(timers, key);
     const delay = Math.max(0, dueAt - this.now());
-    const capped = delay > MAX_TIMEOUT_MS;
     const timer = setTimeout(
       () => {
         timers.delete(key);
-        if (capped) this.arm(timers, key, dueAt, fire);
+        if (this.now() < dueAt) this.arm(timers, key, dueAt, fire);
         else fire();
       },
-      capped ? MAX_TIMEOUT_MS : delay,
+      Math.min(delay, MAX_TIMEOUT_MS),
     );
     // Timers never keep the process (or Jest) alive.
     timer.unref();
