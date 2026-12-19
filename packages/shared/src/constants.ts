@@ -89,6 +89,10 @@ export const GRACE_SEC = 5;
 export const MAX_GRACE_SEC = 30;
 /** Highest number of violations a teacher can allow before strict monitoring submits. */
 export const MAX_STRICT_VIOLATIONS = 50;
+/** Time left at the one-minute sound and warning colour (DESIGN-NOTES §8). */
+export const ONE_MINUTE_WARNING_MS = 60_000;
+/** Seconds left at which the timer's aria-live region speaks (DESIGN-NOTES §11). */
+export const TIMER_ANNOUNCE_AT_SEC = [300, 60, 0] as const;
 
 // Sockets
 export const SOCKET_ACK_TIMEOUT_MS = 8_000;

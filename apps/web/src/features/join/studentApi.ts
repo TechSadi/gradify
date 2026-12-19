@@ -59,6 +59,29 @@ export function getJoinedName(code: string): string | null {
   return storage()?.getItem(NAME_KEY(code)) ?? null;
 }
 
+/** The session joined with a code, so /exam/[code] knows it without asking again. */
+const INFO_KEY = (code: string) => `gr_si_${code}`;
+
+export function saveSessionInfo(code: string, info: StudentSessionInfo) {
+  try {
+    storage()?.setItem(INFO_KEY(code), JSON.stringify(info));
+  } catch {
+    // Without storage the exam page looks the code up again.
+  }
+}
+
+/** The stored session, or null when missing or no longer in the current shape. */
+export function readSessionInfo(code: string): StudentSessionInfo | null {
+  try {
+    const raw = storage()?.getItem(INFO_KEY(code));
+    if (!raw) return null;
+    const parsed = studentSessionInfoSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 /** "Exam found": what the name step shows before the student types a name. */
 export const lookupSession = (body: LookupInput) =>
   api<StudentSessionInfo>('/api/student/lookup', {

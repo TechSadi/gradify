@@ -72,6 +72,8 @@ export interface StudentSessionInfo {
   closesAt: string | null;
   /** The teacher's instructions, read before Start. Null when there are none. */
   instructions: string | null;
+  /** The session's monitoring level, so the notice can show before Start. */
+  monitoring: MonitoringLevel;
 }
 
 export interface SessionCounts {

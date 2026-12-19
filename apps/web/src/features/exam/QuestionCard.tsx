@@ -13,6 +13,8 @@ interface QuestionCardProps {
   total: number;
   response: AnswerResponse | undefined;
   isFlagged: boolean;
+  /** Time is up or the exam is being submitted: nothing can change. */
+  disabled?: boolean;
   /** The question text, to move the focus to when another question opens. */
   headingRef?: Ref<HTMLHeadingElement>;
   onAnswer: (response: AnswerResponse) => void;
@@ -25,6 +27,7 @@ export function QuestionCard({
   total,
   response,
   isFlagged,
+  disabled = false,
   headingRef,
   onAnswer,
   onFlag,
@@ -39,9 +42,10 @@ export function QuestionCard({
         <button
           type="button"
           aria-pressed={isFlagged}
+          disabled={disabled}
           onClick={() => onFlag(!isFlagged)}
           className={cn(
-            'flex h-11 shrink-0 items-center gap-2 rounded-segment border px-3 text-[13px] font-semibold md:h-[34px]',
+            'flex h-11 shrink-0 items-center gap-2 rounded-segment border px-3 text-[13px] font-semibold disabled:opacity-50 md:h-[34px]',
             isFlagged
               ? 'border-warning-border bg-warning-soft text-warning-text'
               : 'text-foreground-sub hover:bg-surface',
@@ -62,10 +66,11 @@ export function QuestionCard({
       {type === 'fill_blank' ? (
         <BlankAnswer
           value={response && 'text' in response ? response.text : ''}
+          disabled={disabled}
           onChange={(text) => onAnswer({ text })}
         />
       ) : (
-        <Choices question={question} response={response} onAnswer={onAnswer} />
+        <Choices question={question} response={response} disabled={disabled} onAnswer={onAnswer} />
       )}
     </article>
   );
@@ -99,19 +104,21 @@ function choicesOf(question: StudentQuestion, response: AnswerResponse | undefin
 function Choices({
   question,
   response,
+  disabled,
   onAnswer,
-}: Pick<QuestionCardProps, 'question' | 'response' | 'onAnswer'>) {
+}: Pick<QuestionCardProps, 'question' | 'response' | 'disabled' | 'onAnswer'>) {
   return (
     <div role="radiogroup" aria-labelledby="question-stem" className="flex flex-col gap-2.5">
       {choicesOf(question, response).map((choice, index) => (
         <label
           key={choice.key}
-          className="group relative flex min-h-[62px] cursor-pointer items-center gap-4 rounded-option border-[1.5px] bg-card px-[18px] py-3 text-option transition-colors duration-150 hover:border-outline has-checked:border-sky-strong has-checked:bg-sky-soft has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring"
+          className="group relative flex min-h-[62px] cursor-pointer items-center has-disabled:cursor-not-allowed has-disabled:opacity-60 gap-4 rounded-option border-[1.5px] bg-card px-[18px] py-3 text-option transition-colors duration-150 hover:border-outline has-checked:border-sky-strong has-checked:bg-sky-soft has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring"
         >
           <input
             type="radio"
             name={question.id}
             checked={choice.isChosen}
+            disabled={disabled}
             onChange={() => onAnswer(choice.response)}
             className="absolute size-px opacity-0"
           />
@@ -128,7 +135,15 @@ function Choices({
   );
 }
 
-function BlankAnswer({ value, onChange }: { value: string; onChange: (text: string) => void }) {
+function BlankAnswer({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  disabled?: boolean;
+  onChange: (text: string) => void;
+}) {
   return (
     <div>
       <label htmlFor="blank-answer" className="mb-2 block text-[13px] text-muted-foreground">
@@ -137,6 +152,7 @@ function BlankAnswer({ value, onChange }: { value: string; onChange: (text: stri
       <input
         id="blank-answer"
         value={value}
+        disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
         placeholder={STUDENT_EXAM.answerPlaceholder}
         maxLength={MAX_BLANK_ANSWER_LENGTH}
@@ -145,7 +161,7 @@ function BlankAnswer({ value, onChange }: { value: string; onChange: (text: stri
         autoCorrect="off"
         autoCapitalize="off"
         spellCheck={false}
-        className="h-[58px] w-full max-w-[440px] rounded-input border border-input-border bg-card px-[18px] text-option placeholder:text-muted-foreground"
+        className="h-[58px] w-full max-w-[440px] rounded-input border border-input-border bg-card px-[18px] text-option placeholder:text-muted-foreground disabled:opacity-60"
       />
     </div>
   );

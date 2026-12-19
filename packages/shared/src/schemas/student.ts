@@ -98,6 +98,8 @@ export const studentSessionInfoSchema = z.strictObject({
   closesAt: z.iso.datetime().nullable(),
   /** The teacher's instructions, read before Start. Null when there are none. */
   instructions: z.string().nullable(),
+  /** The session's monitoring level, so the notice can show before Start. */
+  monitoring: z.enum(MONITORING_LEVELS),
 }) satisfies z.ZodType<StudentSessionInfo>;
 
 export const joinResponseSchema = z.strictObject({

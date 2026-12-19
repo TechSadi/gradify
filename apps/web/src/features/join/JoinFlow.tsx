@@ -26,7 +26,7 @@ import {
 } from './JoinErrorCard';
 import { JOIN } from './messages';
 import { JoinCard, StepDots } from './JoinCard';
-import { joinSession, lookupSession, saveJoinedName } from './studentApi';
+import { joinSession, lookupSession, saveJoinedName, saveSessionInfo } from './studentApi';
 
 const CODE_ID = 'jcode';
 const NAME_ID = 'jname';
@@ -188,6 +188,7 @@ export function JoinFlow({ initialCode }: JoinFlowProps) {
     try {
       const joined = await joinSession({ code: info.joinCode, name });
       saveJoinedName(info.joinCode, joined.participant.name);
+      saveSessionInfo(info.joinCode, joined.session);
       // Only a live session has a waiting room; a scheduled one opens the exam (step 2.7).
       router.push(
         joined.session.mode === 'live' ? `/exam/${info.joinCode}/lobby` : `/exam/${info.joinCode}`,

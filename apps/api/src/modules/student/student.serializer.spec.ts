@@ -52,7 +52,18 @@ describe('toStudentSessionInfo', () => {
       opensAt: '2026-12-01T09:00:00.000Z',
       closesAt: '2026-12-01T11:00:00.000Z',
       instructions: 'Answer every question. No notes.',
+      monitoring: 'strict',
     });
+  });
+
+  it('sends the monitoring level, standard when the settings cannot be read', () => {
+    expect(toStudentSessionInfo({ ...row, settings: { monitoring: 'off' } }, 0).monitoring).toBe(
+      'off',
+    );
+    expect(toStudentSessionInfo({ ...row, settings: { monitoring: 'x' } }, 0).monitoring).toBe(
+      'standard',
+    );
+    expect(toStudentSessionInfo({ ...row, settings: null }, 0).monitoring).toBe('standard');
   });
 
   it('sends null instructions when the version has none', () => {
@@ -62,10 +73,17 @@ describe('toStudentSessionInfo', () => {
     expect(toStudentSessionInfo({ ...row, version: old }, Date.now()).instructions).toBeNull();
   });
 
-  it('never carries answers, settings or limits', () => {
+  it('never carries answers, other settings or limits', () => {
     const json = JSON.stringify(toStudentSessionInfo(row, Date.now()));
 
-    for (const secret of ['correct', 'secret', 'matchRules', 'monitoring', 'maxStudents', 'q1']) {
+    for (const secret of [
+      'correct',
+      'secret',
+      'matchRules',
+      'allowLateJoin',
+      'maxStudents',
+      'q1',
+    ]) {
       expect(json).not.toContain(secret);
     }
   });

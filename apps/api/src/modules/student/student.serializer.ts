@@ -3,6 +3,7 @@ import {
   type ExamSnapshot,
   examSnapshotSchema,
   MONITORING_LEVELS,
+  type MonitoringLevel,
   type PublishedQuestion,
   type StudentAttempt,
   type StudentQuestion,
@@ -47,9 +48,19 @@ function instructionsOf(row: Pick<StudentSessionRow, 'version'>): string | null 
   return snapshotTextSchema.parse(row.version.snapshot).instructions ?? null;
 }
 
+// Only monitoring is read from the settings; anything unreadable is the default.
+const monitoringSchema = z
+  .object({ monitoring: z.enum(MONITORING_LEVELS).catch('standard') })
+  .catch({ monitoring: 'standard' });
+
+function monitoringOf(settings: Prisma.JsonValue): MonitoringLevel {
+  return monitoringSchema.parse(settings).monitoring;
+}
+
 /**
  * The only builder of StudentSessionInfo (docs/SECURITY.md, Answer secrecy): the version's title
- * and question count, the teacher's name and the timing. Never settings, limits or answers.
+ * and question count, the teacher's name, the timing and the monitoring level, which students
+ * read before Start. Never other settings, limits or answers.
  * The state is the one at `now`, not the stored one.
  */
 export function toStudentSessionInfo(row: StudentSessionRow, now: number): StudentSessionInfo {
@@ -65,6 +76,7 @@ export function toStudentSessionInfo(row: StudentSessionRow, now: number): Stude
     opensAt: row.opensAt?.toISOString() ?? null,
     closesAt: row.closesAt?.toISOString() ?? null,
     instructions: instructionsOf(row),
+    monitoring: monitoringOf(row.settings),
   };
 }
 
@@ -91,10 +103,6 @@ export type StudentAttemptRow = Prisma.AttemptGetPayload<{
 
 const questionOrderSchema = z.array(z.string());
 const optionOrdersSchema = z.record(z.string(), z.array(z.string()));
-// Only monitoring is read from the settings; anything unreadable is the default.
-const monitoringSchema = z
-  .object({ monitoring: z.enum(MONITORING_LEVELS).catch('standard') })
-  .catch({ monitoring: 'standard' });
 
 /** In the attempt's order; options the order doesn't list keep their place after it. */
 function reorder<T extends { id: string }>(items: readonly T[], order: readonly string[]): T[] {
@@ -151,7 +159,7 @@ export function toStudentAttempt(row: StudentAttemptRow, now: number): StudentAt
     answers,
     flags: [],
     serverNow: now,
-    monitoring: monitoringSchema.parse(row.session.settings).monitoring,
+    monitoring: monitoringOf(row.session.settings),
     instructions: snapshot.instructions,
   };
 }

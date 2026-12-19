@@ -8,11 +8,24 @@ export const publishedCard = (page: Page) => page.getByRole('region', { name: 'P
 export const choose = (page: Page, text: string) =>
   page.locator('label').filter({ hasText: text }).click();
 
+interface ExamDetails {
+  /** In minutes. */
+  minutes?: number;
+  instructions?: string;
+}
+
 /** A new exam in the builder: one multiple choice and one true/false question, both answered. */
-export async function buildExam(page: Page, title: string, stem: string, option = 'Queue') {
+export async function buildExam(
+  page: Page,
+  title: string,
+  stem: string,
+  option = 'Queue',
+  { minutes = 15, instructions }: ExamDetails = {},
+) {
   await page.goto('/exams/new');
   await page.getByLabel('Exam title').fill(title);
-  await page.getByLabel('Time limit').fill('15');
+  await page.getByLabel('Time limit').fill(String(minutes));
+  if (instructions) await page.getByLabel('Instructions for students').fill(instructions);
   await button(page, 'Create exam').click();
   await expect(page).toHaveURL(/\/edit$/);
 

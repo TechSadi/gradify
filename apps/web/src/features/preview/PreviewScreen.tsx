@@ -12,8 +12,8 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { messageOf } from '@/features/auth/formErrors';
 import type { Answers } from '@/features/exam/answers';
-import { formatClock } from '@/features/exam/clock';
 import { ExamView } from '@/features/exam/ExamView';
+import { StaticTimerPill } from '@/features/exam/TimerPill';
 import { useLatestExam } from '@/features/exams/api';
 import { builderPath } from '@/features/exams/examDisplay';
 import { PREVIEW } from './messages';
@@ -77,7 +77,7 @@ function Preview({ exam }: { exam: ExamDetailDTO }) {
       answers={answers}
       flagged={flagged}
       isMonitored={exam.delivery.monitoring !== 'off'}
-      timeLeft={formatClock(exam.timeLimitSec)}
+      timer={<StaticTimerPill seconds={exam.timeLimitSec} />}
       ribbon={<Ribbon examId={exam.id} />}
       onNavigate={setCurrent}
       onAnswer={(id, response) => setAnswers((all) => ({ ...all, [id]: response }))}

@@ -117,6 +117,7 @@ describe('student join', () => {
         opensAt: null,
         closesAt: null,
         instructions: null,
+        monitoring: 'standard',
       });
       expect(await participantsOf(session.id)).toEqual([]);
     });
@@ -197,14 +198,20 @@ describe('student join', () => {
 
   describe('POST /api/student/join', () => {
     it('joins a live lobby: participant, cookie and student token', async () => {
-      const session = await createSession();
+      const session = await createSession({
+        settings: { ...DEFAULT_SESSION_SETTINGS, monitoring: 'strict' },
+      });
       const client = t.http('203.0.113.77').set('User-Agent', `Phone ${'x'.repeat(300)}`);
 
       const { res, body } = await joined(session.joinCode, '  Aminata   Diallo ', client);
 
       expect(res.headers['cache-control']).toBe('no-store');
       expect(body.participant.name).toBe('Aminata Diallo');
-      expect(body.session).toMatchObject({ sessionId: session.id, state: 'lobby' });
+      expect(body.session).toMatchObject({
+        sessionId: session.id,
+        state: 'lobby',
+        monitoring: 'strict',
+      });
 
       const cookie = cookiesOf(res)[`gr_pt_${session.id}`];
       expect(cookie?.value).toMatch(/^[A-Za-z0-9_-]{43}$/);

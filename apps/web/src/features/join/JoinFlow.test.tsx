@@ -9,7 +9,7 @@ import { stubApi } from '@/test/render';
 import { formatOpensAt } from './JoinErrorCard';
 import { JoinFlow } from './JoinFlow';
 import { Lobby } from './Lobby';
-import { clearStudentTokens, getJoinedName, getStudentToken } from './studentApi';
+import { clearStudentTokens, getJoinedName, getStudentToken, readSessionInfo } from './studentApi';
 
 const push = vi.fn();
 vi.mock('next/navigation', () => ({
@@ -29,6 +29,7 @@ const INFO: StudentSessionInfo = {
   questionCount: 15,
   timeLimitSec: 900,
   instructions: null,
+  monitoring: 'standard',
   opensAt: null,
   closesAt: null,
 };
@@ -289,6 +290,8 @@ describe('JoinFlow, name step', () => {
     await u.click(screen.getByRole('button', { name: 'Join exam' }));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith('/exam/482913'));
+    // The exam page finds the session by its code.
+    expect(readSessionInfo('482913')).toEqual(scheduled);
   });
 
   it('checks the name rule before calling the API', async () => {

@@ -18,9 +18,15 @@ interface ExamViewProps {
   /** Question ids. */
   flagged: ReadonlySet<string>;
   isMonitored: boolean;
-  timeLeft: string;
-  /** Next to the timer, such as whether the answers are saved. */
+  /**
+   * The timer pill (and its mute button). A slot, so the per-second updates re-render only the
+   * pill and never the question.
+   */
+  timer: ReactNode;
+  /** Before the theme toggle, such as whether the answers are saved. */
   status?: ReactNode;
+  /** No more changes: the options, the answer box, the flag and Previous / Next are disabled. */
+  locked?: boolean;
   /** Above everything, such as the Preview ribbon. */
   ribbon?: ReactNode;
   onNavigate: (index: number) => void;
@@ -41,8 +47,9 @@ export function ExamView({
   answers,
   flagged,
   isMonitored,
-  timeLeft,
+  timer,
   status,
+  locked = false,
   ribbon,
   onNavigate,
   onAnswer,
@@ -67,22 +74,15 @@ export function ExamView({
     <div className="flex min-h-dvh flex-col">
       {ribbon}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b bg-card px-4 py-3 md:px-8 md:py-4">
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex max-w-full min-w-0 items-center gap-3">
           <Logo size={26} />
           <span aria-hidden="true" className="h-[18px] w-px shrink-0 bg-border" />
           <span className="min-w-0 truncate text-body text-foreground-sub">{title}</span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="ml-auto flex items-center gap-2 md:gap-3">
           {status}
           <ThemeToggle variant="square" />
-          <div
-            role="timer"
-            aria-label={STUDENT_EXAM.timeLeft}
-            className="flex h-[38px] items-center gap-2.5 rounded-full border bg-neutral-soft px-4 text-[16px] font-bold tabular-nums"
-          >
-            <span aria-hidden="true" className="size-[7px] rounded-full bg-live-dot" />
-            {timeLeft}
-          </div>
+          {timer}
         </div>
       </header>
       <div
@@ -106,6 +106,7 @@ export function ExamView({
           total={questions.length}
           response={answers[question.id]}
           isFlagged={flagged.has(question.id)}
+          disabled={locked}
           headingRef={headingRef}
           onAnswer={(response) => onAnswer(question.id, response)}
           onFlag={(isFlagged) => onFlag(question.id, isFlagged)}
@@ -113,13 +114,14 @@ export function ExamView({
         <div className="mt-9 flex items-center justify-between gap-3">
           <Button
             variant="secondary"
-            disabled={current === 0}
+            disabled={locked || current === 0}
             onClick={() => onNavigate(current - 1)}
             className="h-12 text-[15px] md:h-12"
           >
             {STUDENT_EXAM.previous}
           </Button>
           <Button
+            disabled={locked}
             onClick={() => (isLast ? onReview() : onNavigate(current + 1))}
             className="h-12 px-[26px] text-[15px] md:h-12"
           >

@@ -158,6 +158,7 @@ describe('request and response schemas', () => {
     opensAt: null,
     closesAt: null,
     instructions: 'Answer every question. No notes.',
+    monitoring: 'standard',
   };
 
   it('describe the session a student sees', () => {
@@ -179,6 +180,17 @@ describe('request and response schemas', () => {
     expect(studentSessionInfoSchema.parse({ ...info, instructions: null }).instructions).toBeNull();
     const { instructions: _instructions, ...withoutInstructions } = info;
     expect(studentSessionInfoSchema.safeParse(withoutInstructions).success).toBe(false);
+  });
+
+  it('carry the monitoring level, shown before Start, which is required', () => {
+    for (const monitoring of ['off', 'standard', 'strict']) {
+      expect(studentSessionInfoSchema.parse({ ...info, monitoring }).monitoring).toBe(monitoring);
+    }
+    expect(studentSessionInfoSchema.safeParse({ ...info, monitoring: 'loose' }).success).toBe(
+      false,
+    );
+    const { monitoring: _monitoring, ...withoutMonitoring } = info;
+    expect(studentSessionInfoSchema.safeParse(withoutMonitoring).success).toBe(false);
   });
 });
 

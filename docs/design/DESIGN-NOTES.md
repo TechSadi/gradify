@@ -73,7 +73,7 @@ All teacher routes sit in the `(teacher)` route group. They use the **App shell*
 
 | # | Screen (board) | Route | Notes |
 | --- | --- | --- | --- |
-| 19 | Student exam (`StyleCExam`) | `/exam/[code]` | Header: logo, exam title, **Saved** indicator, timer pill. Question card "QUESTION n OF N · TYPE", flag toggle, lettered answer options, Previous / Next (last = Submit), question navigator grid, monitoring notice in footer. |
+| 19 | Student exam (`StyleCExam`) | `/exam/[code]` | Header: logo, exam title, **Saved** indicator, mute toggle, timer pill. Question card "QUESTION n OF N · TYPE", flag toggle, lettered answer options, Previous / Next (last = **Review and submit**, which opens the submit dialog), question navigator grid, monitoring notice in footer. Before a scheduled exam starts: the Start screen (no mockup; copy in 4.6). No session in the tab: "Join the exam again" card. Built in step 2.8. |
 | 20 | Submitted / time's up (`StyleCSubmitted`) | `/exam/[code]/done` | States: Submitting… / Time's up (auto-submitted) / Submitted with score "12 / 15" and %. **Score only**, never answers. |
 | 21 | Design system (`StyleCDesignSystem`) | — (dev only: `/dev/design-system` behind `NODE_ENV !== 'production'`) | Optional living style guide page for checking tokens and components. |
 
@@ -311,10 +311,16 @@ shadcn/ui's default `--primary` etc. expect HSL triplets. Either convert these h
 
 - **Join:** full-screen centred card (max 640 px) on navy stage (light) / `#111722` (dark). Code field shows digits large and spaced ("482 913"). Steps: code → "EXAM FOUND" card with title, teacher, question count, minutes → full name → **Join exam** → waiting room ("You're in, Aminata", "Waiting for your teacher to start the exam.", "38 students waiting").
 - **Exam:**
-  - Header bar on `--card`: logo, exam title, **Saved** status (Saved / Saving… / Offline, answers queued), timer pill. Timer pill turns **warning** (amber/orange) in the last minute and shows `0:48 left`.
+  - Header bar on `--card`: logo, exam title, **Saved** status, theme toggle, mute toggle, timer pill. Save status: "Saved" (check icon) / "Saving…" (spinner, still under reduced motion) / "Offline · answers saved on this device" (wifi-off icon, warning text; phones show only "Offline" and screen readers still hear the long text). It is a polite live region.
+  - Timer pill: dot + time in tabular figures, `role="timer"` with the label "Time left". It shows the time alone, like the mockup (`0:48`), without a "left" suffix. It turns **warning** (`bg-warning-soft text-warning-text border-warning-border`, `bg-warning` dot) in the last minute.
   - Question card max 820 px: label 12/700 caps "QUESTION 3 OF 15 · MULTIPLE CHOICE", question 28/700 (mobile 20–22), options as lettered cards (A–D badges 30 px, 8 px radius). Selected option: 1.5 px `--sky-strong` border, `--sky-soft` bg, filled letter badge.
   - True/False: two option cards. Fill-in-the-blank: one large text input (min 56 px tall) with "Your answer" label.
-  - Footer: **Previous** (secondary) / **Next** (primary; last question = **Review and submit**). Navigator grid of numbered squares: answered = sky-soft, flagged = amber dot, current = navy outline.
+  - Footer: **Previous** (secondary) / **Next** (primary; last question = **Review and submit**). These labels are kept over the mockup's "Next question" / "Submit exam": submitting always goes through the review dialog. Navigator grid of numbered squares: answered = sky-soft, flagged = amber dot, current = filled primary square (as drawn in the mockup). Keys: **N** next, **P** previous, **F** flag, ignored while typing in the answer box.
+  - Flag toggle: "Flag for review" / "Flagged" (`aria-pressed`).
+  - Submit dialog ("Review and submit"): title "Submit your exam?", "N of M answered", then "N unanswered" and "N flagged", each with "Question N" buttons that jump to that question (or "You have answered every question."), then "You can’t change your answers after you submit." Buttons **Keep working** (secondary) / **Submit exam** (primary). Submit exam, or the timer reaching zero, locks the page with an info ribbon "Submitting your answers…" (the submit call itself comes with the submit step).
+  - Mute toggle next to the timer: Lucide `Volume2` / `VolumeX`, 44 px on phones, `aria-pressed`, label "Mute sound" / "Unmute sound". Remembered on the device.
+  - Other states use the join card (`MessageCard` on the stage): "Join the exam again" / "Your exam link has expired. Join again with the code." / **Join again** (to `/j/<code>`); "This tab is closed" / "You continued on another device. This tab is closed." (when the student continues on another device); "We couldn’t load your exam" / **Try again** when the API can't be reached; "Loading your exam…" while loading.
+- **Start screen** (scheduled exams, before the attempt exists; no mockup, step 2.8): join-style card with the exam title (h1), "Time limit: 15 min · closes at 14:30" ("closes on Friday 12 December at 14:30" on another day), an "Instructions" label over the teacher's instructions (line breaks kept), "Monitored exam · tab changes are recorded" in an info box when monitoring ≠ Off, the note "The timer starts when you press Start exam." and the **Start exam** button (52 px). The click also unlocks the one-minute chime.
   - Monitoring notice when proctoring ≠ Off: "Monitored exam · tab changes are recorded".
 - **Result:** card with "Submitted. Well done, Aminata!", exam + teacher line, "YOUR SCORE 12 / 15 · 80%", "Your teacher will share the answers and feedback. You can close this tab now." Time's-up variant: "Time's up. Your answers were submitted automatically when the timer reached zero."
 
@@ -411,7 +417,7 @@ Charts (results page): plain SVG or Recharts. Bars `--sky`, hover `--sky-text`, 
 
 - Transitions 150–200 ms ease-out. Respect `prefers-reduced-motion` (no slide, no pulse).
 - **Saved indicator:** flips to "Saving…" on change, "Saved" within 1 s of server ack.
-- **Timer:** updates every second from server time offset (see ARCHITECTURE.md §7). At **60 s left**: pill turns warning colour, a short soft chime plays once (≤ 1 s, ~-12 dB, file `apps/web/public/sounds/one-minute.mp3`), and a visual toast "1 minute left" appears. A mute toggle sits next to the timer. Audio must be unlocked by the student's first click (Start exam) because browsers block autoplay.
+- **Timer:** updates every second from server time offset (see ARCHITECTURE.md §7). At **60 s left**: pill turns warning colour, a short soft chime plays once (≤ 1 s, ~-12 dB, file `apps/web/public/sounds/one-minute.mp3`), and a visual toast "1 minute left" appears. A mute toggle sits next to the timer. Audio must be unlocked by the student's first click (Start exam) because browsers block autoplay; after a refresh there is no Start click, so the first tap or key press on the page unlocks it. A page loaded with under a minute left shows the warning colour and the toast without the chime. Screen readers hear the time only at 5 min, 1 min and 0 ("5 minutes left", "1 minute left", "Time’s up").
 - Live dot on "LIVE NOW" banners pulses (disabled with reduced motion).
 
 ---
