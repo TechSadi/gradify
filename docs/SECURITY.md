@@ -56,7 +56,7 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 
 | Control | Where |
 | --- | --- |
-| Participant token: 32 random bytes, stored hashed, cookie scoped to `/api/student`, works until 24 h after the session ends; cookie `Max-Age` = scheduled `closesAt` + 24 h, live 48 h from joining | `modules/student/student.service.ts`, `modules/student/access.ts` |
+| Participant token: 32 random bytes, stored hashed, cookie scoped to `/api/student`, works until 24 h after the session ends (lookup still describes the session to that browser until then, so the score stays reachable from a new tab); cookie `Max-Age` = scheduled `closesAt` + 24 h, live 48 h from joining | `modules/student/student.service.ts`, `modules/student/access.ts` |
 | Student JWT bound to one participant and one session (`sub`, `sid`) and to its participant token (`ph`, the first 16 hex characters of the token's SHA-256); refused with `PARTICIPANT_REPLACED` once another device takes the participant over | `realtime/socketAuth.ts`, `StudentGuard` |
 | Name uniqueness per session (normalized) so typing someone else's name can't resume their attempt; other-device resume only after the teacher allows it for 10 min | `participants.nameKey`, `rejoinAllowedUntil` |
 | Join codes: 6 digits from `crypto.randomInt`, valid only while the session isn't ended, trivial codes skipped | `lib/ids.ts` |

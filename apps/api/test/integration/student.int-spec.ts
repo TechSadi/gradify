@@ -173,6 +173,108 @@ describe('student join', () => {
       expect((await lookup(session.joinCode).expect(409)).body.error.code).toBe('EXAM_CLOSED');
     });
 
+    describe('after the exam closed, for a browser that joined it (the score screen in a new tab)', () => {
+      /** An open scheduled window that this browser joined, before it closes. */
+      const joinedWindow = async () => {
+        const session = await createSession({
+          mode: 'scheduled',
+          state: 'open',
+          opensAt: fromNow(-3),
+          closesAt: fromNow(1),
+        });
+        const client = t.http();
+        await joined(session.joinCode, 'Aminata Diallo', client);
+        return { session, client };
+      };
+
+      it('describes a scheduled session whose window has closed, as ended', async () => {
+        const { session, client } = await joinedWindow();
+        await db.prisma.examSession.update({
+          where: { id: session.id },
+          data: { closesAt: fromNow(-1) },
+        });
+
+        const res = await lookup(session.joinCode, client).expect(200);
+
+        expect(studentSessionInfoSchema.parse(res.body)).toMatchObject({
+          sessionId: session.id,
+          state: 'ended',
+        });
+        // Another browser, and joining again, are still refused.
+        expect((await lookup(session.joinCode).expect(409)).body.error.code).toBe('EXAM_CLOSED');
+        expect(
+          (await join(session.joinCode, 'Aminata Diallo', client).expect(409)).body.error.code,
+        ).toBe('EXAM_CLOSED');
+      });
+
+      it('describes a session that has ended, without counting a wrong code', async () => {
+        await store.del(JOIN_ANOMALY_FLAG);
+        await store.del(JOIN_WRONG_CODES_KEY);
+        const { session, client } = await joinedWindow();
+        await db.prisma.examSession.update({
+          where: { id: session.id },
+          data: {
+            state: 'ended',
+            endedReason: 'window_closed',
+            closesAt: fromNow(-1),
+            endedAt: fromNow(-1),
+          },
+        });
+
+        for (let i = 0; i <= ANOMALY.maxWrongCodes; i++) {
+          const res = await lookup(session.joinCode, client).expect(200);
+          expect(studentSessionInfoSchema.parse(res.body)).toMatchObject({
+            sessionId: session.id,
+            state: 'ended',
+          });
+        }
+        expect(await store.flagTtl(JOIN_ANOMALY_FLAG)).toBeNull();
+        expect((await lookup(session.joinCode).expect(409)).body.error.code).toBe('EXAM_CLOSED');
+        expect(
+          (await join(session.joinCode, 'Aminata Diallo', client).expect(409)).body.error.code,
+        ).toBe('EXAM_CLOSED');
+      });
+
+      it('finds the ended session it joined when a new session has reused the code', async () => {
+        const { session: ended, client } = await joinedWindow();
+        await db.prisma.examSession.update({
+          where: { id: ended.id },
+          data: { state: 'ended', endedReason: 'teacher', endedAt: fromNow(-1) },
+        });
+        const reused = await createSession({ joinCode: ended.joinCode });
+
+        const mine = await lookup(ended.joinCode, client).expect(200);
+        const theirs = await lookup(ended.joinCode).expect(200);
+
+        expect(studentSessionInfoSchema.parse(mine.body)).toMatchObject({
+          sessionId: ended.id,
+          state: 'ended',
+        });
+        expect(studentSessionInfoSchema.parse(theirs.body)).toMatchObject({
+          sessionId: reused.id,
+          state: 'lobby',
+        });
+      });
+
+      it('refuses as before more than 24 h after the session ended', async () => {
+        const { session, client } = await joinedWindow();
+        await db.prisma.examSession.update({
+          where: { id: session.id },
+          data: { closesAt: fromNow(-25) },
+        });
+        const closed = await lookup(session.joinCode, client).expect(409);
+        expect(closed.body.error.code).toBe('EXAM_CLOSED');
+
+        await db.prisma.examSession.update({
+          where: { id: session.id },
+          data: { state: 'ended', endedReason: 'window_closed', endedAt: fromNow(-25) },
+        });
+        const res = await lookup(session.joinCode, client).expect(404);
+
+        expect(res.body.error.code).toBe('CODE_NOT_FOUND');
+      });
+    });
+
     it('does not let newcomers past a full session because someone else may move device', async () => {
       const session = await createSession({ maxStudents: 1 });
       const first = await joined(session.joinCode, 'Aminata Diallo');

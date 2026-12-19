@@ -246,6 +246,22 @@ class Autosave {
       (ack) => {
         if (ack.ok) {
           this.ackLost = false;
+          const stored = ack.data.clientSeq;
+          // Later edits in this tab must never fall behind what the server has stored.
+          this.raiseSeq(stored);
+          if (ack.data.stale && stored > entry.clientSeq) {
+            // Another tab stored a newer save, so the server kept that one. This tab's latest
+            // edit wins: send it again above the stored seq. It stays waiting until then.
+            const latest = this.pending[questionId];
+            if (latest && latest.clientSeq <= stored) {
+              // A new object: in-flight sends keep the seq they were sent with.
+              this.pending[questionId] = { ...latest, clientSeq: this.nextSeq() };
+              this.persist();
+              this.schedule(questionId, 0);
+            }
+            this.changed();
+            return;
+          }
           // A newer change may have come in meanwhile: keep that one.
           if ((this.pending[questionId]?.clientSeq ?? Infinity) <= entry.clientSeq) {
             delete this.pending[questionId];
@@ -322,6 +338,12 @@ class Autosave {
     this.seq += 1;
     writeJson(SEQ_KEY(this.attemptId), this.seq);
     return this.seq;
+  }
+
+  private raiseSeq(seq: number) {
+    if (seq <= this.seq) return;
+    this.seq = seq;
+    writeJson(SEQ_KEY(this.attemptId), this.seq);
   }
 
   private persist() {

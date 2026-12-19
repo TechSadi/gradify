@@ -6,17 +6,29 @@ import { DeadlineScheduler, type Finalizer } from './deadlineScheduler';
 
 const SWEEP_MS = 1_000;
 
+type RawCall = [TemplateStringsArray, ...unknown[]];
+const isCount = ([sql]: RawCall) => sql.join('?').includes('count(*)');
+
 describe('DeadlineScheduler', () => {
   let queryRaw: jest.Mock;
   let executeRaw: jest.Mock;
   let finalize: jest.Mock<ReturnType<Finalizer>, Parameters<Finalizer>>;
   let scheduler: DeadlineScheduler;
   let logError: jest.SpyInstance;
+  /** What the database says is in progress; by default it agrees with the scheduler. */
+  let dbOpen: (() => number) | undefined;
+  /** The deadline queries (overdue attempts), without the open-attempt counts. */
+  const overdueQueries = () => (queryRaw.mock.calls as RawCall[]).filter((call) => !isCount(call));
 
   beforeEach(() => {
     jest.useFakeTimers();
     logError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    queryRaw = jest.fn().mockResolvedValue([]);
+    dbOpen = undefined;
+    queryRaw = jest.fn((...call: RawCall) =>
+      Promise.resolve(
+        isCount(call) ? [{ count: BigInt(dbOpen ? dbOpen() : scheduler.openAttempts) }] : [],
+      ),
+    );
     executeRaw = jest.fn().mockResolvedValue(1);
     finalize = jest.fn().mockResolvedValue(undefined);
     const prisma = { $queryRaw: queryRaw, $executeRaw: executeRaw } as unknown as PrismaService;
@@ -127,13 +139,13 @@ describe('DeadlineScheduler', () => {
     it('runs only while an attempt is open, and stops when none is', async () => {
       expect(scheduler.isSweeping()).toBe(false);
       await jest.advanceTimersByTimeAsync(SWEEP_MS * 3);
-      expect(queryRaw).not.toHaveBeenCalled();
+      expect(overdueQueries()).toHaveLength(0);
 
       scheduler.attemptOpened();
       scheduler.attemptOpened();
       expect(scheduler.isSweeping()).toBe(true);
       await jest.advanceTimersByTimeAsync(SWEEP_MS);
-      expect(queryRaw).toHaveBeenCalledTimes(1);
+      expect(overdueQueries()).toHaveLength(1);
 
       scheduler.attemptClosed();
       expect(scheduler.isSweeping()).toBe(true);
@@ -142,7 +154,7 @@ describe('DeadlineScheduler', () => {
       expect(scheduler.openAttempts).toBe(0);
       await jest.advanceTimersByTimeAsync(SWEEP_MS * 3);
 
-      expect(queryRaw).toHaveBeenCalledTimes(1);
+      expect(overdueQueries()).toHaveLength(1);
     });
 
     it('never counts below zero', () => {
@@ -150,6 +162,42 @@ describe('DeadlineScheduler', () => {
       scheduler.attemptOpened();
 
       expect(scheduler.openAttempts).toBe(1);
+      expect(scheduler.isSweeping()).toBe(true);
+    });
+
+    it('counts an attempt opened before boot recovery once, so it can stop again', async () => {
+      scheduler.attemptOpened();
+      dbOpen = () => 1; // The database already holds the attempt this process opened.
+
+      scheduler.onApplicationBootstrap();
+      await scheduler.whenRecovered();
+
+      expect(scheduler.openAttempts).toBe(1);
+      expect(scheduler.isSweeping()).toBe(true);
+      scheduler.attemptClosed();
+      expect(scheduler.isSweeping()).toBe(false);
+    });
+
+    it('re-syncs the count from the database after a sweep that finds nothing, and stops at 0', async () => {
+      scheduler.attemptOpened();
+      scheduler.attemptOpened();
+      dbOpen = () => 0; // Both ended where this process could not see it.
+
+      await jest.advanceTimersByTimeAsync(SWEEP_MS);
+
+      expect(scheduler.openAttempts).toBe(0);
+      expect(scheduler.isSweeping()).toBe(false);
+      await jest.advanceTimersByTimeAsync(SWEEP_MS * 3);
+      expect(overdueQueries()).toHaveLength(1);
+    });
+
+    it('keeps sweeping when the database still has attempts open', async () => {
+      scheduler.attemptOpened();
+      dbOpen = () => 3;
+
+      await jest.advanceTimersByTimeAsync(SWEEP_MS);
+
+      expect(scheduler.openAttempts).toBe(3);
       expect(scheduler.isSweeping()).toBe(true);
     });
 
@@ -174,7 +222,7 @@ describe('DeadlineScheduler', () => {
       expect(finalize.mock.calls.map(([id]) => id)).toEqual(['a', 'b']);
       await jest.advanceTimersByTimeAsync(SWEEP_MS);
 
-      expect(queryRaw).toHaveBeenCalledTimes(2);
+      expect(overdueQueries()).toHaveLength(2);
       expect(scheduler.isSweeping()).toBe(true);
     });
 
@@ -184,7 +232,7 @@ describe('DeadlineScheduler', () => {
 
       await jest.advanceTimersByTimeAsync(SWEEP_MS * 2);
 
-      expect(queryRaw).toHaveBeenCalledTimes(2);
+      expect(overdueQueries()).toHaveLength(2);
     });
 
     it('stops on stop', async () => {

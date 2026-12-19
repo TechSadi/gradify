@@ -114,7 +114,7 @@ the database: run `pnpm db:up` and `pnpm db:migrate` first. Before the tests it 
 one at a time, because the dev servers, Docker and two browsers share one machine. On a machine with
 room to spare, try more workers with `E2E_WORKERS=2 pnpm e2e`. `pnpm e2e:mobile` runs only the 390 px
 WebKit project, which is quicker while you work on a screen. The full student run (`student-flow.spec.ts`, WebKit only) waits for a real
-1-minute timer to reach zero, so it takes a little over a minute on its own. `a11y.spec.ts` runs axe-core
+2-minute timer to reach zero, so it takes a few minutes on its own. `a11y.spec.ts` runs axe-core
 (WCAG 2.2 A/AA rules) on every student page.
 
 ## Commands

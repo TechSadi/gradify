@@ -17,7 +17,7 @@ import { BLANK, buildAndPublishScheduledExam, EXAM, join, MCQ } from './student'
 // Step 2.10: Phase 2 end to end (docs/ARCHITECTURE.md, Testing - End-to-end). A teacher signs
 // up and publishes a scheduled exam; a student on a 390 px phone takes it, loses the network,
 // refreshes, and the server submits it when the timer reaches zero. No clock tricks: the test
-// waits out the one-minute limit. Copy from apps/web/src/features/exam/messages.ts.
+// waits out the two-minute limit. Copy from apps/web/src/features/exam/messages.ts.
 
 const TEACHER = 'Aminata Faye';
 const STUDENT = 'Ibrahima Kane';
@@ -99,8 +99,8 @@ test('a teacher signs up and publishes; a student answers, goes offline, refresh
   browser,
 }, testInfo) => {
   test.skip(!isPhoneProject(testInfo), 'WebKit 390 px only');
-  // Sign-up, building, publishing, then a one-minute exam waited out in real time.
-  test.setTimeout(300_000);
+  // Sign-up, building, publishing, then a two-minute exam waited out in real time.
+  test.setTimeout(360_000);
 
   // The teacher signs up through the form and verifies with the code from Mailpit.
   const teacherContext = await browser.newContext({ baseURL: WEB_URL });
@@ -123,8 +123,9 @@ test('a teacher signs up and publishes; a student answers, goes offline, refresh
   await teacher.getByRole('link', { name: 'Create my first exam' }).click();
   await expect(teacher).toHaveURL('/exams/new');
 
-  // Three questions, a one-minute limit (the shortest the builder allows), Scheduled.
-  const code = await buildAndPublishScheduledExam(teacher, 1);
+  // Three questions, a two-minute limit, Scheduled. Two, not the one-minute minimum, so the
+  // reconnect below (up to ~15 s of backoff, plus connecting) can't run into zero.
+  const code = await buildAndPublishScheduledExam(teacher, 2);
   await teacherContext.close();
 
   // The student, on the 390 px phone, in a browser of their own.
@@ -134,9 +135,9 @@ test('a teacher signs up and publishes; a student answers, goes offline, refresh
   resetJoinLimit();
   await join(page, code, STUDENT);
   await expect(stemHeading(page)).toHaveText(EXAM);
-  await expect(page.getByText(/^Time limit: 1 min · closes (at|on) /)).toBeVisible();
+  await expect(page.getByText(/^Time limit: 2 min · closes (at|on) /)).toBeVisible();
   await button(page, 'Start exam').click();
-  await expect(timer(page)).toHaveText(/^(1:00|0:[0-5]\d)$/);
+  await expect(timer(page)).toHaveText(/^(2:00|1:[0-5]\d)$/);
   await expect(saveStatus(page)).toHaveText('Saved');
 
   // Two answers reach the server.
@@ -159,7 +160,8 @@ test('a teacher signs up and publishes; a student answers, goes offline, refresh
 
   // Back online, the waiting answer goes to the server.
   await network.goOnline();
-  await expect(saveStatus(page)).toHaveText('Saved', { timeout: 15_000 });
+  // Socket.IO's backoff is up to 10 s (lib/socket.ts, ARCHITECTURE.md) with ±50 % jitter.
+  await expect(saveStatus(page)).toHaveText('Saved', { timeout: 30_000 });
 
   // A refresh keeps all three answers and the running timer.
   await page.reload();
@@ -170,7 +172,7 @@ test('a teacher signs up and publishes; a student answers, goes offline, refresh
   await expectAnswered(page);
   const before = await timer(page).innerText();
   expect(before, 'the timer carries on after a refresh, it does not restart').toMatch(
-    /^0:[0-5]\d$/,
+    /^(1:[0-5]\d|0:[0-5]\d)$/,
   );
   await expect(timer(page)).not.toHaveText(before);
   await button(page, 'Question 1, answered').click();
@@ -180,8 +182,8 @@ test('a teacher signs up and publishes; a student answers, goes offline, refresh
   await expectNoSidewaysScroll(page);
 
   // Zero: the exam is submitted without the student, who sees the score and nothing else.
-  // Up to a minute left, plus the server's grace if the tab's own submit doesn't get there.
-  await expect(page).toHaveURL(new RegExp(`/exam/${code}/done$`), { timeout: 90_000 });
+  // Up to two minutes left, plus the server's grace if the tab's own submit doesn't get there.
+  await expect(page).toHaveURL(new RegExp(`/exam/${code}/done$`), { timeout: 150_000 });
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Time’s up');
   await expect(
     page.getByText('Your answers were submitted automatically when the timer reached zero.'),

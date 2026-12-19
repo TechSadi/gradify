@@ -9,6 +9,7 @@ import {
 } from '@gradify/shared';
 import jwt from 'jsonwebtoken';
 import type { Prisma } from '../../src/generated/prisma/client';
+import { AttemptsService } from '../../src/modules/attempts/attempts.service';
 import { TokensService } from '../../src/modules/auth/tokens';
 import { createTestApp, type TestApp } from '../support/app';
 import { createTestDatabase, type TestDatabase } from '../support/database';
@@ -423,6 +424,38 @@ describe('realtime (Socket.IO)', () => {
       );
 
       expect(ack).toEqual(refused('ATTEMPT_SUBMITTED'));
+    });
+
+    it('says ATTEMPT_SUBMITTED, not stale, when a finalize lands between the checks and the write', async () => {
+      const { token, attemptId, mcq } = await started();
+      const socket = await connectSocket(url, token);
+      await emitAck(socket, 'answer:save', save(attemptId, mcq.id, { optionId: 'o3' }, 5));
+      const service = t.app.get(AttemptsService) as unknown as {
+        upsertAnswer: (...args: unknown[]) => Promise<unknown>;
+      };
+      const original = service.upsertAnswer.bind(service);
+      const upsert = jest
+        .spyOn(service, 'upsertAnswer')
+        .mockImplementationOnce(async (...args: unknown[]) => {
+          await db.prisma.attempt.update({
+            where: { id: attemptId },
+            data: { status: 'submitted', submittedAt: new Date(), submitReason: 'time_up' },
+          });
+          return original(...args);
+        });
+
+      try {
+        const ack = await emitAck(
+          socket,
+          'answer:save',
+          save(attemptId, mcq.id, { optionId: 'o1' }, 3),
+        );
+
+        expect(upsert).toHaveBeenCalledTimes(1);
+        expect(ack).toEqual(refused('ATTEMPT_SUBMITTED'));
+      } finally {
+        upsert.mockRestore();
+      }
     });
 
     it('refuses a save while the session is paused', async () => {

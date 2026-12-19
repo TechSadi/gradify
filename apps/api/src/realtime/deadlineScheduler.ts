@@ -158,10 +158,13 @@ export class DeadlineScheduler
     this.sweeping ??= this.track(
       (async () => {
         try {
-          for (const id of await this.overdueAttemptIds()) {
+          const overdue = await this.overdueAttemptIds();
+          for (const id of overdue) {
             if (this.stopped) break;
             await this.finalizeSafely(id, 'time_up');
           }
+          // Nothing due: take the database's count, so a missed close can't keep it polling.
+          if (overdue.length === 0 && !this.stopped) this.syncOpen(await this.countOpen());
         } catch (error) {
           this.logger.error({ err: error }, 'The deadline sweep failed');
         } finally {
@@ -189,10 +192,8 @@ export class DeadlineScheduler
 
   private async recover(): Promise<void> {
     try {
-      const [counted] = await this.prisma.$queryRaw<{ count: bigint }[]>`
-        SELECT count(*) AS count FROM attempts
-        WHERE status = 'in_progress' AND deadline_at IS NOT NULL`;
-      this.open += Number(counted?.count ?? 0);
+      // The count already holds any attempt this process opened since boot: set, never add.
+      this.syncOpen(await this.countOpen());
 
       const overdue = await this.overdueAttemptIds();
       for (const id of overdue) {
@@ -220,6 +221,19 @@ export class DeadlineScheduler
     } catch (error) {
       this.logger.error({ err: error }, 'Boot recovery failed');
     }
+  }
+
+  /** Attempts in progress with a deadline, across every process. */
+  private async countOpen(): Promise<number> {
+    const [counted] = await this.prisma.$queryRaw<{ count: bigint }[]>`
+      SELECT count(*) AS count FROM attempts
+      WHERE status = 'in_progress' AND deadline_at IS NOT NULL`;
+    return Number(counted?.count ?? 0);
+  }
+
+  private syncOpen(count: number): void {
+    this.open = count;
+    if (this.open === 0) this.stopSweeper();
   }
 
   /** In progress, past deadline + grace, and not in a paused session (its clock stands still). */

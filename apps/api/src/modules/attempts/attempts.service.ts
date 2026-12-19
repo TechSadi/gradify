@@ -515,15 +515,25 @@ export class AttemptsService implements OnModuleInit {
     return rows[0];
   }
 
-  /** Nothing was written: a newer save exists (stale, not an error), or the attempt just ended. */
+  /**
+   * Nothing was written: a newer save exists (stale, not an error), or the attempt ended since the
+   * checks. A finalize that landed in between wins over stale (docs/SOCKET-EVENTS.md).
+   */
   private async staleOrSubmitted(payload: SavePayload): Promise<ClientEventAckData['answer:save']> {
-    const stored = await this.prisma.answer.findUnique({
-      where: {
-        attemptId_questionId: { attemptId: payload.attemptId, questionId: payload.questionId },
+    const attempt = await this.prisma.attempt.findUnique({
+      where: { id: payload.attemptId },
+      select: {
+        status: true,
+        answers: {
+          where: { questionId: payload.questionId },
+          select: { savedAt: true, clientSeq: true },
+        },
       },
-      select: { savedAt: true, clientSeq: true },
     });
-    if (!stored || stored.clientSeq < payload.clientSeq) throw new AppError('ATTEMPT_SUBMITTED');
+    const [stored] = attempt?.answers ?? [];
+    if (attempt?.status !== 'in_progress' || !stored || stored.clientSeq < payload.clientSeq) {
+      throw new AppError('ATTEMPT_SUBMITTED');
+    }
     return { savedAt: stored.savedAt.getTime(), clientSeq: stored.clientSeq, stale: true };
   }
 

@@ -28,6 +28,8 @@ import {
 const HOUR_MS = 3_600_000;
 const MAX_USER_AGENT_LENGTH = 120;
 const PARTICIPANT_TOKEN = /^[A-Za-z0-9_-]{43}$/;
+/** Sessions with one code that lookup checks the cookie against: one open, a few just ended. */
+const MAX_CANDIDATE_SESSIONS = 10;
 
 // Settings are written by PublishService; anything unreadable counts as the default (allowed).
 const lateJoinSchema = z.object({ allowLateJoin: z.boolean().catch(true) }).catch({
@@ -74,19 +76,18 @@ export class StudentService {
 
   /**
    * The "Exam found" step: refuses with the error the join would give, before a name. A browser
-   * that already joined (its cookie holds a participant's token) gets past Closed and Full; a
-   * student moving to a new device has no cookie yet and is let in by join.
+   * that already joined (its cookie holds a participant's token) gets its session while that
+   * token works, past Closed and Full and until 24 h after it ended, so the score screen opens in
+   * a new tab; a student moving to a new device has no cookie yet and is let in by join.
    */
   lookup(code: string, client: Pick<JoinClient, 'participantToken'>): Promise<StudentSessionInfo> {
     return withMinDuration(this.minResponseMs, async () => {
       const now = Date.now();
+      const mine = await this.joinedSession(code, client, now);
+      if (mine) return toStudentSessionInfo(mine, now);
       const { session, closedToNewcomers } = await this.findJoinable(code, now);
-      if (closedToNewcomers || (await this.isFull(this.prisma, session))) {
-        if (!(await this.hasJoined(session.id, client.participantToken(session.id)))) {
-          if (closedToNewcomers) throw new AppError('EXAM_CLOSED');
-          throw sessionFull(session);
-        }
-      }
+      if (closedToNewcomers) throw new AppError('EXAM_CLOSED');
+      if (await this.isFull(this.prisma, session)) throw sessionFull(session);
       return toStudentSessionInfo(session, now);
     });
   }
@@ -235,6 +236,35 @@ export class StudentService {
   private async isFull(db: Tx, session: StudentSessionRow): Promise<boolean> {
     const count = await db.participant.count({ where: { sessionId: session.id } });
     return count >= session.maxStudents;
+  }
+
+  /**
+   * The session with this code that this browser joined, while its participant token still
+   * works. Codes are reused once a session ends, so the ones that ended within the 24 h grace
+   * count too; newest first.
+   */
+  private async joinedSession(
+    code: string,
+    client: Pick<JoinClient, 'participantToken'>,
+    now: number,
+  ): Promise<StudentSessionRow | null> {
+    const candidates = await this.prisma.examSession.findMany({
+      where: {
+        joinCode: code,
+        OR: [
+          { state: { not: 'ended' } },
+          { endedAt: { gte: new Date(now - PARTICIPANT_COOKIE_GRACE_HOURS * HOUR_MS) } },
+        ],
+      },
+      orderBy: { createdAt: 'desc' },
+      take: MAX_CANDIDATE_SESSIONS,
+      select: STUDENT_SESSION_SELECT,
+    });
+    for (const session of candidates) {
+      if (accessExpired(session, now)) continue;
+      if (await this.hasJoined(session.id, client.participantToken(session.id))) return session;
+    }
+    return null;
   }
 
   /** Whether this browser's participant cookie belongs to someone in the session. */

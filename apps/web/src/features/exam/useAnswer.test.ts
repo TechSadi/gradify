@@ -275,6 +275,100 @@ describe('useAnswer', () => {
     expect(sessionStorage.getItem(`gr_pa_${ATTEMPT_ID}`)).toContain('o2');
   });
 
+  it('re-sends with a clientSeq above the stored one when another tab saved a newer one', async () => {
+    const { result, saves } = await mountWatched({
+      [Q1]: { response: { optionId: 'o1' }, clientSeq: 11 },
+    });
+    act(() => result.current.save(Q1, { optionId: 'o3' }));
+    await wait(AUTOSAVE_DEBOUNCE_MS);
+    expect(saves()[0]?.payload.clientSeq).toBe(12);
+
+    // Another tab stored seq 50 for this question: the server kept its answer.
+    saves()[0]?.resolve(saveAck(50, true));
+    await settle();
+    expect(result.current.status).toBe('saving');
+    expect(result.current.answers[Q1]).toEqual({ optionId: 'o3' });
+    expect(sessionStorage.getItem(`gr_pa_${ATTEMPT_ID}`)).toContain('o3');
+
+    await wait(0);
+    expect(saves()).toHaveLength(2);
+    expect(saves()[1]?.payload).toMatchObject({
+      questionId: Q1,
+      response: { optionId: 'o3' },
+      clientSeq: 51,
+    });
+    expect(sessionStorage.getItem(`gr_cs_${ATTEMPT_ID}`)).toBe('51');
+    expect(result.current.status).toBe('saving');
+
+    saves()[1]?.resolve(saveAck(51));
+    await settle();
+    await wait(1_000);
+    expect(result.current.status).toBe('saved');
+    expect(saves()).toHaveLength(2);
+    expect(sessionStorage.getItem(`gr_pa_${ATTEMPT_ID}`)).toBe('{}');
+  });
+
+  it('drops a stale replay the server already has (same seq)', async () => {
+    const { result, saves, socket, fire, sent } = await mountWatched();
+    act(() => result.current.save(Q1, { optionId: 'o1' }));
+    await wait(AUTOSAVE_DEBOUNCE_MS);
+    // The save reached the server but its ack was lost.
+    saves()[0]?.reject(new AckTimeoutError('answer:save'));
+    await settle();
+
+    socket.connected = false;
+    fire('disconnect');
+    socket.connected = true;
+    fire('connect');
+    sent.at(-1)?.resolve(watchAck());
+    await settle();
+    await wait(100);
+    expect(saves()).toHaveLength(2);
+    saves()[1]?.resolve(saveAck(1, true));
+    await settle();
+    await wait(1_000);
+
+    expect(result.current.status).toBe('saved');
+    expect(saves()).toHaveLength(2);
+    expect(sessionStorage.getItem(`gr_pa_${ATTEMPT_ID}`)).toBe('{}');
+  });
+
+  it('the next edit after a stale ack uses a clientSeq above the server one', async () => {
+    const { result, saves } = await mountWatched();
+    act(() => result.current.save(Q1, { optionId: 'o1' }));
+    await wait(AUTOSAVE_DEBOUNCE_MS);
+    saves()[0]?.resolve(saveAck(50, true));
+    await settle();
+    await wait(0);
+    saves()[1]?.resolve(saveAck(51));
+    await settle();
+
+    act(() => result.current.save(Q2, { value: true }));
+    await wait(AUTOSAVE_DEBOUNCE_MS);
+    expect(saves()[2]?.payload).toMatchObject({ questionId: Q2, clientSeq: 52 });
+  });
+
+  it('raises the tab counter to the clientSeq of any ok ack', async () => {
+    const { result, saves } = await mountWatched();
+    act(() => result.current.save(Q1, { optionId: 'o1' }));
+    await wait(AUTOSAVE_DEBOUNCE_MS);
+    act(() => result.current.save(Q1, { optionId: 'o2' }));
+    // The older save comes back stale against seq 30, while the newer one (seq 2) still waits.
+    saves()[0]?.resolve(saveAck(30, true));
+    await settle();
+    await wait(0);
+    expect(saves()[1]?.payload).toMatchObject({
+      questionId: Q1,
+      response: { optionId: 'o2' },
+      clientSeq: 31,
+    });
+    saves()[1]?.resolve(saveAck(31));
+    await settle();
+    await wait(1_000);
+    expect(saves()).toHaveLength(2);
+    expect(result.current.status).toBe('saved');
+  });
+
   it.each(['DEADLINE_PASSED', 'ATTEMPT_SUBMITTED', 'SESSION_PAUSED'])(
     'locks the answers and shows an error toast on %s',
     async (code) => {
