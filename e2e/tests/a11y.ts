@@ -13,6 +13,15 @@ interface A11yOptions {
 
 /** The page has no axe violations of WCAG 2.2 A or AA. */
 export async function expectNoA11yViolations(page: Page, { label, include }: A11yOptions = {}) {
+  // Let open/close animations end first: mid-fade, colours are blended with what is behind
+  // them and axe measures contrast that no one sees once the screen settles (e.g. a dialog's
+  // 200 ms fade-in). Endless animations (spinners, skeleton pulse) are left out of the wait.
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+      .every((animation) => animation.playState !== 'running'),
+  );
   let builder = new AxeBuilder({ page }).withTags(WCAG_TAGS);
   if (include) builder = builder.include(include);
   const { violations } = await builder.analyze();
