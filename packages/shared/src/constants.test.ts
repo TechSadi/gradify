@@ -24,8 +24,16 @@ describe('constants', () => {
       MIN_QUESTION_POINTS: 1,
       MAX_QUESTION_POINTS: 100,
       MAX_BLANK_ANSWER_LENGTH: 500,
+      ONE_MINUTE_WARNING_MS: 60_000,
+      TIMER_ANNOUNCE_AT_SEC: [300, 60, 0],
       MIN_TIME_LIMIT_SEC: 60,
       MAX_TIME_LIMIT_SEC: 28_800,
+      MAX_EXAM_TITLE_LENGTH: 150,
+      MAX_COURSE_LENGTH: 100,
+      MAX_INSTRUCTIONS_LENGTH: 2_000,
+      MAX_STEM_LENGTH: 2_000,
+      MAX_OPTION_LENGTH: 500,
+      MAX_EXPLANATION_LENGTH: 2_000,
       AUTOSAVE_DEBOUNCE_MS: 400,
       GRACE_SEC: 5,
       MAX_GRACE_SEC: 30,
@@ -45,6 +53,10 @@ describe('constants', () => {
       GOOGLE_LINK_PARAM: 'google',
       GOOGLE_LINK_RESULTS: ['linked', 'taken', 'error'],
       SESSION_REFRESH_TTL_HOURS: 12,
+      STUDENT_TOKEN_TYPE: 'student',
+      PARTICIPANT_COOKIE_PREFIX: 'gr_pt_',
+      PARTICIPANT_COOKIE_GRACE_HOURS: 24,
+      LIVE_PARTICIPANT_COOKIE_HOURS: 48,
     });
   });
 
@@ -61,6 +73,15 @@ describe('constants', () => {
     expect(constants.FORGOT_PASSWORD_RATE_LIMIT).toEqual({ max: 5, windowMs: 3_600_000 });
     expect(constants.FORGOT_PASSWORD_EMAIL_RATE_LIMIT).toEqual({ max: 3, windowMs: 3_600_000 });
     expect(constants.DELETE_ACCOUNT_RATE_LIMIT).toEqual({ max: 5, windowMs: 900_000 });
+    expect(constants.JOIN_RATE_LIMITS).toEqual([
+      { max: 10, windowMs: 60_000 },
+      { max: 50, windowMs: 3_600_000 },
+    ]);
+    expect(constants.JOIN_ANOMALY).toEqual({
+      maxWrongCodes: 200,
+      windowMs: 60_000,
+      flagMs: 900_000,
+    });
   });
 
   it('match the rate limit table in SOCKET-EVENTS.md', () => {
@@ -71,6 +92,14 @@ describe('constants', () => {
     expect(constants.LIVE_WATCH_RATE_LIMIT).toEqual({ max: 20, windowMs: 10_000 });
     expect(constants.SESSION_COMMAND_RATE_LIMIT).toEqual({ max: 10, windowMs: 10_000 });
     expect(constants.REJOIN_RATE_LIMIT).toEqual({ max: 10, windowMs: 60_000 });
+  });
+
+  it('match the submit limits and the deadline scheduler', () => {
+    expect(constants.SUBMIT_RATE_LIMIT).toEqual({ max: 10, windowMs: 60_000 });
+    expect(constants.RESULT_RATE_LIMIT).toEqual({ max: 30, windowMs: 60_000 });
+    expect(constants.SWEEP_INTERVAL_MS).toBe(15_000);
+    // The longest delay setTimeout takes; longer ones fire at once.
+    expect(constants.MAX_TIMEOUT_MS).toBe(2_147_483_647);
   });
 
   it('lets Sentry collect no request, user or variable data', () => {

@@ -20,6 +20,8 @@ export default {
       ring: 'var(--ring)',
       track: 'var(--track)',
       segment: { active: 'var(--segment-active)' },
+      // Nested: `text-option` is a font size.
+      option: { ground: 'var(--option-ground)' },
       navbar: {
         DEFAULT: 'var(--navbar)',
         foreground: 'var(--navbar-foreground)',
@@ -44,6 +46,7 @@ export default {
         DEFAULT: 'var(--success)',
         soft: 'var(--success-soft)',
         text: 'var(--success-text)',
+        border: 'var(--success-border)',
       },
       warning: {
         DEFAULT: 'var(--warning)',

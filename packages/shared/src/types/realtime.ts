@@ -55,6 +55,27 @@ export interface LiveSession {
   settings: SessionSettings;
 }
 
+/**
+ * The session as a student sees it (studentSessionInfoSchema in schemas/student.ts). Sent by
+ * REST (lookup and join), so unlike the socket entities its times are ISO strings.
+ */
+export interface StudentSessionInfo {
+  sessionId: string;
+  joinCode: string;
+  mode: SessionMode;
+  state: SessionState;
+  examTitle: string;
+  teacherName: string;
+  questionCount: number;
+  timeLimitSec: number;
+  opensAt: string | null;
+  closesAt: string | null;
+  /** The teacher's instructions, read before Start. Null when there are none. */
+  instructions: string | null;
+  /** The session's monitoring level, so the notice can show before Start. */
+  monitoring: MonitoringLevel;
+}
+
 export interface SessionCounts {
   joined: number;
   waiting: number;

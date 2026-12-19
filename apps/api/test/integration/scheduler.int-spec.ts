@@ -1,0 +1,344 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import { ERROR_MESSAGES, GRACE_SEC, studentAttemptSchema } from '@gradify/shared';
+import type { Prisma } from '../../src/generated/prisma/client';
+import { TokensService } from '../../src/modules/auth/tokens';
+import { DeadlineScheduler, SCHEDULER_OPTIONS } from '../../src/realtime/deadlineScheduler';
+import { createTestApp, type TestApp } from '../support/app';
+import { createTestDatabase, type TestDatabase } from '../support/database';
+import {
+  createAttempt,
+  createExamSession,
+  createParticipant,
+  DEFAULT_SESSION_SETTINGS,
+} from '../support/factories';
+import { closeSockets, connectSocket, emitAck, listenTestApp } from '../support/socket';
+
+const HOUR_MS = 3_600_000;
+const NO_GRACE = { ...DEFAULT_SESSION_SETTINGS, graceSec: 0 };
+
+/** Waits until `check` returns something truthy, or fails after `timeoutMs`. */
+async function eventually<T>(check: () => Promise<T>, timeoutMs = 5_000): Promise<NonNullable<T>> {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value) return value as NonNullable<T>;
+    if (Date.now() > until) throw new Error('Timed out waiting');
+    await sleep(50);
+  }
+}
+
+const submittedAttempt = (db: TestDatabase, id: string) => () =>
+  db.prisma.attempt.findFirst({ where: { id, status: 'submitted' } });
+
+/** A student who joined a scheduled, open session, and their token. */
+async function joined(
+  t: TestApp,
+  db: TestDatabase,
+  data: Partial<Prisma.ExamSessionUncheckedCreateInput> = {},
+) {
+  const exam = await createExamSession(db.prisma, data);
+  const participant = await createParticipant(db.prisma, exam.session.id);
+  const token = t.app.get(TokensService).signStudent({
+    participantId: participant.id,
+    sessionId: exam.session.id,
+    tokenHash: participant.tokenHash,
+  });
+  return { ...exam, participant, token };
+}
+
+async function startAttempt(t: TestApp, token: string): Promise<string> {
+  const res = await t
+    .http()
+    .post('/api/student/attempt/start')
+    .set('Authorization', `Bearer ${token}`)
+    .expect(201);
+  return studentAttemptSchema.parse(res.body).attempt.id;
+}
+
+/** An attempt that started 30 min ago and whose deadline passed `agoMs` ago, written directly. */
+async function overdueAttempt(
+  db: TestDatabase,
+  session: { id: string; versionId: string },
+  agoMs = 60_000,
+) {
+  const now = Date.now();
+  return createAttempt(db.prisma, session, {
+    startedAt: new Date(now - 1_800_000),
+    deadlineAt: new Date(now - agoMs),
+    maxScore: 5,
+  });
+}
+
+describe('deadline scheduler: timers and lazy enforcement', () => {
+  let db: TestDatabase;
+  let t: TestApp;
+  let url: string;
+  let scheduler: DeadlineScheduler;
+
+  beforeAll(async () => {
+    db = await createTestDatabase();
+    // The sweeper never runs during these tests, so only timers and requests submit.
+    t = await createTestApp(db, {
+      overrides: [{ provide: SCHEDULER_OPTIONS, useValue: { sweepIntervalMs: HOUR_MS } }],
+    });
+    url = await listenTestApp(t);
+    scheduler = t.app.get(DeadlineScheduler);
+    await scheduler.whenRecovered();
+  });
+  afterEach(() => closeSockets());
+  afterAll(async () => {
+    closeSockets();
+    await t.close();
+    await db.close();
+  });
+
+  it('submits a closed tab when its time is up, with no call from the browser', async () => {
+    // The window closes in 1.5 s, so the deadline Start gives is then too.
+    const s = await joined(t, db, {
+      closesAt: new Date(Date.now() + 1_500),
+      settings: NO_GRACE,
+    });
+    const socket = await connectSocket(url, s.token);
+    const attemptId = await startAttempt(t, s.token);
+    await db.prisma.answer.create({
+      data: {
+        attemptId,
+        questionId: s.snapshot.questions[0]?.id ?? '',
+        response: { optionId: 'o2' },
+        clientSeq: 1,
+      },
+    });
+    socket.close();
+
+    const stored = await eventually(submittedAttempt(db, attemptId));
+
+    expect(stored).toMatchObject({ submitReason: 'time_up' });
+    expect(Number(stored.score)).toBe(2);
+    expect(stored.submittedAt?.getTime()).toBeGreaterThanOrEqual(stored.deadlineAt?.getTime() ?? 0);
+    const audit = await db.prisma.auditLog.findFirst({
+      where: { action: 'attempt.submitted', targetId: attemptId },
+    });
+    expect(audit).toMatchObject({ actorType: 'system', actorId: null });
+  });
+
+  it('does not submit before deadline + grace', async () => {
+    const s = await joined(t, db);
+    const attemptId = await startAttempt(t, s.token);
+    // Inside the grace: the timer fires, sees the time isn't up and leaves the attempt open.
+    const deadlineAt = Date.now() - (GRACE_SEC * 1000) / 2;
+    await db.prisma.attempt.update({
+      where: { id: attemptId },
+      data: { deadlineAt: new Date(deadlineAt) },
+    });
+    scheduler.armAttempt(attemptId, deadlineAt);
+
+    await sleep(300);
+
+    const stored = await db.prisma.attempt.findUniqueOrThrow({ where: { id: attemptId } });
+    expect(stored.status).toBe('in_progress');
+  });
+
+  it('submits on GET /api/student/attempt once the deadline has passed', async () => {
+    const s = await joined(t, db);
+    const attemptId = await startAttempt(t, s.token);
+    await db.prisma.attempt.update({
+      where: { id: attemptId },
+      data: { deadlineAt: new Date(Date.now() - GRACE_SEC * 1000 - 1_000) },
+    });
+
+    const res = await t
+      .http()
+      .get('/api/student/attempt')
+      .set('Authorization', `Bearer ${s.token}`)
+      .expect(200);
+
+    expect(studentAttemptSchema.parse(res.body).attempt.status).toBe('submitted');
+    expect(await db.prisma.attempt.findUniqueOrThrow({ where: { id: attemptId } })).toMatchObject({
+      status: 'submitted',
+      submitReason: 'time_up',
+    });
+  });
+
+  it('submits on attempt:watch once the deadline has passed', async () => {
+    const s = await joined(t, db);
+    const attemptId = await startAttempt(t, s.token);
+    await db.prisma.attempt.update({
+      where: { id: attemptId },
+      data: { deadlineAt: new Date(Date.now() - GRACE_SEC * 1000 - 1_000) },
+    });
+
+    const ack = await emitAck(await connectSocket(url, s.token), 'attempt:watch', { attemptId });
+
+    expect(ack.ok && ack.data.status).toBe('submitted');
+    expect(await db.prisma.attempt.findUniqueOrThrow({ where: { id: attemptId } })).toMatchObject({
+      status: 'submitted',
+      submitReason: 'time_up',
+    });
+  });
+
+  it('submits on a late answer:save, which is still refused', async () => {
+    const s = await joined(t, db);
+    const attemptId = await startAttempt(t, s.token);
+    await db.prisma.attempt.update({
+      where: { id: attemptId },
+      data: { deadlineAt: new Date(Date.now() - GRACE_SEC * 1000 - 1_000) },
+    });
+
+    const ack = await emitAck(await connectSocket(url, s.token), 'answer:save', {
+      attemptId,
+      questionId: s.snapshot.questions[0]?.id,
+      response: { optionId: 'o2' },
+      clientSeq: 1,
+      timeSpentMs: 0,
+    });
+
+    expect(ack).toEqual({
+      ok: false,
+      error: { code: 'DEADLINE_PASSED', message: ERROR_MESSAGES.DEADLINE_PASSED },
+    });
+    expect(await db.prisma.attempt.findUniqueOrThrow({ where: { id: attemptId } })).toMatchObject({
+      status: 'submitted',
+      submitReason: 'time_up',
+    });
+    expect(await db.prisma.answer.count({ where: { attemptId } })).toBe(0);
+  });
+
+  it('submits on GET /api/student/attempt/result once the deadline has passed', async () => {
+    const s = await joined(t, db);
+    const attemptId = await startAttempt(t, s.token);
+    await db.prisma.attempt.update({
+      where: { id: attemptId },
+      data: { deadlineAt: new Date(Date.now() - GRACE_SEC * 1000 - 1_000) },
+    });
+
+    const res = await t
+      .http()
+      .get('/api/student/attempt/result')
+      .set('Authorization', `Bearer ${s.token}`)
+      .expect(200);
+
+    expect(res.body).toEqual({ attemptId, reason: 'time_up', score: 0, maxScore: 5, percent: 0 });
+  });
+
+  it('leaves an attempt of a paused session alone', async () => {
+    const s = await joined(t, db, { pausedAt: new Date() });
+    const attempt = await overdueAttempt(db, s.session);
+
+    await scheduler.sweep();
+
+    const stored = await db.prisma.attempt.findUniqueOrThrow({ where: { id: attempt.id } });
+    expect(stored.status).toBe('in_progress');
+  });
+
+  it('ends a scheduled session with window_closed when its window closes', async () => {
+    const closesAt = new Date(Date.now() + 300);
+    const { session } = await joined(t, db, { closesAt });
+
+    scheduler.armWindowClose(session.id, closesAt.getTime());
+
+    const ended = await eventually(() =>
+      db.prisma.examSession.findFirst({ where: { id: session.id, state: 'ended' } }),
+    );
+    expect(ended).toMatchObject({ endedReason: 'window_closed', endedAt: closesAt });
+  });
+});
+
+describe('deadline scheduler: sweeper', () => {
+  let db: TestDatabase;
+  let t: TestApp;
+  let scheduler: DeadlineScheduler;
+
+  beforeAll(async () => {
+    db = await createTestDatabase();
+    t = await createTestApp(db, {
+      overrides: [{ provide: SCHEDULER_OPTIONS, useValue: { sweepIntervalMs: 50 } }],
+    });
+    scheduler = t.app.get(DeadlineScheduler);
+    await scheduler.whenRecovered();
+  });
+  afterAll(async () => {
+    await t.close();
+    await db.close();
+  });
+
+  it('submits an overdue attempt that has no timer, then stops when nothing is open', async () => {
+    expect(scheduler.isSweeping()).toBe(false);
+    const { session } = await createExamSession(db.prisma);
+    const attempt = await overdueAttempt(db, session);
+
+    scheduler.attemptOpened();
+    expect(scheduler.isSweeping()).toBe(true);
+    const stored = await eventually(submittedAttempt(db, attempt.id));
+
+    expect(stored.submitReason).toBe('time_up');
+    await eventually(async () => !scheduler.isSweeping());
+    expect(scheduler.openAttempts).toBe(0);
+  });
+});
+
+describe('deadline scheduler: boot recovery', () => {
+  let db: TestDatabase;
+  let t: TestApp | undefined;
+
+  beforeAll(async () => {
+    db = await createTestDatabase();
+  });
+  afterAll(async () => {
+    await t?.close();
+    await db.close();
+  });
+
+  it('submits overdue attempts, arms the others and ends windows that closed', async () => {
+    // Written while the API was down.
+    const closed = await createExamSession(db.prisma, {
+      opensAt: new Date(Date.now() - 3 * HOUR_MS),
+      closesAt: new Date(Date.now() - HOUR_MS),
+      state: 'open',
+    });
+    const overdue = await overdueAttempt(db, closed.session, HOUR_MS);
+    const [mcq] = closed.snapshot.questions;
+    await db.prisma.answer.create({
+      data: {
+        attemptId: overdue.id,
+        questionId: mcq?.id ?? '',
+        response: { optionId: 'o2' },
+        clientSeq: 1,
+      },
+    });
+    const open = await createExamSession(db.prisma, { settings: NO_GRACE });
+    const upcoming = await createAttempt(db.prisma, open.session, {
+      startedAt: new Date(),
+      deadlineAt: new Date(Date.now() + 1_500),
+      maxScore: 5,
+    });
+    // Never started properly: no deadline, so nothing to enforce.
+    const undated = await createAttempt(db.prisma, open.session);
+
+    t = await createTestApp(db);
+    const scheduler = t.app.get(DeadlineScheduler);
+    await scheduler.whenRecovered();
+
+    const recovered = await db.prisma.attempt.findUniqueOrThrow({ where: { id: overdue.id } });
+    expect(recovered).toMatchObject({ status: 'submitted', submitReason: 'time_up' });
+    expect(Number(recovered.score)).toBe(2);
+    expect(
+      await db.prisma.examSession.findUniqueOrThrow({ where: { id: closed.session.id } }),
+    ).toMatchObject({
+      state: 'ended',
+      endedReason: 'window_closed',
+      endedAt: closed.session.closesAt,
+    });
+    expect(
+      await db.prisma.examSession.findUniqueOrThrow({ where: { id: open.session.id } }),
+    ).toMatchObject({ state: 'scheduled', endedReason: null });
+    expect(scheduler.openAttempts).toBe(1);
+
+    const armed = await eventually(submittedAttempt(db, upcoming.id));
+    expect(armed.submitReason).toBe('time_up');
+    expect(scheduler.openAttempts).toBe(0);
+    expect(scheduler.isSweeping()).toBe(false);
+    expect(await db.prisma.attempt.findUniqueOrThrow({ where: { id: undated.id } })).toMatchObject({
+      status: 'in_progress',
+    });
+  });
+});

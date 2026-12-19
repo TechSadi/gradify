@@ -1,16 +1,9 @@
 import type { Metadata } from 'next';
-import { NotBuiltYet } from '@/components/common/NotBuiltYet';
-import { FocusHeader } from '@/components/layout/FocusHeader';
+import { BuilderScreen } from '@/features/builder/BuilderScreen';
 
 export const metadata: Metadata = { title: 'Exam builder' };
 
-export default function ExamBuilderPage() {
-  return (
-    <>
-      <FocusHeader title="Exam builder" />
-      <main>
-        <NotBuiltYet />
-      </main>
-    </>
-  );
+export default async function ExamBuilderPage({ params }: { params: Promise<{ examId: string }> }) {
+  const { examId } = await params;
+  return <BuilderScreen examId={examId} />;
 }

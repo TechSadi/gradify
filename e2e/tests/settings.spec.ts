@@ -1,31 +1,11 @@
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
-import { accountButton, FROM_WEB, signIn, uniqueEmail } from './accounts';
-import { resetSignInLimit, resetSignUpLimit } from './limits';
+import { expect, type Page, test } from '@playwright/test';
+import { accountButton, createTeacher, FROM_WEB, signIn } from './accounts';
+import { resetSignInLimit } from './limits';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
-import { verificationCode } from './mailpit';
 
 // Step 1.7: the dashboard and Settings > Profile and sign-in.
 
-const PASSWORD = 'a long passphrase for e2e';
 const NEW_PASSWORD = 'a brand new passphrase for e2e';
-
-/** A verified teacher of its own, made through the API: this test changes and deletes it. */
-async function createTeacher(request: APIRequestContext, name: string) {
-  const email = uniqueEmail('settings');
-  resetSignUpLimit();
-  const signUp = await request.post('/api/auth/signup', {
-    headers: FROM_WEB,
-    data: { name, email, password: PASSWORD, acceptTerms: true },
-  });
-  expect(signUp.status(), await signUp.text()).toBe(201);
-  const { accessToken } = (await signUp.json()) as { accessToken: string };
-  const verify = await request.post('/api/auth/verify-email', {
-    headers: { ...FROM_WEB, Authorization: `Bearer ${accessToken}` },
-    data: { code: await verificationCode(request, email) },
-  });
-  expect(verify.status(), await verify.text()).toBe(200);
-  return { name, email, password: PASSWORD };
-}
 
 /** The Save button turns on once something changed; React must have hydrated first. */
 async function openSettings(page: Page, query = '') {
@@ -45,7 +25,7 @@ test('the dashboard greets the teacher and has no exams yet', async ({ page }) =
     /Published exams\s*0/,
     /Students active now\s*0/,
     /Attempts this month\s*0\s*of 1,000/,
-    /Average score\s*0%/,
+    /Average score\s*—/,
   ]);
   await expect(page.getByRole('heading', { name: 'No exams yet' })).toBeVisible();
   await page.getByRole('tab', { name: 'Drafts' }).click();
@@ -123,7 +103,7 @@ test('edit the profile, pick a theme, change the password, then delete the accou
   await page.reload();
   await page.getByRole('button', { name: 'Change password' }).click();
   const change = page.getByRole('dialog', { name: 'Change password' });
-  await change.getByLabel('Current password').fill(PASSWORD);
+  await change.getByLabel('Current password').fill(teacher.password);
   await change.getByLabel('New password').fill(NEW_PASSWORD);
   await change.getByRole('button', { name: 'Change password' }).click();
   await expect(page.getByText('Password changed.', { exact: false })).toBeVisible();

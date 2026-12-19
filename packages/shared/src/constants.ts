@@ -7,6 +7,14 @@ export const MIN_STUDENT_NAME_LENGTH = 2;
 export const MAX_STUDENT_NAME_LENGTH = 60;
 /** How long "Let them continue on another device" stays open. */
 export const REJOIN_WINDOW_MIN = 10;
+/** The `typ` claim of a student access token. */
+export const STUDENT_TOKEN_TYPE = 'student';
+/** HttpOnly participant token cookie, `gr_pt_<sessionId>`, sent only to /api/student. */
+export const PARTICIPANT_COOKIE_PREFIX = 'gr_pt_';
+/** A scheduled session's participant cookie lasts until it closes plus this. */
+export const PARTICIPANT_COOKIE_GRACE_HOURS = 24;
+/** A live session has no closing time, so its participant cookie lasts this long from joining. */
+export const LIVE_PARTICIPANT_COOKIE_HOURS = 48;
 
 // Teacher accounts
 export const MIN_PASSWORD_LENGTH = 10;
@@ -56,6 +64,12 @@ export type GoogleLinkResult = (typeof GOOGLE_LINK_RESULTS)[number];
 export const PROXY_SECRET_HEADER = 'x-proxy-secret';
 
 // Exams and questions
+export const MAX_EXAM_TITLE_LENGTH = 150;
+export const MAX_COURSE_LENGTH = 100;
+export const MAX_INSTRUCTIONS_LENGTH = 2_000;
+export const MAX_STEM_LENGTH = 2_000;
+export const MAX_OPTION_LENGTH = 500;
+export const MAX_EXPLANATION_LENGTH = 2_000;
 export const MIN_MCQ_OPTIONS = 2;
 export const MAX_MCQ_OPTIONS = 6;
 export const MAX_OPTION_ID_LENGTH = 20;
@@ -73,6 +87,16 @@ export const MAX_TIME_SPENT_MS = 3_600_000;
 /** Default time after the deadline during which saves already on their way still count. */
 export const GRACE_SEC = 5;
 export const MAX_GRACE_SEC = 30;
+/** How often the deadline sweeper runs, only while an attempt is open (ARCHITECTURE, The clock). */
+export const SWEEP_INTERVAL_MS = 15_000;
+/** The longest delay setTimeout takes (about 24.8 days); longer timeouts are capped and re-armed. */
+export const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+/** Highest number of violations a teacher can allow before strict monitoring submits. */
+export const MAX_STRICT_VIOLATIONS = 50;
+/** Time left at the one-minute sound and warning colour (DESIGN-NOTES §8). */
+export const ONE_MINUTE_WARNING_MS = 60_000;
+/** Seconds left at which the timer's aria-live region speaks (DESIGN-NOTES §11). */
+export const TIMER_ANNOUNCE_AT_SEC = [300, 60, 0] as const;
 
 // Sockets
 export const SOCKET_ACK_TIMEOUT_MS = 8_000;
@@ -97,10 +121,28 @@ export const FORGOT_PASSWORD_RATE_LIMIT: RateLimit = { max: 5, windowMs: 3_600_0
 export const GOOGLE_START_RATE_LIMIT: RateLimit = { max: 20, windowMs: 60_000 };
 /** DELETE /api/users/me, on top of the password lockout. */
 export const DELETE_ACCOUNT_RATE_LIMIT: RateLimit = { max: 5, windowMs: 15 * 60_000 };
+/** POST /api/student/join and /api/student/lookup together: 10 / min and 50 / hour. */
+export const JOIN_RATE_LIMITS: readonly RateLimit[] = [
+  { max: 10, windowMs: 60_000 },
+  { max: 50, windowMs: 3_600_000 },
+];
+/**
+ * More than `maxWrongCodes` wrong join codes within `windowMs`, across all IPs, flags join as
+ * under attack for `flagMs` (docs/SECURITY.md, Student access).
+ */
+export const JOIN_ANOMALY = { maxWrongCodes: 200, windowMs: 60_000, flagMs: 15 * 60_000 };
 
 // REST, per teacher account
 /** verify-email and verify-email/resend together. */
 export const VERIFY_EMAIL_RATE_LIMIT: RateLimit = { max: 10, windowMs: 15 * 60_000 };
+/** POST /api/exams/:id/publish. */
+export const PUBLISH_RATE_LIMIT: RateLimit = { max: 30, windowMs: 3_600_000 };
+
+// REST, per participant
+/** POST /api/student/attempt/submit. Retries send the same key, so a few are plenty. */
+export const SUBMIT_RATE_LIMIT: RateLimit = { max: 10, windowMs: 60_000 };
+/** GET /api/student/attempt/result. */
+export const RESULT_RATE_LIMIT: RateLimit = { max: 30, windowMs: 60_000 };
 
 // REST, per email address (whether or not it has an account)
 export const FORGOT_PASSWORD_EMAIL_RATE_LIMIT: RateLimit = { max: 3, windowMs: 3_600_000 };

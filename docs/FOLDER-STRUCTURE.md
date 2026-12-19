@@ -42,7 +42,7 @@ gradify/
 │           ├── plans.ts              # free-plan limits (Pro later = config change)
 │           ├── errors.ts             # error code union + default messages
 │           ├── events.ts             # Socket.IO event names, payload types, clientEventSchemas
-│           ├── schemas/              # zod: auth, user, exam, question, session, student, import, results
+│           ├── schemas/              # zod: auth, user, exam, question, session, student, import, results; text.ts (shared text fields)
 │           ├── types/                # DTOs: ExamDTO, StudentQuestion, RosterRow, ResultsDTO, realtime.ts…
 │           ├── exam/
 │           │   ├── validateExam.ts   # publish checklist rules (builder + API)
@@ -66,9 +66,9 @@ gradify/
 │   │   │   ├── reset.ts              # empties the local database
 │   │   │   ├── seed.ts               # mockup demo data (Dr. A. Ndiaye, 38 students…)
 │   │   │   └── seed/                 # the demo data itself
-│   │   ├── test/                     # integration/*.int-spec.ts, support/ (Testcontainers setup, factories, socket helpers)
+│   │   ├── test/                     # integration/*.int-spec.ts, support/ (Testcontainers setup, factories, socket.ts: socket.io-client helpers)
 │   │   └── src/
-│   │       ├── main.ts               # bootstrap: helmet, CORS, cookies, pino, Socket.IO adapter, shutdown hooks
+│   │       ├── main.ts               # bootstrap: helmet, CORS, cookies, pino, shutdown hooks (Socket.IO attaches in realtime/gateway.ts)
 │   │       ├── app.module.ts
 │   │       ├── app.setup.ts          # middleware in order, shared by main.ts and the tests
 │   │       ├── config/env.ts         # reads and validates env vars at boot (only place that reads process.env)
@@ -86,10 +86,11 @@ gradify/
 │   │       │   ├── users/
 │   │       │   ├── exams/
 │   │       │   ├── questions/
+│   │       │   ├── dashboard/        #   the stat cards
 │   │       │   ├── imports/
 │   │       │   ├── sessions/
-│   │       │   ├── student/          #   join, token, attempt read/start/submit
-│   │       │   ├── attempts/         #   saveAnswer, finalize
+│   │       │   ├── student/          #   join, token, attempt read/start/submit/result
+│   │       │   ├── attempts/         #   start, read, watch, saveAnswer, finalize; responseFit.ts (response fits the question)
 │   │       │   ├── grading/
 │   │       │   ├── live/
 │   │       │   ├── integrity/
@@ -101,21 +102,24 @@ gradify/
 │   │       │   ├── email/            #   EmailService, transports/ (SMTP, Resend), templates/*.tsx
 │   │       │   └── jobs/             #   JobRunner, MaintenanceService
 │   │       ├── realtime/
-│   │       │   ├── gateway.ts        # Socket.IO setup, registers handlers
-│   │       │   ├── socketAuth.ts     # handshake JWT check
+│   │       │   ├── realtime.module.ts # RealtimeModule: provides the gateway
+│   │       │   ├── gateway.ts        # Socket.IO setup on Nest's HTTP server, registers handlers
+│   │       │   ├── types.ts          # SocketIdentity, AppServer, AppSocket
+│   │       │   ├── socketAuth.ts     # handshake JWT check, open-socket cap, private rooms
 │   │       │   ├── handler.ts        # onEvent wrapper: rate limit → zod → handler → ack
-│   │       │   ├── socketRateLimit.ts
+│   │       │   ├── socketRateLimit.ts # per-identity limits, in memory
 │   │       │   ├── presence.ts       # in-memory participant presence
 │   │       │   ├── rosterBatcher.ts  # 1 s batching of roster:update
-│   │       │   ├── deadlineScheduler.ts
-│   │       │   └── handlers/         # live.handlers.ts, attempt.handlers.ts, integrity.handlers.ts
+│   │       │   ├── deadlineScheduler.ts # DeadlineScheduler + SchedulerModule (Prisma only): attempt and window timeouts, sweeper, boot recovery
+│   │       │   ├── socketHub.ts      # SocketHub (global): the io server for services that emit, attached by the gateway
+│   │       │   └── handlers/         # attempt.handlers.ts (attempt:watch, answer:save), clock.handlers.ts (clock:ping), live.handlers.ts, integrity.handlers.ts
 │   │       └── lib/
 │   │           ├── logger.ts
-│   │           ├── keyedLock.ts      # per-session mutex
+│   │           ├── keyedLock.ts      # in-memory mutex per key (attempt:<id>, session:<id>)
 │   │           ├── storage/          # B2 client, presign, keys
 │   │           ├── redis.ts          # Upstash client with in-memory fallback
 │   │           ├── importProcess.ts  # spawns the Python worker with limits
-│   │           └── ids.ts            # uuidv7, join codes
+│   │           └── ids.ts            # join codes, uuidv7 (ids needed before the insert)
 │   └── web/                          # @gradify/web — Next.js 15 App Router
 │       ├── next.config.ts            # rewrites /api/* → API_ORIGIN, security headers, CSP
 │       ├── tailwind.config.ts        # maps tokens.css to Tailwind names
@@ -152,13 +156,14 @@ gradify/
 │           │   ├── ui/               # shadcn/ui: Button, Input, Card, Dialog, Tabs, Switch, Badge, Table, Sonner…
 │           │   ├── layout/           # Sidebar, TopBar, MobileTabBar, navigation.ts, PageContainer, PageHeader, FocusHeader, PublicNavbar, ExamCodeField, AuthSplit, Stage, SkipLink
 │           │   ├── brand/            # Logo
-│           │   └── common/           # ThemeProvider, ThemeToggle, Avatar, StatusPill, StatCard, EmptyState, MessageCard, UsageMeter, ConnectionBanner, QrCode
+│           │   └── common/           # ThemeProvider, ThemeToggle, SegmentedRadio, Avatar, StatusPill, StatCard, EmptyState, LoadError, ConfirmDialog, MessageCard, UsageMeter, ConnectionBanner, QrCode
 │           ├── features/             # one folder per feature: components, hooks, api, messages.ts
-│           │   ├── home/  auth/  dashboard/  exams/  builder/  import/  publish/
+│           │   ├── home/  auth/  dashboard/  exams/  builder/  import/  publish/  preview/
 │           │   ├── sessions/  live/  results/  submissions/  settings/
 │           │   ├── join/
-│           │   └── exam/             # useAttempt, useAnswer, offlineQueue, useServerClock, TimerPill, monitoring/
-│           ├── lib/                  # api.ts, socket.ts, auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations)
+│           │   ├── exam/             # ExamView, QuestionCard, QuestionNavigator, useAttempt, useAnswer, useSubmit, SubmitDialog, offlineQueue, useServerClock, TimerPill, monitoring/
+│           │   └── done/             # DoneScreen: Submitting…, Time’s up, Submitted with the score
+│           ├── lib/                  # api.ts, query/ (QueryProvider), socket.ts, auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations)
 │           └── hooks/
 ├── scripts/
 │   └── py.mjs                        # runs pytest and ruff with the worker's venv (py:test, py:lint)
@@ -177,7 +182,7 @@ gradify/
 │           └── golden/               # expected drafts per fixture
 └── e2e/                              # @gradify/e2e — Playwright tests (own workspace package)
     ├── playwright.config.ts          # desktop Chromium + mobile WebKit (390 px)
-    ├── tests/                        # smoke.spec.ts, teacher-*.spec.ts, student-*.spec.ts, live.spec.ts, a11y.spec.ts
+    ├── tests/                        # smoke, auth, builder, publish, join, exam, done, student-flow, a11y … (*.spec.ts) + shared helpers
     └── load/                         # k6 scripts: live-150.js, autosave-burst.js
 ```
 

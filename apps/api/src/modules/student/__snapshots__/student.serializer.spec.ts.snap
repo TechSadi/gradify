@@ -1,0 +1,68 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`toStudentAttempt builds the student payload (pinned: a new field fails this test) 1`] = `
+{
+  "answers": {
+    "0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a51": {
+      "clientSeq": 4,
+      "response": {
+        "optionId": "o2",
+      },
+    },
+    "0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a53": {
+      "clientSeq": 2,
+      "response": {
+        "text": "",
+      },
+    },
+  },
+  "attempt": {
+    "deadlineAt": 1796121000000,
+    "id": "0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a50",
+    "questionCount": 3,
+    "startedAt": 1796119200000,
+    "status": "in_progress",
+  },
+  "flags": [],
+  "instructions": "Answer every question. No notes.",
+  "monitoring": "strict",
+  "questions": [
+    {
+      "id": "0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a53",
+      "number": 1,
+      "points": 3,
+      "stem": "A FIFO structure is a ___.",
+      "type": "fill_blank",
+    },
+    {
+      "id": "0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a51",
+      "number": 2,
+      "options": [
+        {
+          "id": "o3",
+          "text": "Heap",
+        },
+        {
+          "id": "o1",
+          "text": "Queue",
+        },
+        {
+          "id": "o2",
+          "text": "Stack",
+        },
+      ],
+      "points": 2,
+      "stem": "Which structure is last in, first out?",
+      "type": "mcq",
+    },
+    {
+      "id": "0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a52",
+      "number": 3,
+      "points": 1,
+      "stem": "A tree has no cycles.",
+      "type": "true_false",
+    },
+  ],
+  "serverNow": 1796119500000,
+}
+`;

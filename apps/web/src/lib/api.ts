@@ -6,16 +6,33 @@ import { clearSession, getSession, refreshSession } from './auth/session';
 
 export { ApiError, NetworkError } from './apiErrors';
 
-export interface ApiOptions<T> {
+interface BaseApiOptions<T> {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   /** Sent as JSON. */
   body?: unknown;
   /** Checks the response in development and tests; production trusts the API. */
   schema?: ZodType<T>;
-  /** false for the public endpoints (sign in, sign up, sign out): no token, no refresh. */
-  auth?: boolean;
   signal?: AbortSignal;
+  /** Lets the request finish after the page is gone, for autosaves. Bodies up to 64 kB. */
+  keepalive?: boolean;
 }
+
+export type ApiOptions<T> = BaseApiOptions<T> &
+  (
+    | {
+        /** false for the public endpoints (sign in, sign up, sign out): no token, no refresh. */
+        auth?: boolean;
+        token?: never;
+      }
+    | {
+        auth?: false;
+        /**
+         * A student access token, sent as the Bearer token instead of the teacher's. Never
+         * refreshed here: on TOKEN_EXPIRED the caller refreshes it (refreshStudentToken).
+         */
+        token: string;
+      }
+  );
 
 /** Only these say the access token itself is the problem. */
 const TOKEN_ERRORS: ErrorCode[] = ['TOKEN_EXPIRED', 'UNAUTHENTICATED'];
@@ -27,7 +44,13 @@ const isTokenError = (error: ApiError) => error.status === 401 && TOKEN_ERRORS.i
  * token error signs the teacher out (docs/ARCHITECTURE.md, Web client).
  */
 export async function api<T = void>(path: string, options: ApiOptions<T> = {}): Promise<T> {
-  const { auth = true } = options;
+  // Widened on purpose: the types already forbid this pair; the check covers untyped callers.
+  const { auth: authOption, token } = options as { auth?: boolean; token?: string };
+  if (token !== undefined && authOption === true) {
+    throw new Error('api(): a student token cannot be combined with auth: true.');
+  }
+  // A student token replaces the teacher session, so the teacher refresh never applies.
+  const auth = token === undefined && authOption !== false;
   try {
     return await send(path, options);
   } catch (error) {
@@ -44,11 +67,19 @@ export async function api<T = void>(path: string, options: ApiOptions<T> = {}): 
 
 async function send<T>(
   path: string,
-  { method = 'GET', body, schema, auth = true, signal }: ApiOptions<T>,
+  {
+    method = 'GET',
+    body,
+    schema,
+    auth = true,
+    token: studentToken,
+    signal,
+    keepalive,
+  }: ApiOptions<T>,
 ): Promise<T> {
   const headers = new Headers({ Accept: 'application/json' });
   if (body !== undefined) headers.set('Content-Type', 'application/json');
-  const token = auth ? getSession().accessToken : null;
+  const token = studentToken ?? (auth ? getSession().accessToken : null);
   if (token) headers.set('Authorization', `Bearer ${token}`);
 
   const res = await fetchOrThrow(path, {
@@ -57,6 +88,7 @@ async function send<T>(
     credentials: 'same-origin',
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     ...(signal ? { signal } : {}),
+    ...(keepalive ? { keepalive } : {}),
   });
   if (!res.ok) throw await toApiError(res);
   if (res.status === 204) return undefined as T;

@@ -1,12 +1,12 @@
 import { type CanActivate, type ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { TokensService } from '../../modules/auth/tokens';
+import { type AccessClaims, TokensService } from '../../modules/auth/tokens';
 import { PrismaService } from '../../prisma/prisma.service';
-import type { AuthenticatedRequest } from '../decorators/currentUser.decorator';
+import type { AuthenticatedRequest, AuthenticatedUser } from '../decorators/currentUser.decorator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { AppError } from '../errors/appError';
 
-const BEARER = /^Bearer ([A-Za-z0-9_.-]+)$/;
+export const BEARER = /^Bearer ([A-Za-z0-9_.-]+)$/;
 
 /**
  * Every route needs a teacher access token unless it is @Public. The session version is
@@ -27,22 +27,31 @@ export class AuthGuard implements CanActivate {
     const token = BEARER.exec(req.headers.authorization ?? '')?.[1];
     if (!token) throw new AppError('UNAUTHENTICATED');
 
-    const claims = this.tokens.verifyAccess(token);
-    const user = await this.prisma.user.findFirst({
-      where: { id: claims.userId, deletedAt: null },
-      select: { id: true, sessionVersion: true, emailVerifiedAt: true },
-    });
-    if (!user || user.sessionVersion !== claims.sessionVersion) {
-      throw new AppError('UNAUTHENTICATED');
-    }
-
-    req.user = {
-      id: user.id,
-      sessionVersion: user.sessionVersion,
-      emailVerified: user.emailVerifiedAt !== null,
-    };
+    req.user = await authenticateTeacher(this.tokens.verifyAccess(token), this.prisma);
     return true;
   }
+}
+
+/**
+ * The checks behind a teacher access token, shared by AuthGuard and the Socket.IO handshake:
+ * the account exists and the session version matches (so "sign out everywhere" takes effect).
+ */
+export async function authenticateTeacher(
+  claims: AccessClaims,
+  prisma: Pick<PrismaService, 'user'>,
+): Promise<AuthenticatedUser> {
+  const user = await prisma.user.findFirst({
+    where: { id: claims.userId, deletedAt: null },
+    select: { id: true, sessionVersion: true, emailVerifiedAt: true },
+  });
+  if (!user || user.sessionVersion !== claims.sessionVersion) {
+    throw new AppError('UNAUTHENTICATED');
+  }
+  return {
+    id: user.id,
+    sessionVersion: user.sessionVersion,
+    emailVerified: user.emailVerifiedAt !== null,
+  };
 }
 
 export function isMarked(reflector: Reflector, key: string, context: ExecutionContext): boolean {

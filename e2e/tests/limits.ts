@@ -44,6 +44,16 @@ export function resetSignInLimit(): void {
   redisCli(['EVAL', DELETE_MATCHING, '0', 'rl:signin:*']);
 }
 
+/**
+ * Join-code lookups and joins share 10 a minute and 50 an hour per IP, and many wrong codes
+ * across all IPs flag join as under attack (docs/SECURITY.md). Every e2e request comes from
+ * this computer, so join tests reset the per-IP counters (rl:join-60000ms:, rl:join-3600000ms:),
+ * the wrong-code counter (rl:join-wrong:) and the flag (rl:join-anomaly:) first.
+ */
+export function resetJoinLimit(): void {
+  redisCli(['EVAL', DELETE_MATCHING, '0', 'rl:join-*']);
+}
+
 /** Empties the local Redis. */
 export function flushRedis(): void {
   redisCli(['FLUSHDB']);

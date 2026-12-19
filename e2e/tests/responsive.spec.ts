@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './accounts';
 import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
+import { resetJoinLimit } from './limits';
 
 // Every screen built so far, at every width in CLAUDE.md's UI rules.
 const PUBLIC_ROUTES = [
@@ -13,7 +14,6 @@ const PUBLIC_ROUTES = [
   '/reset-password',
   '/join',
   '/j/482913',
-  '/exam/482913',
   '/exam/482913/lobby',
   '/exam/482913/done',
   '/no-such-page',
@@ -56,6 +56,24 @@ test.describe('no sideways scroll', () => {
       }
     });
   }
+
+  // No session in this tab: the exam asks the student to join again (step 2.8).
+  test('/exam/482913', async ({ page }) => {
+    resetJoinLimit();
+    for (const width of WIDTHS) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/exam/482913');
+      await expect(page.getByRole('heading', { name: 'Join the exam again' })).toBeVisible();
+      await expect(
+        page.getByText('Your exam link has expired. Join again with the code.'),
+      ).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Join again' })).toHaveAttribute(
+        'href',
+        '/j/482913',
+      );
+      await test.step(`${width} px`, () => expectNoSidewaysScroll(page));
+    }
+  });
 
   // One test and one sign-in: sign-in is rate limited, and the refresh cookie rotates on
   // every page load, so the pages are visited one after another in the same browser.

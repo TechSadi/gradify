@@ -25,6 +25,7 @@ export const ERROR_MESSAGES = {
 
   // Exams and limits
   EXAM_INVALID: 'Fix the issues in the checklist before publishing.',
+  EXAM_IN_USE: 'End the running session before deleting this exam.',
   LIMIT_REACHED: 'You’ve reached a limit of your plan.',
 
   // Joining
@@ -39,6 +40,7 @@ export const ERROR_MESSAGES = {
   SESSION_PAUSED: 'Paused by your teacher.',
   DEADLINE_PASSED: 'Time is up, so this answer wasn’t saved.',
   ATTEMPT_SUBMITTED: 'This exam has already been submitted.',
+  ATTEMPT_IN_PROGRESS: 'Submit the exam to see your score.',
   QUESTION_NOT_IN_EXAM: 'That question isn’t part of this exam.',
   RESPONSE_INVALID: 'That answer doesn’t fit this question.',
 

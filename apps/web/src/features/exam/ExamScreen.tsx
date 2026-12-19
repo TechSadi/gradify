@@ -1,0 +1,356 @@
+'use client';
+
+import {
+  type AttemptResult,
+  SERVER_EVENTS,
+  type StudentAttempt,
+  type StudentSessionInfo,
+} from '@gradify/shared';
+import { KeyRound, LoaderCircle, MonitorSmartphone, WifiOff } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { MessageCard } from '@/components/common/MessageCard';
+import { Stage } from '@/components/layout/Stage';
+import { Button } from '@/components/ui/button';
+import { JoinErrorCard } from '@/features/join/JoinErrorCard';
+import { JOIN_ERRORS } from '@/features/join/messages';
+import { type AppSocket, createSocket, type SocketFatalCode } from '@/lib/socket';
+import { unlockOnFirstGesture } from '@/lib/sound';
+import { ExamView } from './ExamView';
+import { STUDENT_EXAM } from './messages';
+import { MuteToggle } from './MuteToggle';
+import { SaveStatus } from './SaveStatus';
+import { StartScreen } from './StartScreen';
+import { StaticTimerPill, TimerPill } from './TimerPill';
+import { useAnswer } from './useAnswer';
+import { useAttempt } from './useAttempt';
+import { useFlags } from './useFlags';
+import { useSubmit } from './useSubmit';
+import { useClockSync } from './useServerClock';
+import { useStudentSession } from './useStudentSession';
+
+// Loaded when first opened: students' phones download as little as possible.
+const SubmitDialog = dynamic(() => import('./SubmitDialog').then((mod) => mod.SubmitDialog), {
+  ssr: false,
+});
+
+function Loading() {
+  return (
+    <div
+      role="status"
+      className="flex min-h-dvh items-center justify-center gap-2.5 text-body text-foreground-sub"
+    >
+      <LoaderCircle aria-hidden="true" className="size-5 animate-spin motion-reduce:animate-none" />
+      {STUDENT_EXAM.loading}
+    </div>
+  );
+}
+
+function Rejoin({ code }: { code: string }) {
+  const href = /^\d{6}$/.test(code) ? `/j/${code}` : '/join';
+  return (
+    <Stage homeLink>
+      <MessageCard
+        icon={KeyRound}
+        tone="info"
+        title={STUDENT_EXAM.rejoin.title}
+        description={STUDENT_EXAM.rejoin.body}
+      >
+        <Button asChild size="lg" className="w-full sm:w-auto">
+          <Link href={href}>{STUDENT_EXAM.rejoin.action}</Link>
+        </Button>
+      </MessageCard>
+    </Stage>
+  );
+}
+
+function Replaced() {
+  return (
+    <Stage homeLink>
+      <MessageCard
+        icon={MonitorSmartphone}
+        tone="amber"
+        title={STUDENT_EXAM.replaced.title}
+        description={STUDENT_EXAM.replaced.body}
+      >
+        <Button asChild variant="secondary" size="lg" className="w-full sm:w-auto">
+          <Link href="/">{JOIN_ERRORS.home}</Link>
+        </Button>
+      </MessageCard>
+    </Stage>
+  );
+}
+
+function LoadFailed({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <Stage homeLink>
+      <MessageCard
+        icon={WifiOff}
+        tone="danger"
+        title={STUDENT_EXAM.loadFailed}
+        description={message}
+      >
+        <Button size="lg" onClick={onRetry} className="w-full sm:w-auto">
+          {STUDENT_EXAM.retry}
+        </Button>
+      </MessageCard>
+    </Stage>
+  );
+}
+
+/** /exam/[code]: finds the session, then the attempt, then shows Start or the exam. */
+export function ExamScreen({ code }: { code: string }) {
+  const { state, retry } = useStudentSession(code);
+  switch (state.status) {
+    case 'loading':
+      return <Loading />;
+    case 'rejoin':
+      return <Rejoin code={code} />;
+    case 'error':
+      return <LoadFailed message={state.message} onRetry={retry} />;
+    case 'ready':
+      return (
+        <AttemptGate key={state.info.sessionId} code={code} info={state.info} token={state.token} />
+      );
+  }
+}
+
+function AttemptGate({
+  code,
+  info,
+  token,
+}: {
+  code: string;
+  info: StudentSessionInfo;
+  token: string;
+}) {
+  const router = useRouter();
+  const { state, retry, start, starting, startError } = useAttempt(
+    info.sessionId,
+    token,
+    info.examTitle,
+  );
+  switch (state.status) {
+    case 'loading':
+      return <Loading />;
+    case 'rejoin':
+      return <Rejoin code={code} />;
+    case 'error':
+      return <LoadFailed message={state.message} onRetry={retry} />;
+    case 'failed':
+      return (
+        <Stage homeLink>
+          <JoinErrorCard
+            failure={state.failure}
+            onAction={() =>
+              state.failure.code === 'EXAM_NOT_OPEN' ? retry() : router.push('/join')
+            }
+          />
+        </Stage>
+      );
+    case 'not_started':
+      return (
+        <Stage homeLink>
+          <StartScreen
+            info={info}
+            onStart={() => void start()}
+            starting={starting}
+            error={startError}
+          />
+        </Stage>
+      );
+    case 'ready':
+      return <LiveExam info={info} data={state.data} code={code} token={token} />;
+  }
+}
+
+/** One socket for the tab, closed when the exam leaves the page. */
+function useStudentSocket(sessionId: string) {
+  const [socket, setSocket] = useState<AppSocket | null>(null);
+  const [fatal, setFatal] = useState<SocketFatalCode | null>(null);
+  useEffect(() => {
+    const created = createSocket({ kind: 'student', sessionId }, { onFatal: setFatal });
+    // The socket is an external system: keeping it in state is what makes the page use it.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSocket(created);
+    return () => {
+      created.close();
+      setSocket(null);
+    };
+  }, [sessionId]);
+  return { socket, fatal };
+}
+
+/** N/P/F, except while typing in a text box (docs/ARCHITECTURE.md, Web client). */
+function isTyping(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable || target instanceof HTMLTextAreaElement) return true;
+  if (!(target instanceof HTMLInputElement)) return false;
+  return !['radio', 'checkbox', 'button', 'submit', 'reset'].includes(target.type);
+}
+
+function LiveExam({
+  info,
+  data,
+  code,
+  token,
+}: {
+  info: StudentSessionInfo;
+  data: StudentAttempt;
+  code: string;
+  token: string;
+}) {
+  const { attempt, questions } = data;
+  const { socket, fatal } = useStudentSocket(info.sessionId);
+  useClockSync(socket);
+  const [current, setCurrent] = useState(0);
+  const question = questions[current];
+  // Set below, once useSubmit exists; useAnswer reads it only when the server says so.
+  const showResultRef = useRef<() => void>(() => {});
+  const onFinalized = useCallback(() => showResultRef.current(), []);
+  const { answers, status, locked, save, flush } = useAnswer({
+    attemptId: attempt.id,
+    serverAnswers: data.answers,
+    socket,
+    currentQuestionId: question?.id,
+    onFinalized,
+  });
+  const {
+    submit,
+    showResult,
+    error: submitError,
+  } = useSubmit({
+    code,
+    sessionId: info.sessionId,
+    token,
+    attemptId: attempt.id,
+    flush,
+  });
+  useEffect(() => {
+    showResultRef.current = () => showResult();
+  });
+  const [flagged, setFlag] = useFlags(attempt.id);
+  const [submitting, setSubmitting] = useState(attempt.status !== 'in_progress');
+  const [reviewing, setReviewing] = useState(false);
+  const isLocked = locked || submitting;
+
+  // After a refresh there is no Start click: the first tap or key unlocks the chime.
+  useEffect(() => unlockOnFirstGesture(), []);
+
+  // Already finalized (another tab, or the server's deadline timer): the result page.
+  useEffect(() => {
+    if (attempt.status !== 'in_progress') showResult();
+  }, [attempt.status, showResult]);
+
+  // Every tab of the student hears about a finalize, whoever caused it.
+  useEffect(() => {
+    if (!socket) return;
+    const onSubmitted = (result: AttemptResult) => {
+      if (result.attemptId === attempt.id) showResult(result);
+    };
+    socket.socket.on(SERVER_EVENTS.ATTEMPT_SUBMITTED, onSubmitted);
+    return () => {
+      socket.socket.off(SERVER_EVENTS.ATTEMPT_SUBMITTED, onSubmitted);
+    };
+  }, [socket, attempt.id, showResult]);
+
+  const finish = useCallback(() => {
+    setReviewing(false);
+    setSubmitting(true);
+    void submit();
+  }, [submit]);
+
+  // The keyboard handler reads the latest values without being added again on every change.
+  const keys = useRef({ current, isLocked, reviewing, question, flagged });
+  useEffect(() => {
+    keys.current = { current, isLocked, reviewing, question, flagged };
+  });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const now = keys.current;
+      if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+      if (now.reviewing || now.isLocked || isTyping(event.target)) return;
+      const key = event.key.toLowerCase();
+      if (key === 'n' && now.current < questions.length - 1) setCurrent(now.current + 1);
+      else if (key === 'p' && now.current > 0) setCurrent(now.current - 1);
+      else if (key === 'f' && now.question)
+        setFlag(now.question.id, !now.flagged.has(now.question.id));
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [questions.length, setFlag]);
+
+  if (fatal === 'PARTICIPANT_REPLACED') return <Replaced />;
+  if (fatal === 'UNAUTHENTICATED') return <Rejoin code={code} />;
+
+  return (
+    <>
+      <ExamView
+        title={info.examTitle}
+        questions={questions}
+        current={current}
+        answers={answers}
+        flagged={flagged}
+        isMonitored={data.monitoring !== 'off'}
+        locked={isLocked}
+        status={<SaveStatus state={status} />}
+        timer={
+          <>
+            <MuteToggle />
+            {attempt.deadlineAt === null ? (
+              <StaticTimerPill seconds={info.timeLimitSec} />
+            ) : (
+              <TimerPill deadlineAt={attempt.deadlineAt} onExpire={finish} />
+            )}
+          </>
+        }
+        ribbon={
+          submitting && submitError ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-danger-soft px-4 py-2 text-[14px] font-semibold text-danger-text"
+            >
+              <span className="break-words">{submitError}</span>
+              <Button size="sm" variant="secondary" onClick={finish}>
+                {STUDENT_EXAM.retry}
+              </Button>
+            </div>
+          ) : submitting ? (
+            <p
+              role="status"
+              className="flex items-center justify-center gap-2 bg-info-soft px-4 py-2 text-[14px] font-semibold text-info-text"
+            >
+              <LoaderCircle
+                aria-hidden="true"
+                className="size-4 animate-spin motion-reduce:animate-none"
+              />
+              {STUDENT_EXAM.submitting}
+            </p>
+          ) : undefined
+        }
+        onNavigate={setCurrent}
+        onAnswer={save}
+        onFlag={setFlag}
+        onReview={() => setReviewing(true)}
+      />
+      {reviewing && (
+        <SubmitDialog
+          open={reviewing}
+          onOpenChange={setReviewing}
+          questions={questions}
+          answers={answers}
+          flagged={flagged}
+          onJump={(index) => {
+            setReviewing(false);
+            setCurrent(index);
+          }}
+          onConfirm={finish}
+        />
+      )}
+    </>
+  );
+}

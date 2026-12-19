@@ -6,6 +6,8 @@ import {
   MAX_TIME_SPENT_MS,
 } from './constants';
 import type { ErrorPayload } from './errors';
+// Type only: schemas/student.ts imports this file at runtime.
+import type { AttemptResult } from './schemas/student';
 import { CLIENT_INTEGRITY_EVENT_TYPES } from './types/realtime';
 import type {
   AttemptStatus,
@@ -15,7 +17,6 @@ import type {
   SessionCounts,
   SessionEndReason,
   SessionState,
-  SubmitReason,
 } from './types/realtime';
 
 /** Socket.IO contract. Permissions and behaviour per event are in docs/SOCKET-EVENTS.md. */
@@ -143,13 +144,8 @@ export interface ServerEventPayloads {
   'session:ended': { sessionId: string; reason: SessionEndReason };
   'lobby:count': { sessionId: string; waiting: number };
   'server:restarting': Record<string, never>;
-  'attempt:submitted': {
-    attemptId: string;
-    reason: SubmitReason;
-    score: number;
-    maxScore: number;
-    percent: number;
-  };
+  /** `attemptResultSchema`: the score only. */
+  'attempt:submitted': AttemptResult;
   'participant:replaced': Record<string, never>;
   'import:progress': ImportProgress;
   'import:done': {

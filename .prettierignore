@@ -2,6 +2,9 @@
 docs/
 CLAUDE.md
 
+# Prisma skills for AI tools, installed from outside this repo
+apps/api/.claude/skills/
+
 pnpm-lock.yaml
 node_modules/
 dist/

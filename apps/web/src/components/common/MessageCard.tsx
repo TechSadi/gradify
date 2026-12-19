@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { cn } from '@/lib/utils';
 
 const TONES = {
@@ -16,6 +16,8 @@ interface MessageCardProps {
   code?: string;
   title: string;
   description: string;
+  /** Makes the title focusable, for a card that replaces another state on the same page. */
+  headingRef?: Ref<HTMLHeadingElement>;
   /** The buttons. */
   children: ReactNode;
 }
@@ -27,6 +29,7 @@ export function MessageCard({
   code,
   title,
   description,
+  headingRef,
   children,
 }: MessageCardProps) {
   return (
@@ -44,8 +47,14 @@ export function MessageCard({
           {code}
         </p>
       )}
-      <h1 className="text-[24px] leading-tight font-extrabold tracking-[-0.02em]">{title}</h1>
-      <p className="mt-2.5 mb-[26px] text-[15px] leading-[1.55] text-foreground-sub">
+      <h1
+        ref={headingRef}
+        tabIndex={headingRef ? -1 : undefined}
+        className="text-[24px] leading-tight font-extrabold tracking-[-0.02em] break-words outline-none"
+      >
+        {title}
+      </h1>
+      <p className="mt-2.5 mb-[26px] text-[15px] leading-[1.55] break-words text-foreground-sub">
         {description}
       </p>
       <div className="flex flex-wrap justify-center gap-2.5">{children}</div>

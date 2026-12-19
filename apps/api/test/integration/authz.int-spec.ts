@@ -1,0 +1,435 @@
+import { randomUUID } from 'node:crypto';
+import { type ClientEventName, DEFAULT_DELIVERY, type ErrorCode } from '@gradify/shared';
+import { TokensService } from '../../src/modules/auth/tokens';
+import { RealtimeGateway } from '../../src/realtime/gateway';
+import { createTestApp, type TestApp } from '../support/app';
+import { createTestDatabase, type TestDatabase } from '../support/database';
+import {
+  createExam,
+  createExamSession,
+  createParticipant,
+  createQuestion,
+  createTeacher,
+} from '../support/factories';
+import {
+  closeSockets,
+  connectSocket,
+  emitAck,
+  handshakeError,
+  listenTestApp,
+} from '../support/socket';
+
+/**
+ * The authorization matrix (docs/SECURITY.md, Authorization): every route as each identity.
+ * Widen COVERED as other teacher routes are built.
+ */
+const COVERED = ['/api/exams', '/api/dashboard'];
+
+interface Route {
+  method: 'get' | 'post' | 'patch' | 'delete';
+  path: string;
+  body?: (questionId: string) => object;
+}
+
+const DELIVERY = { ...DEFAULT_DELIVERY, mode: 'scheduled' };
+const { mode: _mode, ...settings } = DEFAULT_DELIVERY;
+const PUBLISH = { mode: 'live', timeLimitSec: 900, settings };
+const QUESTION = { type: 'true_false', stem: 'Changed', correct: null, points: 1 };
+
+const ROUTES: Route[] = [
+  { method: 'get', path: '/api/dashboard/stats' },
+  { method: 'get', path: '/api/exams' },
+  { method: 'post', path: '/api/exams', body: () => ({ title: 'Mine', timeLimitSec: 900 }) },
+  { method: 'get', path: '/api/exams/:id' },
+  { method: 'patch', path: '/api/exams/:id', body: () => ({ title: 'Changed' }) },
+  { method: 'patch', path: '/api/exams/:id/delivery', body: () => DELIVERY },
+  { method: 'delete', path: '/api/exams/:id' },
+  { method: 'post', path: '/api/exams/:id/duplicate' },
+  { method: 'post', path: '/api/exams/:id/publish', body: () => PUBLISH },
+  { method: 'post', path: '/api/exams/:id/questions', body: () => QUESTION },
+  {
+    method: 'patch',
+    path: '/api/exams/:id/questions/order',
+    body: (questionId) => ({ questionIds: [questionId] }),
+  },
+  { method: 'patch', path: '/api/exams/:id/questions/:questionId', body: () => QUESTION },
+  { method: 'delete', path: '/api/exams/:id/questions/:questionId' },
+  { method: 'post', path: '/api/exams/:id/questions/:questionId/duplicate' },
+];
+
+/**
+ * Student routes need no teacher (students have no accounts). Lookup and join are open to
+ * anyone with a code; the token route needs the session's participant cookie; the attempt
+ * routes need a student access token and only ever touch that participant's attempt.
+ */
+const STUDENT_ROUTES: Route[] = [
+  { method: 'post', path: '/api/student/lookup' },
+  { method: 'post', path: '/api/student/join' },
+  { method: 'post', path: '/api/student/sessions/:id/token' },
+  { method: 'post', path: '/api/student/attempt/start' },
+  { method: 'get', path: '/api/student/attempt' },
+  // Needs a valid body, or validation would answer before the participant is known.
+  {
+    method: 'post',
+    path: '/api/student/attempt/submit',
+    body: () => ({ submitKey: randomUUID() }),
+  },
+  { method: 'get', path: '/api/student/attempt/result' },
+];
+
+const SUBMIT_ROUTE = STUDENT_ROUTES.find(({ path }) => path === '/api/student/attempt/submit');
+
+/** Student routes behind a student access token. */
+const STUDENT_TOKEN_ROUTES = named(
+  STUDENT_ROUTES.filter(({ path }) => path.startsWith('/api/student/attempt')),
+);
+
+type Identity = 'studentX' | 'studentY' | 'owner' | 'otherTeacher';
+
+/**
+ * Every socket event with a handler, as each identity. Student X owns the attempt; student Y
+ * is in the same session; the owner is the teacher of that session. `ok` or the error code.
+ */
+const SOCKET_EVENTS: Record<string, Record<Identity, 'ok' | ErrorCode>> = {
+  'attempt:watch': {
+    studentX: 'ok',
+    studentY: 'NOT_FOUND',
+    owner: 'FORBIDDEN',
+    otherTeacher: 'FORBIDDEN',
+  },
+  'answer:save': {
+    studentX: 'ok',
+    studentY: 'NOT_FOUND',
+    owner: 'FORBIDDEN',
+    otherTeacher: 'FORBIDDEN',
+  },
+  'clock:ping': { studentX: 'ok', studentY: 'ok', owner: 'ok', otherTeacher: 'ok' },
+};
+
+function nameOf({ method, path }: Route): string {
+  return `${method.toUpperCase()} ${path}`;
+}
+function named(routes: Route[]) {
+  return routes.map((route) => [nameOf(route), route] as const);
+}
+const having = (param: string) => named(ROUTES.filter(({ path }) => path.includes(param)));
+
+describe('authorization matrix', () => {
+  let db: TestDatabase;
+  let t: TestApp;
+  let tokens: TokensService;
+
+  beforeAll(async () => {
+    db = await createTestDatabase();
+    t = await createTestApp(db);
+    tokens = t.app.get(TokensService);
+  });
+  afterAll(async () => {
+    await t.close();
+    await db.close();
+  });
+
+  /** A teacher with one exam of one question, ready to publish. */
+  const createOwner = async (emailVerifiedAt: Date | null = new Date()) => {
+    const teacher = await createTeacher(db.prisma, { emailVerifiedAt });
+    const exam = await createExam(db.prisma, teacher.id);
+    const question = await createQuestion(db.prisma, exam.id, { correct: { value: true } });
+    return {
+      teacherId: teacher.id,
+      examId: exam.id,
+      questionId: question.id,
+      token: tokens.signAccess(teacher),
+    };
+  };
+
+  const call = (route: Route, ids: { examId: string; questionId: string }, token?: string) => {
+    const path = route.path.replace(':questionId', ids.questionId).replace(':id', ids.examId);
+    const req = t.http()[route.method](path);
+    if (token !== undefined) void req.set('Authorization', `Bearer ${token}`);
+    return route.body ? req.send(route.body(ids.questionId)) : req;
+  };
+  const examsOf = ({ teacherId }: { teacherId: string }) =>
+    db.prisma.exam.findMany({
+      where: { ownerId: teacherId },
+      include: { questions: true, versions: true, sessions: true },
+    });
+
+  it('has an entry for every route', () => {
+    const registered = registeredRoutes(t).filter((route) =>
+      COVERED.some((prefix) => route.includes(` ${prefix}`)),
+    );
+
+    expect(registered.sort()).toEqual(ROUTES.map(nameOf).sort());
+  });
+
+  it('has an entry for every student route', () => {
+    const registered = registeredRoutes(t).filter((route) => route.includes(' /api/student'));
+
+    expect(registered.sort()).toEqual(STUDENT_ROUTES.map(nameOf).sort());
+  });
+
+  it('answers student lookups and joins without a teacher', async () => {
+    const owner = await createOwner();
+    await call(
+      { method: 'post', path: '/api/exams/:id/publish', body: () => PUBLISH },
+      owner,
+      owner.token,
+    ).expect(201);
+    const [session] = await db.prisma.examSession.findMany({ where: { examId: owner.examId } });
+    const code = session?.joinCode ?? '';
+
+    await t.http().post('/api/student/lookup').send({ code }).expect(200);
+    await t.http().post('/api/student/join').send({ code, name: 'Ama Owusu' }).expect(201);
+  });
+
+  it('gives a student token only for the cookie of that session', async () => {
+    const owner = await createOwner();
+    const publish = {
+      method: 'post',
+      path: '/api/exams/:id/publish',
+      body: () => PUBLISH,
+    } as const;
+    await call(publish, owner, owner.token).expect(201);
+    await call(publish, owner, owner.token).expect(201);
+    const [a, b] = await db.prisma.examSession.findMany({
+      where: { examId: owner.examId },
+      orderBy: { createdAt: 'asc' },
+    });
+    const student = t.http();
+    await student
+      .post('/api/student/join')
+      .send({ code: a?.joinCode, name: 'Ama Owusu' })
+      .expect(201);
+
+    await student.post(`/api/student/sessions/${a?.id}/token`).expect(200);
+    const res = await student.post(`/api/student/sessions/${b?.id}/token`).expect(401);
+    expect(res.body.error.code).toBe('UNAUTHENTICATED');
+    // A teacher token is not a participant cookie, even the owner's.
+    await t
+      .http()
+      .post(`/api/student/sessions/${a?.id}/token`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .expect(401);
+  });
+
+  it.each(named(ROUTES))('%s lets the owner in', async (_name, route) => {
+    const owner = await createOwner();
+
+    const res = await call(route, owner, owner.token);
+
+    expect([200, 201, 204]).toContain(res.status);
+  });
+
+  it.each(named(ROUTES))('%s needs a signed-in teacher', async (_name, route) => {
+    const owner = await createOwner();
+    const before = await examsOf(owner);
+
+    const res = await call(route, owner).expect(401);
+
+    expect(res.body.error.code).toBe('UNAUTHENTICATED');
+    expect(await examsOf(owner)).toEqual(before);
+  });
+
+  it.each(named(ROUTES))('%s needs a verified email', async (_name, route) => {
+    const owner = await createOwner(null);
+    const before = await examsOf(owner);
+
+    const res = await call(route, owner, owner.token).expect(403);
+
+    expect(res.body.error.code).toBe('EMAIL_NOT_VERIFIED');
+    expect(await examsOf(owner)).toEqual(before);
+  });
+
+  it.each(having(':id'))('%s hides another teacher’s exam', async (_name, route) => {
+    const a = await createOwner();
+    const b = await createOwner();
+    const before = await examsOf(b);
+
+    const res = await call(route, b, a.token).expect(404);
+
+    expect(res.body.error).toEqual({ code: 'NOT_FOUND', message: 'We couldn’t find that.' });
+    expect(await examsOf(b)).toEqual(before);
+  });
+
+  it.each(having(':questionId'))(
+    '%s hides another teacher’s question inside my exam',
+    async (_name, route) => {
+      const a = await createOwner();
+      const b = await createOwner();
+      const before = [await examsOf(a), await examsOf(b)];
+
+      const res = await call(route, { examId: a.examId, questionId: b.questionId }, a.token).expect(
+        404,
+      );
+
+      expect(res.body.error.code).toBe('NOT_FOUND');
+      expect([await examsOf(a), await examsOf(b)]).toEqual(before);
+    },
+  );
+
+  describe('student attempt routes', () => {
+    /** Student X started; student Y joined the same session and hasn't. */
+    const setupStudents = async () => {
+      const exam = await createExamSession(db.prisma);
+      const sign = async () => {
+        const participant = await createParticipant(db.prisma, exam.session.id);
+        return tokens.signStudent({
+          participantId: participant.id,
+          sessionId: exam.session.id,
+          tokenHash: participant.tokenHash,
+        });
+      };
+      return { ...exam, x: await sign(), y: await sign() };
+    };
+    const callStudent = (route: Route, token?: string) => {
+      const req = t.http()[route.method](route.path);
+      if (token !== undefined) void req.set('Authorization', `Bearer ${token}`);
+      return route.body ? req.send(route.body('')) : req;
+    };
+
+    it.each(STUDENT_TOKEN_ROUTES)('%s lets the participant in', async (_name, route) => {
+      const { x } = await setupStudents();
+      await callStudent({ method: 'post', path: '/api/student/attempt/start' }, x);
+      // The result exists only once the attempt is submitted.
+      if (route.path === '/api/student/attempt/result' && SUBMIT_ROUTE) {
+        await callStudent(SUBMIT_ROUTE, x).expect(200);
+      }
+
+      const res = await callStudent(route, x);
+
+      expect([200, 201]).toContain(res.status);
+    });
+
+    it.each(STUDENT_TOKEN_ROUTES)('%s needs a student token', async (_name, route) => {
+      const { teacher } = await setupStudents();
+
+      await callStudent(route).expect(401);
+      const res = await callStudent(route, tokens.signAccess(teacher)).expect(401);
+      expect(res.body.error.code).toBe('UNAUTHENTICATED');
+    });
+
+    it('never shows student Y the attempt of student X', async () => {
+      const { x, y } = await setupStudents();
+      await callStudent({ method: 'post', path: '/api/student/attempt/start' }, x).expect(201);
+
+      await callStudent({ method: 'get', path: '/api/student/attempt' }, y).expect(404);
+    });
+
+    it('never lets student Y submit or read the result of student X', async () => {
+      const { x, y } = await setupStudents();
+      await callStudent({ method: 'post', path: '/api/student/attempt/start' }, x).expect(201);
+
+      if (SUBMIT_ROUTE) await callStudent(SUBMIT_ROUTE, y).expect(404);
+      await callStudent({ method: 'get', path: '/api/student/attempt/result' }, y).expect(404);
+      const res = await callStudent({ method: 'get', path: '/api/student/attempt' }, x).expect(200);
+      expect((res.body as { attempt: { status: string } }).attempt.status).toBe('in_progress');
+    });
+  });
+
+  describe('socket events', () => {
+    let url: string;
+
+    beforeAll(async () => {
+      url = await listenTestApp(t);
+    });
+    afterEach(() => closeSockets());
+    afterAll(() => closeSockets());
+
+    it('has an entry for every socket event with a handler', () => {
+      const events = t.app.get(RealtimeGateway).events;
+
+      expect([...events].sort()).toEqual(Object.keys(SOCKET_EVENTS).sort());
+    });
+
+    it('refuses a socket without a token, or with a refresh-less garbage token', async () => {
+      expect((await handshakeError(url)).code).toBe('UNAUTHENTICATED');
+      expect((await handshakeError(url, 'a.b.c')).code).toBe('UNAUTHENTICATED');
+    });
+
+    it.each(Object.entries(SOCKET_EVENTS))('%s as each identity', async (event, expected) => {
+      const exam = await createExamSession(db.prisma);
+      const sign = async () => {
+        const participant = await createParticipant(db.prisma, exam.session.id);
+        return tokens.signStudent({
+          participantId: participant.id,
+          sessionId: exam.session.id,
+          tokenHash: participant.tokenHash,
+        });
+      };
+      const x = await sign();
+      const started = await t
+        .http()
+        .post('/api/student/attempt/start')
+        .set('Authorization', `Bearer ${x}`)
+        .expect(201);
+      const attemptId = (started.body as { attempt: { id: string } }).attempt.id;
+      const [question] = exam.snapshot.questions;
+      const other = await createTeacher(db.prisma, { emailVerifiedAt: new Date() });
+      const identities: Record<Identity, string> = {
+        studentX: x,
+        studentY: await sign(),
+        owner: tokens.signAccess(exam.teacher),
+        otherTeacher: tokens.signAccess(other),
+      };
+      const payloads: Record<string, unknown> = {
+        'attempt:watch': { attemptId },
+        'answer:save': {
+          attemptId,
+          questionId: question?.id,
+          response: { optionId: 'o2' },
+          timeSpentMs: 0,
+        },
+        'clock:ping': { clientSentAt: Date.now() },
+      };
+
+      let seq = 0;
+      for (const [identity, outcome] of Object.entries(expected) as [Identity, string][]) {
+        const socket = await connectSocket(url, identities[identity]);
+        const base = payloads[event] as Record<string, unknown>;
+        const payload = event === 'answer:save' ? { ...base, clientSeq: ++seq } : base;
+
+        const ack = await emitAck(socket, event as ClientEventName, payload);
+
+        if (outcome === 'ok') expect({ identity, ok: ack.ok }).toEqual({ identity, ok: true });
+        else
+          expect({ identity, code: !ack.ok && ack.error.code }).toEqual({
+            identity,
+            code: outcome,
+          });
+      }
+      // Only student X's save reached the database.
+      expect(
+        await db.prisma.answer.findMany({ where: { attemptId }, select: { clientSeq: true } }),
+      ).toEqual(event === 'answer:save' ? [{ clientSeq: 1 }] : []);
+    });
+  });
+
+  it('does not let another teacher’s question into my order', async () => {
+    const a = await createOwner();
+    const b = await createOwner();
+    const before = await examsOf(b);
+
+    await t
+      .http()
+      .patch(`/api/exams/${a.examId}/questions/order`)
+      .set('Authorization', `Bearer ${a.token}`)
+      .send({ questionIds: [b.questionId] })
+      .expect(400);
+
+    expect(await examsOf(b)).toEqual(before);
+  });
+});
+
+interface RouterLayer {
+  route?: { path: string; methods: Record<string, boolean> };
+}
+
+/** What Nest registered in Express, such as "GET /api/exams/:id". */
+function registeredRoutes({ app }: TestApp): string[] {
+  const stack = app.getHttpAdapter().getInstance().router.stack as unknown as RouterLayer[];
+  return stack.flatMap(({ route }) =>
+    route
+      ? Object.keys(route.methods).map((method) => `${method.toUpperCase()} ${route.path}`)
+      : [],
+  );
+}

@@ -7,9 +7,16 @@ import { ENV, type Env } from './config/env';
 import { RedisModule } from './lib/redis';
 import { flushSentry } from './lib/sentry';
 import { AuthModule } from './modules/auth/auth.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { ExamsModule } from './modules/exams/exams.module';
 import { HealthModule } from './modules/health/health.module';
+import { QuestionsModule } from './modules/questions/questions.module';
+import { SessionsModule } from './modules/sessions/sessions.module';
+import { StudentModule } from './modules/student/student.module';
 import { UsersModule } from './modules/users/users.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { RealtimeModule } from './realtime/realtime.module';
+import { SocketHubModule } from './realtime/socketHub';
 
 // Global so that every feature module can inject ENV.
 @Global()
@@ -28,9 +35,16 @@ export class AppModule implements OnApplicationShutdown {
         LoggerModule.forRoot({ pinoHttp: { logger }, useExisting: true }),
         PrismaModule,
         RedisModule,
+        SocketHubModule,
         HealthModule,
         AuthModule,
         UsersModule,
+        ExamsModule,
+        QuestionsModule,
+        SessionsModule,
+        StudentModule,
+        DashboardModule,
+        RealtimeModule,
       ],
       providers: [
         { provide: ENV, useValue: env },

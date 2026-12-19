@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { MAX_STUDENTS_PER_SESSION, type SessionSettings } from '@gradify/shared';
 import type { ExamSession, ExamVersion, Prisma, Question } from '../../src/generated/prisma/client';
+import { createVersionData } from '../../src/modules/exams/examVersion';
+import { toQuestionDTO } from '../../src/modules/questions/questions.serializer';
 import type { PrismaService, Tx } from '../../src/prisma/prisma.service';
 import {
   CALCULUS,
@@ -137,28 +139,11 @@ async function createExam(tx: Tx, ownerId: string, demo: DemoExam) {
 
 async function createPublishedExam(tx: Tx, ownerId: string, demo: DemoExam) {
   const { exam, questions } = await createExam(tx, ownerId, demo);
-  const snapshot = {
-    title: exam.title,
-    instructions: exam.instructions,
-    timeLimitSec: exam.timeLimitSec,
-    questions: questions.map(({ id, type, stem, options, correct, matchRules, points }) => ({
-      id,
-      type,
-      stem,
-      options,
-      correct,
-      matchRules,
-      points,
-    })),
-  };
   const version = await tx.examVersion.create({
     data: {
       examId: exam.id,
       versionNo: 1,
-      snapshot,
-      totalPoints: questions.reduce((total, { points }) => total + points, 0),
-      questionCount: questions.length,
-      contentHash: sha256(JSON.stringify(snapshot)),
+      ...createVersionData({ ...exam, questions: questions.map(toQuestionDTO) }),
       publishedAt: demo.editedAt,
       publishedBy: ownerId,
     },

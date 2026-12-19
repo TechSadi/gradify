@@ -1,16 +1,13 @@
 import type { Metadata } from 'next';
-import { NotBuiltYet } from '@/components/common/NotBuiltYet';
-import { FocusHeader } from '@/components/layout/FocusHeader';
+import { PreviewScreen } from '@/features/preview/PreviewScreen';
 
 export const metadata: Metadata = { title: 'Preview as student' };
 
-export default function PreviewAsStudentPage() {
-  return (
-    <>
-      <FocusHeader title="Preview as student" />
-      <main>
-        <NotBuiltYet />
-      </main>
-    </>
-  );
+export default async function PreviewAsStudentPage({
+  params,
+}: {
+  params: Promise<{ examId: string }>;
+}) {
+  const { examId } = await params;
+  return <PreviewScreen examId={examId} />;
 }

@@ -33,10 +33,39 @@ describe('api', () => {
     expect(headersOf(0).get('Content-Type')).toBe('application/json');
   });
 
+  it('can outlive the page', async () => {
+    fetchMock.mockResolvedValue(json(200, {}));
+    await api('/api/things', { method: 'PATCH', body: {}, keepalive: true });
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ keepalive: true });
+  });
+
   it('sends no token when auth is false', async () => {
     fetchMock.mockResolvedValue(json(200, {}));
     await api('/api/auth/signin', { method: 'POST', body: {}, auth: false });
     expect(headersOf(0).has('Authorization')).toBe(false);
+  });
+
+  it('sends a student token instead of the teacher session when given one', async () => {
+    fetchMock.mockResolvedValue(json(200, {}));
+    await api('/api/student/attempt', { token: 'student-token' });
+    expect(headersOf(0).get('Authorization')).toBe('Bearer student-token');
+  });
+
+  it('never refreshes the teacher session for a request with a student token', async () => {
+    fetchMock.mockResolvedValue(error(401, 'TOKEN_EXPIRED'));
+
+    await expect(api('/api/student/attempt', { token: 'student-token' })).rejects.toMatchObject({
+      code: 'TOKEN_EXPIRED',
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(getSession().accessToken).toBe('old-token');
+  });
+
+  it('refuses a student token combined with auth: true', async () => {
+    // @ts-expect-error The types forbid this; the check covers untyped callers.
+    await expect(api('/api/x', { auth: true, token: 'student-token' })).rejects.toThrow(/token/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('returns undefined for 204', async () => {

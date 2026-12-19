@@ -47,8 +47,8 @@ function contrast(a: string, b: string): number {
 
 describe('tokens.css', () => {
   it('finds the token tables in DESIGN-NOTES.md', () => {
-    // 49 colours in section 3.1 and 9 in 3.2. Fewer means a row no longer parses.
-    expect(documented.length).toBeGreaterThanOrEqual(58);
+    // 51 colours in section 3.1 and 9 in 3.2. Fewer means a row no longer parses.
+    expect(documented.length).toBeGreaterThanOrEqual(60);
   });
 
   it.each(documented)('$name matches DESIGN-NOTES.md', ({ name, light: l, dark: d }) => {
@@ -79,6 +79,8 @@ describe.each([
     ['--foreground', '--background'],
     ['--foreground', '--segment-active'],
     ['--foreground', '--input'],
+    ['--foreground', '--option-ground'],
+    ['--foreground', '--success-soft'],
     ['--foreground-sub', '--background'],
     ['--foreground-sub', '--surface'],
     ['--foreground-sub', '--neutral-soft'],
@@ -94,6 +96,7 @@ describe.each([
     ['--amber-text', '--amber-soft'],
     ['--success-text', '--success-soft'],
     ['--warning-text', '--warning-soft'],
+    ['--warning-text', '--card'],
     ['--danger-text', '--card'],
     ['--danger-text', '--danger-soft'],
     ['--info-text', '--info-soft'],

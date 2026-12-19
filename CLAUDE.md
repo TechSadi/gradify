@@ -61,6 +61,29 @@ Gradify is an online exam platform for teachers. Students have no accounts.
 6. Stay inside the step. If you notice something for a later step, mention
    it in the summary instead of building it.
 
+## Split feature work across subagents
+When I ask you to build a feature or step, divide the work among subagents
+instead of doing it all yourself. I don't need to ask each time.
+- Reading: one subagent reads the docs sections and mockups named in the
+  prompt, plus the related code, and reports the requirements, copy and
+  any conflicts. Use its report to write the plan.
+- Plan: the plan names each subagent, the files it owns and its tests.
+  Only start the subagents after I approve the plan.
+- Building, split by area so no two subagents edit the same file:
+  - shared + API: packages/shared first (the other parts depend on it),
+    then the apps/api module, with unit and integration tests;
+  - web: the apps/web screens and component tests. It runs at the same
+    time, working from the shared contracts written in the plan;
+  - e2e + docs: once the others are done, the Playwright specs (including
+    the 390 px no-horizontal-scroll check) and the doc updates.
+  Split further when a step has several independent routes or screens.
+- Every subagent follows the rules in this file: tests first, no weakened
+  tests, no commits.
+- You stay the integrator. Check each subagent's work against the docs,
+  pass questions between subagents, run lint, typecheck and the tests,
+  fix what fails, and write the summary.
+- Very small changes (one file or a quick fix) don't need subagents.
+
 ## Commands
 - pnpm dev             start web (3000) + api (4000)
 - pnpm build           build every workspace
