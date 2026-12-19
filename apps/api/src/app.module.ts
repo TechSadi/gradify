@@ -15,6 +15,7 @@ import { SessionsModule } from './modules/sessions/sessions.module';
 import { StudentModule } from './modules/student/student.module';
 import { UsersModule } from './modules/users/users.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { RealtimeModule } from './realtime/realtime.module';
 
 // Global so that every feature module can inject ENV.
 @Global()
@@ -41,6 +42,7 @@ export class AppModule implements OnApplicationShutdown {
         SessionsModule,
         StudentModule,
         DashboardModule,
+        RealtimeModule,
       ],
       providers: [
         { provide: ENV, useValue: env },

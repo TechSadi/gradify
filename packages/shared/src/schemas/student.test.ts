@@ -4,6 +4,7 @@ import {
   joinResponseSchema,
   joinSchema,
   lookupSchema,
+  studentAttemptSchema,
   studentNameSchema,
   studentSessionInfoSchema,
   toNameKey,
@@ -156,6 +157,7 @@ describe('request and response schemas', () => {
     timeLimitSec: 1800,
     opensAt: null,
     closesAt: null,
+    instructions: 'Answer every question. No notes.',
   };
 
   it('describe the session a student sees', () => {
@@ -171,5 +173,71 @@ describe('request and response schemas', () => {
 
   it('let nothing else into the session a student sees', () => {
     expect(studentSessionInfoSchema.safeParse({ ...info, maxStudents: 150 }).success).toBe(false);
+  });
+
+  it('carry the instructions, which may be empty but not left out', () => {
+    expect(studentSessionInfoSchema.parse({ ...info, instructions: null }).instructions).toBeNull();
+    const { instructions: _instructions, ...withoutInstructions } = info;
+    expect(studentSessionInfoSchema.safeParse(withoutInstructions).success).toBe(false);
+  });
+});
+
+describe('studentAttemptSchema', () => {
+  const QUESTION_ID = '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a51';
+  const attempt = {
+    attempt: {
+      id: '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a50',
+      status: 'in_progress',
+      startedAt: 1_796_112_000_000,
+      deadlineAt: 1_796_113_800_000,
+      questionCount: 1,
+    },
+    questions: [
+      {
+        id: QUESTION_ID,
+        number: 1,
+        type: 'mcq',
+        stem: 'Which structure is LIFO?',
+        points: 2,
+        options: [
+          { id: 'o2', text: 'Stack' },
+          { id: 'o1', text: 'Queue' },
+        ],
+      },
+    ],
+    answers: { [QUESTION_ID]: { response: { optionId: 'o2' }, clientSeq: 3 } },
+    flags: [],
+    serverNow: 1_796_112_000_500,
+    monitoring: 'standard',
+    instructions: null,
+  };
+
+  it('describes the attempt a student gets on start and read', () => {
+    expect(studentAttemptSchema.parse(attempt)).toEqual(attempt);
+  });
+
+  it('accepts an attempt with no answers yet', () => {
+    expect(studentAttemptSchema.parse({ ...attempt, answers: {} }).answers).toEqual({});
+  });
+
+  it('refuses any extra field, so no answer key can slip in', () => {
+    const [question] = attempt.questions;
+    const leaks = [
+      { ...attempt, correct: { optionId: 'o2' } },
+      { ...attempt, attempt: { ...attempt.attempt, score: 2 } },
+      { ...attempt, questions: [{ ...question, correct: { optionId: 'o2' } }] },
+      { ...attempt, questions: [{ ...question, explanation: 'Last in, first out.' }] },
+      { ...attempt, questions: [{ ...question, matchRules: {} }] },
+      {
+        ...attempt,
+        answers: { [QUESTION_ID]: { response: { optionId: 'o2' }, clientSeq: 3, isCorrect: true } },
+      },
+    ];
+    for (const leak of leaks) expect(studentAttemptSchema.safeParse(leak).success).toBe(false);
+  });
+
+  it('has times as epoch milliseconds', () => {
+    const iso = { ...attempt.attempt, deadlineAt: '2026-12-01T10:30:00.000Z' };
+    expect(studentAttemptSchema.safeParse({ ...attempt, attempt: iso }).success).toBe(false);
   });
 });

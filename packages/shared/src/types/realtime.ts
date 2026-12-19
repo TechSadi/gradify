@@ -70,6 +70,8 @@ export interface StudentSessionInfo {
   timeLimitSec: number;
   opensAt: string | null;
   closesAt: string | null;
+  /** The teacher's instructions, read before Start. Null when there are none. */
+  instructions: string | null;
 }
 
 export interface SessionCounts {

@@ -116,6 +116,7 @@ describe('student join', () => {
         timeLimitSec: 1800,
         opensAt: null,
         closesAt: null,
+        instructions: null,
       });
       expect(await participantsOf(session.id)).toEqual([]);
     });

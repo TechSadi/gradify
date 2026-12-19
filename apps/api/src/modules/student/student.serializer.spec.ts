@@ -1,5 +1,16 @@
-import { studentSessionInfoSchema } from '@gradify/shared';
-import { type StudentSessionRow, toStudentSessionInfo } from './student.serializer';
+import {
+  type ExamSnapshot,
+  examSnapshotSchema,
+  studentAttemptSchema,
+  studentSessionInfoSchema,
+} from '@gradify/shared';
+import {
+  type StudentAttemptRow,
+  type StudentSessionRow,
+  toStudentAttempt,
+  toStudentQuestions,
+  toStudentSessionInfo,
+} from './student.serializer';
 
 const row = {
   id: '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5d',
@@ -18,6 +29,7 @@ const row = {
     questionCount: 2,
     snapshot: {
       title: 'Data Structures',
+      instructions: 'Answer every question. No notes.',
       questions: [{ id: 'q1', correct: { value: true }, matchRules: {}, explanation: 'secret' }],
     },
   },
@@ -39,7 +51,15 @@ describe('toStudentSessionInfo', () => {
       timeLimitSec: 1800,
       opensAt: '2026-12-01T09:00:00.000Z',
       closesAt: '2026-12-01T11:00:00.000Z',
+      instructions: 'Answer every question. No notes.',
     });
+  });
+
+  it('sends null instructions when the version has none', () => {
+    const version = { ...row.version, snapshot: { title: 'Data Structures', instructions: null } };
+    expect(toStudentSessionInfo({ ...row, version }, Date.now()).instructions).toBeNull();
+    const old = { ...row.version, snapshot: { title: 'Data Structures' } };
+    expect(toStudentSessionInfo({ ...row, version: old }, Date.now()).instructions).toBeNull();
   });
 
   it('never carries answers, settings or limits', () => {
@@ -48,5 +68,181 @@ describe('toStudentSessionInfo', () => {
     for (const secret of ['correct', 'secret', 'matchRules', 'monitoring', 'maxStudents', 'q1']) {
       expect(json).not.toContain(secret);
     }
+  });
+});
+
+// Every field of a question or snapshot that gives the answer away, at any depth.
+const ANSWER_KEY_FIELDS = ['correct', 'accepted', 'matchRules', 'explanation', 'source'];
+
+const Q_MCQ = '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a51';
+const Q_TF = '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a52';
+const Q_BLANK = '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a53';
+const RULES = { caseSensitive: false, ignoreAccents: true, ignorePunctuation: true };
+
+/** A frozen version with every kind of answer key, plus fields a draft carries. */
+const snapshot: ExamSnapshot = examSnapshotSchema.parse({
+  title: 'Data Structures',
+  instructions: 'Answer every question. No notes.',
+  timeLimitSec: 1800,
+  questions: [
+    {
+      id: Q_MCQ,
+      type: 'mcq',
+      stem: 'Which structure is last in, first out?',
+      points: 2,
+      matchRules: RULES,
+      options: [
+        { id: 'o1', text: 'Queue' },
+        { id: 'o2', text: 'Stack' },
+        { id: 'o3', text: 'Heap' },
+      ],
+      correct: { optionId: 'o2' },
+    },
+    {
+      id: Q_TF,
+      type: 'true_false',
+      stem: 'A tree has no cycles.',
+      points: 1,
+      matchRules: RULES,
+      options: [true, false],
+      correct: { value: true },
+    },
+    {
+      id: Q_BLANK,
+      type: 'fill_blank',
+      stem: 'A FIFO structure is a ___.',
+      points: 3,
+      matchRules: RULES,
+      options: [],
+      correct: { accepted: ['queue', 'a queue'] },
+    },
+  ],
+});
+// Fields a stored question carries but a frozen one doesn't; they must not leak either.
+const withDraftFields = {
+  ...snapshot,
+  questions: snapshot.questions.map((question) => ({
+    ...question,
+    explanation: 'Because stacks push and pop at one end.',
+    source: 'import',
+  })),
+} as ExamSnapshot;
+
+const attemptRow = {
+  id: '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a50',
+  status: 'in_progress',
+  startedAt: new Date('2026-12-01T10:00:00Z'),
+  deadlineAt: new Date('2026-12-01T10:30:00Z'),
+  questionOrder: [Q_BLANK, Q_MCQ, Q_TF],
+  optionOrders: { [Q_MCQ]: ['o3', 'o1', 'o2'] },
+  version: { snapshot },
+  session: { settings: { monitoring: 'strict', shuffleOptions: true } },
+  answers: [
+    { questionId: Q_MCQ, response: { optionId: 'o2' }, clientSeq: 4 },
+    { questionId: Q_BLANK, response: { text: '' }, clientSeq: 2 },
+  ],
+} as unknown as StudentAttemptRow;
+
+/** Every key in a JSON value, at any depth. */
+function keysOf(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(keysOf);
+  if (typeof value !== 'object' || value === null) return [];
+  return Object.entries(value).flatMap(([key, inner]) => [key, ...keysOf(inner)]);
+}
+
+describe('toStudentQuestions', () => {
+  it('applies the attempt’s question order and option order, then numbers from 1', () => {
+    const questions = toStudentQuestions(snapshot, [Q_TF, Q_MCQ, Q_BLANK], {
+      [Q_MCQ]: ['o2', 'o3', 'o1'],
+    });
+
+    expect(questions.map(({ id, number }) => [id, number])).toEqual([
+      [Q_TF, 1],
+      [Q_MCQ, 2],
+      [Q_BLANK, 3],
+    ]);
+    expect(questions[1]?.options).toEqual([
+      { id: 'o2', text: 'Stack' },
+      { id: 'o3', text: 'Heap' },
+      { id: 'o1', text: 'Queue' },
+    ]);
+  });
+
+  it('gives true/false and blank questions no options', () => {
+    const questions = toStudentQuestions(snapshot, [Q_TF, Q_BLANK], {});
+
+    for (const question of questions) expect(question).not.toHaveProperty('options');
+  });
+
+  it('never copies an explanation or a source, even when a question has them', () => {
+    const questions = toStudentQuestions(withDraftFields, [Q_MCQ, Q_TF, Q_BLANK], {});
+    const leaked = keysOf(questions).filter((key) => ANSWER_KEY_FIELDS.includes(key));
+
+    expect(leaked).toEqual([]);
+    expect(JSON.stringify(questions)).not.toContain('Because stacks');
+  });
+
+  it('keeps the version’s option order when the attempt has none for a question', () => {
+    const [question] = toStudentQuestions(snapshot, [Q_MCQ], {});
+
+    expect(question?.options?.map(({ id }) => id)).toEqual(['o1', 'o2', 'o3']);
+  });
+});
+
+describe('toStudentAttempt', () => {
+  const NOW = Date.parse('2026-12-01T10:05:00Z');
+
+  it('builds the student payload (pinned: a new field fails this test)', () => {
+    const payload = toStudentAttempt(attemptRow, NOW);
+
+    expect(studentAttemptSchema.parse(payload)).toEqual(payload);
+    expect(payload).toMatchSnapshot();
+  });
+
+  it('never carries a field of the answer key, at any depth', () => {
+    const payload = toStudentAttempt(attemptRow, NOW);
+    const leaked = keysOf(payload).filter((key) => ANSWER_KEY_FIELDS.includes(key));
+
+    expect(leaked).toEqual([]);
+    const json = JSON.stringify(payload);
+    for (const secret of ['a queue', 'ignoreAccents', 'shuffleOptions']) {
+      expect(json).not.toContain(secret);
+    }
+  });
+
+  it('refuses a snapshot that is not a frozen version', () => {
+    const row = { ...attemptRow, version: { snapshot: withDraftFields } } as StudentAttemptRow;
+
+    expect(() => toStudentAttempt(row, NOW)).toThrow();
+  });
+
+  it('uses the attempt’s order and option order', () => {
+    const { questions } = toStudentAttempt(attemptRow, NOW);
+
+    expect(questions.map(({ id }) => id)).toEqual([Q_BLANK, Q_MCQ, Q_TF]);
+    expect(questions[1]?.options?.map(({ id }) => id)).toEqual(['o3', 'o1', 'o2']);
+  });
+
+  it('sends times as epoch milliseconds, monitoring and the instructions', () => {
+    const payload = toStudentAttempt(attemptRow, NOW);
+
+    expect(payload.attempt).toEqual({
+      id: attemptRow.id,
+      status: 'in_progress',
+      startedAt: Date.parse('2026-12-01T10:00:00Z'),
+      deadlineAt: Date.parse('2026-12-01T10:30:00Z'),
+      questionCount: 3,
+    });
+    expect(payload.serverNow).toBe(NOW);
+    expect(payload.monitoring).toBe('strict');
+    expect(payload.instructions).toBe('Answer every question. No notes.');
+    expect(payload.flags).toEqual([]);
+  });
+
+  it('sends the saved answers by question id with their clientSeq', () => {
+    expect(toStudentAttempt(attemptRow, NOW).answers).toEqual({
+      [Q_MCQ]: { response: { optionId: 'o2' }, clientSeq: 4 },
+      [Q_BLANK]: { response: { text: '' }, clientSeq: 2 },
+    });
   });
 });

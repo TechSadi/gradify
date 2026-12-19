@@ -1,5 +1,11 @@
-import { randomInt, randomUUID } from 'node:crypto';
-import { DEFAULT_DELIVERY, GRACE_SEC, type SessionSettings } from '@gradify/shared';
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
+import {
+  DEFAULT_DELIVERY,
+  type ExamSnapshot,
+  examSnapshotSchema,
+  GRACE_SEC,
+  type SessionSettings,
+} from '@gradify/shared';
 import type { Prisma } from '../../src/generated/prisma/client';
 import type { Tx } from '../../src/prisma/prisma.service';
 
@@ -132,4 +138,89 @@ export async function createHistory(db: Tx) {
     },
   });
   return { teacher, exam, version, session, attempt };
+}
+
+const RULES = { caseSensitive: false, ignoreAccents: true, ignorePunctuation: false };
+
+/**
+ * A valid frozen version (examSnapshotSchema) of three questions with fresh UUIDs and their
+ * answer keys: multiple choice (2 points), true/false (1) and fill in the blank (2).
+ */
+export function examSnapshot(overrides: Partial<ExamSnapshot> = {}): ExamSnapshot {
+  return examSnapshotSchema.parse({
+    title: 'Data Structures',
+    instructions: 'Answer every question. No notes.',
+    timeLimitSec: 1800,
+    questions: [
+      {
+        id: randomUUID(),
+        type: 'mcq',
+        stem: 'Which structure is last in, first out?',
+        points: 2,
+        matchRules: RULES,
+        options: [
+          { id: 'o1', text: 'Queue' },
+          { id: 'o2', text: 'Stack' },
+          { id: 'o3', text: 'Heap' },
+        ],
+        correct: { optionId: 'o2' },
+      },
+      {
+        id: randomUUID(),
+        type: 'true_false',
+        stem: 'A tree has no cycles.',
+        points: 1,
+        matchRules: RULES,
+        options: [true, false],
+        correct: { value: true },
+      },
+      {
+        id: randomUUID(),
+        type: 'fill_blank',
+        stem: 'A FIFO structure is a ___.',
+        points: 2,
+        matchRules: RULES,
+        options: [],
+        correct: { accepted: ['queue', 'a queue'] },
+      },
+    ],
+    ...overrides,
+  });
+}
+
+/** A teacher's published exam (examSnapshot) with one session: scheduled and open by default. */
+export async function createExamSession(
+  db: Tx,
+  data: Partial<Prisma.ExamSessionUncheckedCreateInput> = {},
+) {
+  const teacher = await createTeacher(db, { emailVerifiedAt: new Date() });
+  const exam = await createExam(db, teacher.id);
+  const snapshot = examSnapshot();
+  const version = await createVersion(db, exam, {
+    snapshot,
+    totalPoints: snapshot.questions.reduce((total, { points }) => total + points, 0),
+    questionCount: snapshot.questions.length,
+  });
+  const session = await createSession(db, version, {
+    mode: 'scheduled',
+    state: 'scheduled',
+    opensAt: new Date(Date.now() - 3_600_000),
+    closesAt: new Date(Date.now() + 3_600_000),
+    timeLimitSec: 1800,
+    ...data,
+  });
+  return { teacher, exam, version, session, snapshot };
+}
+
+/** A student who joined the session; `tokenHash` is the hash of their participant token. */
+export function createParticipant(db: Tx, sessionId: string) {
+  const name = `Student ${randomUUID()}`;
+  return db.participant.create({
+    data: {
+      sessionId,
+      name,
+      nameKey: name.toLowerCase(),
+      tokenHash: createHash('sha256').update(randomBytes(32)).digest('hex'),
+    },
+  });
 }

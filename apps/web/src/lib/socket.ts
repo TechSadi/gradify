@@ -1,0 +1,190 @@
+import {
+  type Ack,
+  type ClientEventAckData,
+  type ClientEventName,
+  type ClientEventPayload,
+  type ClientToServerEvents,
+  type ErrorCode,
+  type ServerToClientEvents,
+  SOCKET_ACK_TIMEOUT_MS,
+} from '@gradify/shared';
+import { io, type Socket } from 'socket.io-client';
+import { SOCKET_URL } from '@/config';
+import { getStudentToken, refreshStudentToken } from '@/features/join/studentApi';
+import { ApiError, NetworkError } from './apiErrors';
+import { clearSession, getSession, refreshSession } from './auth/session';
+
+// The Socket.IO client (docs/SOCKET-EVENTS.md, Connecting and Acks). One socket per tab, made
+// after sign-in or join. The handshake token is the only credential, read again on every
+// (re)connect so a refreshed token is used straight away.
+
+export type TypedSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
+
+export type SocketTarget = { kind: 'teacher' } | { kind: 'student'; sessionId: string };
+
+/** Refusals that end this socket for good: the page must send the user elsewhere. */
+export type SocketFatalCode = Extract<ErrorCode, 'UNAUTHENTICATED' | 'PARTICIPANT_REPLACED'>;
+
+export interface SocketHandlers {
+  /**
+   * The socket has stopped and will not reconnect. UNAUTHENTICATED: a teacher is signed out
+   * (already done here), a student goes back to /join. PARTICIPANT_REPLACED: "You continued on
+   * another device. This tab is closed." Called at most once.
+   */
+  onFatal?(code: SocketFatalCode): void;
+  /**
+   * Too many open sockets for this identity. The connection shows as having trouble; the
+   * socket tries again every SOCKET_RETRY_DELAY_MS, so closing other tabs fixes it.
+   */
+  onRateLimited?(): void;
+}
+
+export interface AppSocket {
+  /** For listening to server events. Emit through emitWithAck. */
+  readonly socket: TypedSocket;
+  /**
+   * Sends a client event and resolves with its ack, a refusal included (`{ ok: false, error }`).
+   * Rejects with AckTimeoutError when no ack comes in time; answer:save and integrity:event
+   * then go back to the offline queue, commands show "That didn't go through. Try again."
+   */
+  emitWithAck<E extends ClientEventName>(
+    event: E,
+    payload: ClientEventPayload<E>,
+    timeoutMs?: number,
+  ): Promise<Ack<ClientEventAckData[E]>>;
+  /** Disconnects for good (leaving the page, signing out). */
+  close(): void;
+}
+
+/** The ack didn't arrive in time. A NetworkError, so callers treat it as a lost connection. */
+export class AckTimeoutError extends NetworkError {
+  constructor(readonly event: ClientEventName) {
+    super();
+    this.name = 'AckTimeoutError';
+  }
+}
+
+const RECONNECTION_DELAY_MAX_MS = 10_000;
+/**
+ * socket.io-client does not reconnect by itself after the server's middleware refuses the
+ * handshake, so retries after RATE_LIMITED or an unreachable refresh wait this long.
+ */
+export const SOCKET_RETRY_DELAY_MS = RECONNECTION_DELAY_MAX_MS;
+
+type RefreshOutcome = 'refreshed' | 'retry' | SocketFatalCode;
+
+export function createSocket(target: SocketTarget, handlers: SocketHandlers = {}): AppSocket {
+  const currentToken = (): string | null =>
+    target.kind === 'teacher' ? getSession().accessToken : getStudentToken(target.sessionId);
+
+  const socket: TypedSocket = io(SOCKET_URL, {
+    auth: (cb) => cb({ token: currentToken() }),
+    transports: ['websocket', 'polling'],
+    reconnectionDelayMax: RECONNECTION_DELAY_MAX_MS,
+    // Listeners first, then connect, so no early refusal is missed.
+    autoConnect: false,
+  });
+
+  let closed = false;
+  /** One refresh per expired token: set after a refresh, cleared by a successful connection. */
+  let refreshed = false;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const stop = () => {
+    closed = true;
+    clearTimeout(retryTimer);
+    socket.disconnect();
+  };
+
+  const fail = (code: SocketFatalCode) => {
+    if (closed) return;
+    stop();
+    // Same as lib/api.ts after a second token error: the teacher is signed out.
+    if (code === 'UNAUTHENTICATED' && target.kind === 'teacher') clearSession();
+    handlers.onFatal?.(code);
+  };
+
+  const reconnect = () => {
+    if (!closed) socket.connect();
+  };
+
+  const retryLater = () => {
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(reconnect, SOCKET_RETRY_DELAY_MS);
+  };
+
+  const refresh = async (): Promise<RefreshOutcome> => {
+    try {
+      if (target.kind === 'teacher') {
+        return (await refreshSession()) === 'signedIn' ? 'refreshed' : 'UNAUTHENTICATED';
+      }
+      await refreshStudentToken(target.sessionId);
+      return 'refreshed';
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'PARTICIPANT_REPLACED') return error.code;
+      if (error instanceof ApiError && error.status === 401) return 'UNAUTHENTICATED';
+      // Unreachable API, a 5xx or a 429: the token may still be refreshable later.
+      return 'retry';
+    }
+  };
+
+  const onTokenExpired = async () => {
+    if (refreshed) return fail('UNAUTHENTICATED');
+    const outcome = await refresh();
+    if (outcome === 'retry') return retryLater();
+    if (outcome !== 'refreshed') return fail(outcome);
+    refreshed = true;
+    reconnect();
+  };
+
+  socket.on('connect', () => {
+    refreshed = false;
+  });
+
+  socket.on('connect_error', (err: Error & { data?: { code?: unknown } }) => {
+    if (closed) return;
+    const code = err.data?.code;
+    // No code: a transport error, which Socket.IO retries itself with backoff.
+    if (typeof code !== 'string') return;
+    switch (code) {
+      case 'TOKEN_EXPIRED':
+        void onTokenExpired();
+        return;
+      case 'UNAUTHENTICATED':
+      case 'PARTICIPANT_REPLACED':
+        fail(code);
+        return;
+      case 'RATE_LIMITED':
+        handlers.onRateLimited?.();
+        retryLater();
+        return;
+      default:
+        // Any other refusal (INTERNAL_ERROR): try again later rather than stay offline.
+        retryLater();
+    }
+  });
+
+  // The teacher let this student continue on another device; the server disconnects next.
+  socket.on('participant:replaced', () => fail('PARTICIPANT_REPLACED'));
+
+  socket.connect();
+
+  return {
+    socket,
+    emitWithAck(event, payload, timeoutMs = SOCKET_ACK_TIMEOUT_MS) {
+      type AckOf = Ack<ClientEventAckData[typeof event]>;
+      // socket.io's mapped event types can't follow a generic event name, so this one call is
+      // loosely typed; the signature above keeps every caller exact.
+      const timed = socket.timeout(timeoutMs) as unknown as {
+        emit(name: string, data: unknown, ack: (err: Error | null, response: AckOf) => void): void;
+      };
+      return new Promise<AckOf>((resolve, reject) => {
+        timed.emit(event, payload, (err, response) => {
+          if (err) reject(new AckTimeoutError(event));
+          else resolve(response);
+        });
+      });
+    },
+    close: stop,
+  };
+}

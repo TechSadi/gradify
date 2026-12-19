@@ -27,31 +27,35 @@ The `io.use()` middleware (`apps/api/src/realtime/socketAuth.ts`) verifies the J
 | `teacher` | `{ kind: 'teacher', userId }` | `teacher:<userId>` |
 | `student` | `{ kind: 'student', participantId, sessionId }` | `participant:<participantId>`, `session:<sessionId>:students` |
 
-A student token is refused if its participant was replaced (other-device rejoin) or its session has ended more than 24 h ago. A rejected handshake reaches the client's `connect_error` with `err.data = { code, message }`:
+A teacher token is refused like on every teacher route: the user must exist, the token's `sv` must match and the email must be verified. A student token is refused if its participant was replaced (other-device rejoin) or its session has ended more than 24 h ago. A rejected handshake reaches the client's `connect_error` with `err.data = { code, message }`:
 
 | Code | Meaning | What the web client does |
 | --- | --- | --- |
-| `UNAUTHENTICATED` | No token, bad signature, unknown user/participant, wrong `typ` | Teacher: sign out. Student: back to `/join` with "Your exam link has expired. Join again with the code." |
-| `TOKEN_EXPIRED` | Access token expired | Refresh once (`/api/auth/refresh` or `/api/student/sessions/:id/token`) and reconnect. Expired again right after → as `UNAUTHENTICATED` |
+| `UNAUTHENTICATED` | No token, bad signature, unknown user/participant, wrong `typ` | Stops reconnecting. Teacher: sign out. Student: back to `/join` with "Your exam link has expired. Join again with the code." |
+| `TOKEN_EXPIRED` | Access token expired | Refresh once (`/api/auth/refresh` or `/api/student/sessions/:id/token`) and reconnect. Expired again right after → as `UNAUTHENTICATED`. If the refresh can't reach the API (network, 5xx, 429), try again in 10 s |
+| `EMAIL_NOT_VERIFIED` | Teacher whose email isn't verified | Nothing special: tries again in 10 s, as for `INTERNAL_ERROR`. Teacher pages already send unverified teachers to `/verify-email` (`RequireTeacher`), so their pages open no socket |
 | `PARTICIPANT_REPLACED` | The teacher let this student continue on another device | Show "You continued on another device. This tab is closed." and stop reconnecting |
-| `RATE_LIMITED` | Too many open sockets (teacher 10, student 3) | Show the connection as having trouble; closing other tabs fixes it |
+| `RATE_LIMITED` | Too many open sockets (teacher 10, student 3) | Show the connection as having trouble and try again every 10 s (`SOCKET_RETRY_DELAY_MS`); closing other tabs fixes it |
+| `INTERNAL_ERROR` | Unexpected failure during the handshake (the real error is only logged) | Try again in 10 s |
+
+Socket.IO doesn't reconnect by itself after the server refuses a handshake, so `apps/web/src/lib/socket.ts` schedules those retries itself; transport errors (no `code`) keep Socket.IO's own backoff. The token is read again on every (re)connect, so a refreshed token is used straight away.
 
 A message over 64 KB (`MAX_SOCKET_PAYLOAD_BYTES`, Socket.IO's `maxHttpBufferSize`) closes the connection. The largest valid client payload (`answer:save` with a 500-character blank answer) is under 2 KB.
 
 ## Acks
 
-**Rules for every client → server event:** the handler wrapper (`apps/api/src/realtime/handler.ts`) applies the event's rate limit, validates the payload with its schema from `clientEventSchemas`, and only then runs the handler, which checks permissions before doing anything. Every acknowledged event answers:
+**Rules for every client → server event:** the handler wrapper (`apps/api/src/realtime/handler.ts`) applies the event's rate limit, validates the payload with its schema from `clientEventSchemas`, refuses the wrong kind of identity, and only then runs the handler, which checks permissions before doing anything. Every acknowledged event answers:
 
 ```ts
 { ok: true, data }                        // data per event, below
-{ ok: false, error: { code, message } }
+{ ok: false, error: { code, message, details? } }
 ```
 
-Codes every event can return: `VALIDATION_ERROR` (message names the first problem), `RATE_LIMITED`, `INTERNAL_ERROR` ("Something went wrong.", the real error is only logged), `FORBIDDEN` (wrong kind of identity for this event, e.g. a student sending a teacher command). Handlers add their own codes. Payloads are strict: unknown fields are rejected. Ids are UUIDs. Every time in a payload or an ack (`serverNow`, `endsAt`, `deadlineAt`, `joinedAt`, `savedAt`…) is a number: epoch milliseconds. One exception: `StudentSessionInfo = { sessionId, joinCode, mode, state, examTitle, teacherName, questionCount, timeLimitSec, opensAt, closesAt }` is also the REST answer of the student lookup and join (`docs/ARCHITECTURE.md` › Student access), so its `opensAt` and `closesAt` are ISO strings (or null).
+Codes every event can return: `VALIDATION_ERROR` (message names the first problem as `path: message`, e.g. "attemptId: Invalid UUID"), `RATE_LIMITED`, `INTERNAL_ERROR` ("Something went wrong.", the real error is only logged), `FORBIDDEN` (wrong kind of identity for this event, e.g. a student sending a teacher command). Handlers add their own codes. Payloads are strict: unknown fields are rejected. Ids are UUIDs. Every time in a payload or an ack (`serverNow`, `endsAt`, `deadlineAt`, `joinedAt`, `savedAt`…) is a number: epoch milliseconds. One exception: `StudentSessionInfo = { sessionId, joinCode, mode, state, examTitle, teacherName, questionCount, timeLimitSec, opensAt, closesAt, instructions }` is also the REST answer of the student lookup and join (`docs/ARCHITECTURE.md` › Student access), so its `opensAt` and `closesAt` are ISO strings (or null).
 
-"Owner" means the teacher who owns the session (`exam_sessions.ownerId = socket.data.userId`), checked from the database on every command, never from client data. "This participant" means `socket.data.participantId`, and the attempt must belong to it.
+"Owner" means the teacher who owns the session (`exam_sessions.ownerId = socket.data.userId`), checked from the database on every command, never from client data. "This participant" means `socket.data.participantId`, and the attempt must belong to it. A session or attempt that isn't yours answers `NOT_FOUND`, never `FORBIDDEN`, so ids can't be probed.
 
-Clients wait up to 8 s for an ack (`emitWithAck` timeout). On timeout, `answer:save` and `integrity:event` go back into the offline queue; commands show "That didn't go through. Try again."
+Clients wait up to 8 s for an ack (`emitWithAck` timeout, `SOCKET_ACK_TIMEOUT_MS`). A refusal resolves like any ack (`{ ok: false, error }`); no ack in time rejects with `AckTimeoutError` (a `NetworkError`, in `apps/web/src/lib/socket.ts`). On timeout, `answer:save` and `integrity:event` go back into the offline queue; commands show "That didn't go through. Try again."
 
 ## Events: live classroom (teacher)
 
@@ -82,8 +86,8 @@ Clients wait up to 8 s for an ack (`emitWithAck` timeout). On timeout, `answer:s
 
 | Event | Direction | Payload | Who may send it | Response |
 | --- | --- | --- | --- | --- |
-| `attempt:watch` | client → server | `{ attemptId }` | This participant's attempt | Ack data: `{ status, deadlineAt, serverNow, sessionState }`. Sent on every (re)connect so the client resyncs the clock and learns if the attempt was finalized while offline |
-| `answer:save` | client → server | `{ attemptId, questionId, response, clientSeq, timeSpentMs }`. `response` is `{ optionId }` (MCQ), `{ value: boolean }` (TF) or `{ text }` (blank, trimmed, 0–500 chars; empty clears). `clientSeq` positive int, increasing per attempt. `timeSpentMs` 0–3,600,000, time on this question since the last save | This participant, attempt `in_progress`. Errors: `ATTEMPT_SUBMITTED` (finalized; client goes to the result screen), `DEADLINE_PASSED` (after `deadlineAt + graceSec`), `SESSION_PAUSED`, `QUESTION_NOT_IN_EXAM`, `RESPONSE_INVALID` (shape doesn't match the type, or option id not in the question) | Conditional upsert (only if `clientSeq` is newer). Ack data: `{ savedAt, clientSeq, stale: boolean }`. `stale: true` means a newer save already exists; the client drops this one. Teacher room gets a batched `roster:update` with the new `answered` count |
+| `attempt:watch` | client → server | `{ attemptId }` | This participant's attempt. Errors: `NOT_FOUND` (missing or not this participant's), `FORBIDDEN` (teacher socket) | Ack data: `{ status, deadlineAt, serverNow, sessionState }` (`sessionState` worked out at `serverNow`). Sent on every (re)connect so the client resyncs the clock and learns if the attempt was finalized while offline |
+| `answer:save` | client → server | `{ attemptId, questionId, response, clientSeq, timeSpentMs }`. `response` is `{ optionId }` (MCQ), `{ value: boolean }` (TF) or `{ text }` (blank, trimmed, 0–500 chars; empty clears and is stored as `{ text: '' }`). `clientSeq` positive int, increasing per attempt. `timeSpentMs` 0–3,600,000, time on this question since the last save | This participant, attempt `in_progress`. Checked in this order: `NOT_FOUND` (missing or not this participant's), `ATTEMPT_SUBMITTED` (finalized; client goes to the result screen), `SESSION_PAUSED`, `DEADLINE_PASSED` (after `deadlineAt + graceSec`), `QUESTION_NOT_IN_EXAM` (not in the attempt's version), `RESPONSE_INVALID` (shape doesn't match the type, or option id not in the question). `FORBIDDEN` for a teacher socket | Conditional upsert (only if `clientSeq` is newer, and only while the attempt is still `in_progress`; `timeSpentMs` adds up). Ack data, always all three: `{ savedAt, clientSeq, stale: boolean }`. `stale: true` means a newer save already exists: `savedAt` and `clientSeq` are the stored row's, and the client drops this one. A finalize that lands between the checks and the upsert answers `ATTEMPT_SUBMITTED`. Teacher room gets a batched `roster:update` with the new `answered` count |
 | `clock:ping` | client → server | `{ clientSentAt }` | Any socket | Ack data: `{ serverNow }`. Client keeps the median offset of the last 3 pings. Sent on connect and every 60 s |
 | `integrity:event` | client → server | `{ attemptId, type, at, durationMs? }`. `type` ∈ `tab_hidden`, `window_blur`, `fullscreen_exit`, `fullscreen_unsupported`, `copy_blocked`, `paste_blocked`, `context_menu_blocked`. `at` is client epoch ms (server also stamps its own time; reports show server time) | This participant, attempt `in_progress`, session monitoring ≠ `off` (otherwise ack `{ ignored: true }`) | Stored in `integrity_events`. Same type within 1 s is merged. Ack data: `{ violationCount, autoSubmitted: boolean }`. If Strict with `strictAutoSubmitAfter` reached: attempt finalized with `violations`, then `attempt:submitted`. Teacher room gets `roster:update` with the flag |
 | `attempt:submitted` | server → `participant:<id>` | `{ attemptId, reason: 'student'\|'time_up'\|'teacher_ended'\|'window_closed'\|'violations', score, maxScore, percent }` | Server only. After any finalize, so every tab of the student (and a tab that was offline, on reconnect) moves to the result screen | n/a. Result screen shows score only (decided). `time_up` shows the "Time's up" variant |

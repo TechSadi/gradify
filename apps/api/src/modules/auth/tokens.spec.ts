@@ -159,6 +159,52 @@ describe('TokensService', () => {
       expect(first.raw).not.toBe(second.raw);
     });
   });
+
+  describe('verifyAny', () => {
+    const STUDENT = {
+      participantId: '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5c',
+      sessionId: '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5d',
+      tokenHash: 'ab'.repeat(32),
+    };
+
+    it('tells a teacher token from a student token', () => {
+      expect(tokens.verifyAny(tokens.signAccess(USER))).toEqual({
+        typ: 'teacher',
+        userId: USER.id,
+        sessionVersion: 3,
+      });
+      expect(tokens.verifyAny(tokens.signStudent(STUDENT))).toEqual({
+        typ: 'student',
+        participantId: STUDENT.participantId,
+        sessionId: STUDENT.sessionId,
+        binding: 'ab'.repeat(8),
+      });
+    });
+
+    it('refuses another type, a bad signature and garbage', () => {
+      const other = jwt.sign({ typ: 'refresh' }, SECRET, { subject: USER.id });
+      const forged = jwt.sign({ typ: 'teacher', sv: 0 }, 'x'.repeat(64), { subject: USER.id });
+
+      for (const token of [other, forged, 'not.a.token']) {
+        expect(() => tokens.verifyAny(token)).toThrow(
+          expect.objectContaining({ code: 'UNAUTHENTICATED' }),
+        );
+      }
+    });
+
+    it('says TOKEN_EXPIRED for an expired token of either type', () => {
+      jest.useFakeTimers({ now: new Date('2026-12-01T10:00:00Z') });
+      const teacher = tokens.signAccess(USER);
+      const student = tokens.signStudent(STUDENT);
+      jest.setSystemTime(new Date('2026-12-01T10:16:00Z'));
+
+      for (const token of [teacher, student]) {
+        expect(() => tokens.verifyAny(token)).toThrow(
+          expect.objectContaining({ code: 'TOKEN_EXPIRED' }),
+        );
+      }
+    });
+  });
 });
 
 /** A token signed with "none". jsonwebtoken refuses to make one, so build it. */

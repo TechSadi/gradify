@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { JOIN_CODE_LENGTH, MAX_STUDENT_NAME_LENGTH, MIN_STUDENT_NAME_LENGTH } from '../constants';
+import { answerResponseSchema } from '../events';
 import { collapseSpaces } from '../grading/normalize';
-import type { StudentSessionInfo } from '../types/realtime';
-import { SESSION_MODES, SESSION_STATES } from './exam';
+import type { AttemptStatus, StudentSessionInfo } from '../types/realtime';
+import { MONITORING_LEVELS, SESSION_MODES, SESSION_STATES } from './exam';
 import { QUESTION_TYPES } from './question';
 
 /**
@@ -95,6 +96,8 @@ export const studentSessionInfoSchema = z.strictObject({
   timeLimitSec: z.int(),
   opensAt: z.iso.datetime().nullable(),
   closesAt: z.iso.datetime().nullable(),
+  /** The teacher's instructions, read before Start. Null when there are none. */
+  instructions: z.string().nullable(),
 }) satisfies z.ZodType<StudentSessionInfo>;
 
 export const joinResponseSchema = z.strictObject({
@@ -108,3 +111,41 @@ export type JoinResponse = z.infer<typeof joinResponseSchema>;
 /** POST /api/student/sessions/:id/token. */
 export const studentTokenResponseSchema = z.strictObject({ accessToken: z.string().min(1) });
 export type StudentTokenResponse = z.infer<typeof studentTokenResponseSchema>;
+
+// Taking an exam (docs/ARCHITECTURE.md, What the student receives)
+
+export const ATTEMPT_STATUSES = [
+  'not_started',
+  'in_progress',
+  'submitted',
+  'voided',
+] as const satisfies AttemptStatus[];
+
+const epochMsSchema = z.int().nonnegative();
+
+/**
+ * POST /api/student/attempt/start and GET /api/student/attempt: the student's attempt, its
+ * questions in their order and the answers saved so far. Strict at every level, so no answer key,
+ * score or setting can slip in. Times are epoch milliseconds, like `serverNow`.
+ */
+export const studentAttemptSchema = z.strictObject({
+  attempt: z.strictObject({
+    id: z.uuid(),
+    status: z.enum(ATTEMPT_STATUSES),
+    startedAt: epochMsSchema.nullable(),
+    deadlineAt: epochMsSchema.nullable(),
+    questionCount: z.int(),
+  }),
+  questions: z.array(studentQuestionSchema),
+  /** By question id: the latest saved response and its `clientSeq`. */
+  answers: z.record(
+    z.uuid(),
+    z.strictObject({ response: answerResponseSchema, clientSeq: z.int().positive() }),
+  ),
+  /** "Flag for review" lives on the client, so the server always sends []. */
+  flags: z.array(z.string()),
+  serverNow: epochMsSchema,
+  monitoring: z.enum(MONITORING_LEVELS),
+  instructions: z.string().nullable(),
+});
+export type StudentAttempt = z.infer<typeof studentAttemptSchema>;

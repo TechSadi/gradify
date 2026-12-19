@@ -66,9 +66,9 @@ gradify/
 │   │   │   ├── reset.ts              # empties the local database
 │   │   │   ├── seed.ts               # mockup demo data (Dr. A. Ndiaye, 38 students…)
 │   │   │   └── seed/                 # the demo data itself
-│   │   ├── test/                     # integration/*.int-spec.ts, support/ (Testcontainers setup, factories, socket helpers)
+│   │   ├── test/                     # integration/*.int-spec.ts, support/ (Testcontainers setup, factories, socket.ts: socket.io-client helpers)
 │   │   └── src/
-│   │       ├── main.ts               # bootstrap: helmet, CORS, cookies, pino, Socket.IO adapter, shutdown hooks
+│   │       ├── main.ts               # bootstrap: helmet, CORS, cookies, pino, shutdown hooks (Socket.IO attaches in realtime/gateway.ts)
 │   │       ├── app.module.ts
 │   │       ├── app.setup.ts          # middleware in order, shared by main.ts and the tests
 │   │       ├── config/env.ts         # reads and validates env vars at boot (only place that reads process.env)
@@ -90,7 +90,7 @@ gradify/
 │   │       │   ├── imports/
 │   │       │   ├── sessions/
 │   │       │   ├── student/          #   join, token, attempt read/start/submit
-│   │       │   ├── attempts/         #   saveAnswer, finalize
+│   │       │   ├── attempts/         #   start, read, watch, saveAnswer, finalize; responseFit.ts (response fits the question)
 │   │       │   ├── grading/
 │   │       │   ├── live/
 │   │       │   ├── integrity/
@@ -102,21 +102,23 @@ gradify/
 │   │       │   ├── email/            #   EmailService, transports/ (SMTP, Resend), templates/*.tsx
 │   │       │   └── jobs/             #   JobRunner, MaintenanceService
 │   │       ├── realtime/
-│   │       │   ├── gateway.ts        # Socket.IO setup, registers handlers
-│   │       │   ├── socketAuth.ts     # handshake JWT check
+│   │       │   ├── realtime.module.ts # RealtimeModule: provides the gateway
+│   │       │   ├── gateway.ts        # Socket.IO setup on Nest's HTTP server, registers handlers
+│   │       │   ├── types.ts          # SocketIdentity, AppServer, AppSocket
+│   │       │   ├── socketAuth.ts     # handshake JWT check, open-socket cap, private rooms
 │   │       │   ├── handler.ts        # onEvent wrapper: rate limit → zod → handler → ack
-│   │       │   ├── socketRateLimit.ts
+│   │       │   ├── socketRateLimit.ts # per-identity limits, in memory
 │   │       │   ├── presence.ts       # in-memory participant presence
 │   │       │   ├── rosterBatcher.ts  # 1 s batching of roster:update
 │   │       │   ├── deadlineScheduler.ts
-│   │       │   └── handlers/         # live.handlers.ts, attempt.handlers.ts, integrity.handlers.ts
+│   │       │   └── handlers/         # attempt.handlers.ts (attempt:watch, answer:save), clock.handlers.ts (clock:ping), live.handlers.ts, integrity.handlers.ts
 │   │       └── lib/
 │   │           ├── logger.ts
 │   │           ├── keyedLock.ts      # per-session mutex
 │   │           ├── storage/          # B2 client, presign, keys
 │   │           ├── redis.ts          # Upstash client with in-memory fallback
 │   │           ├── importProcess.ts  # spawns the Python worker with limits
-│   │           └── ids.ts            # join codes
+│   │           └── ids.ts            # join codes, uuidv7 (ids needed before the insert)
 │   └── web/                          # @gradify/web — Next.js 15 App Router
 │       ├── next.config.ts            # rewrites /api/* → API_ORIGIN, security headers, CSP
 │       ├── tailwind.config.ts        # maps tokens.css to Tailwind names

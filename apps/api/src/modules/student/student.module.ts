@@ -1,5 +1,6 @@
 import { JOIN_ANOMALY } from '@gradify/shared';
 import { Module } from '@nestjs/common';
+import { AttemptsModule } from '../attempts/attempts.module';
 import { AuthModule } from '../auth/auth.module';
 import {
   DEFAULT_JOIN_MIN_RESPONSE_MS,
@@ -12,7 +13,7 @@ import { StudentController } from './student.controller';
 import { StudentService } from './student.service';
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, AttemptsModule],
   controllers: [StudentController],
   providers: [
     StudentService,

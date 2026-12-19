@@ -5,12 +5,14 @@ import {
   type LookupInput,
   lookupSchema,
   PARTICIPANT_COOKIE_PREFIX,
+  type StudentAttempt,
   type StudentSessionInfo,
   type StudentTokenResponse,
 } from '@gradify/shared';
 import {
   Body,
   Controller,
+  Get,
   Header,
   HttpCode,
   Inject,
@@ -21,10 +23,16 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { CookieOptions, Request, Response } from 'express';
+import {
+  type AuthenticatedParticipant,
+  CurrentParticipant,
+} from '../../common/decorators/currentParticipant.decorator';
 import { Public } from '../../common/decorators/public.decorator';
+import { StudentGuard } from '../../common/guards/student.guard';
 import { uuidParam } from '../../common/pipes/uuidParam.pipe';
 import { ZodValidationPipe } from '../../common/pipes/zodValidation.pipe';
 import { ENV, type Env } from '../../config/env';
+import { AttemptsService } from '../attempts/attempts.service';
 import { isSecureAppUrl } from '../auth/cookies';
 import { JoinGuard } from './join.guard';
 import { StudentService } from './student.service';
@@ -39,6 +47,7 @@ export class StudentController {
 
   constructor(
     private readonly students: StudentService,
+    private readonly attempts: AttemptsService,
     @Inject(ENV) env: Pick<Env, 'APP_URL'>,
   ) {
     this.secureCookies = isSecureAppUrl(env.APP_URL);
@@ -82,6 +91,32 @@ export class StudentController {
   @Header('Cache-Control', 'no-store')
   token(@Param('id', uuidParam) id: string, @Req() req: Request): Promise<StudentTokenResponse> {
     return this.students.refreshToken(id, participantCookie(req, id));
+  }
+
+  /**
+   * Scheduled exams: the student pressed Start. 201 with a new attempt; 200 with the one that
+   * exists when they had already started (a refresh or a second tab).
+   */
+  @Post('attempt/start')
+  @UseGuards(StudentGuard)
+  @Header('Cache-Control', 'no-store')
+  async startAttempt(
+    @CurrentParticipant() participant: AuthenticatedParticipant,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StudentAttempt> {
+    const { created, attempt } = await this.attempts.start(participant);
+    res.status(created ? 201 : 200);
+    return attempt;
+  }
+
+  /** The student's own attempt: questions in their order, without answers keys. */
+  @Get('attempt')
+  @UseGuards(StudentGuard)
+  @Header('Cache-Control', 'no-store')
+  readAttempt(
+    @CurrentParticipant() participant: AuthenticatedParticipant,
+  ): Promise<StudentAttempt> {
+    return this.attempts.read(participant);
   }
 
   private cookieOptions(): CookieOptions {

@@ -28,6 +28,7 @@ const INFO: StudentSessionInfo = {
   teacherName: 'Dr. A. Ndiaye',
   questionCount: 15,
   timeLimitSec: 900,
+  instructions: null,
   opensAt: null,
   closesAt: null,
 };

@@ -45,6 +45,29 @@ describe('api', () => {
     expect(headersOf(0).has('Authorization')).toBe(false);
   });
 
+  it('sends a student token instead of the teacher session when given one', async () => {
+    fetchMock.mockResolvedValue(json(200, {}));
+    await api('/api/student/attempt', { token: 'student-token' });
+    expect(headersOf(0).get('Authorization')).toBe('Bearer student-token');
+  });
+
+  it('never refreshes the teacher session for a request with a student token', async () => {
+    fetchMock.mockResolvedValue(error(401, 'TOKEN_EXPIRED'));
+
+    await expect(api('/api/student/attempt', { token: 'student-token' })).rejects.toMatchObject({
+      code: 'TOKEN_EXPIRED',
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(getSession().accessToken).toBe('old-token');
+  });
+
+  it('refuses a student token combined with auth: true', async () => {
+    // @ts-expect-error The types forbid this; the check covers untyped callers.
+    await expect(api('/api/x', { auth: true, token: 'student-token' })).rejects.toThrow(/token/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('returns undefined for 204', async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
     await expect(api('/api/auth/signout', { method: 'POST', auth: false })).resolves.toBe(

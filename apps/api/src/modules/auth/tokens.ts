@@ -25,6 +25,11 @@ export interface StudentClaims {
   binding: string;
 }
 
+/** A verified access token of either kind, for the Socket.IO handshake. */
+export type AnyClaims =
+  | ({ typ: typeof TEACHER_TOKEN_TYPE } & AccessClaims)
+  | ({ typ: typeof STUDENT_TOKEN_TYPE } & StudentClaims);
+
 @Injectable()
 export class TokensService {
   constructor(
@@ -41,17 +46,7 @@ export class TokensService {
 
   /** Throws TOKEN_EXPIRED for an expired teacher token and UNAUTHENTICATED for anything else. */
   verifyAccess(token: string): AccessClaims {
-    const payload = this.verifySigned(token);
-    if (
-      typeof payload === 'string' ||
-      payload['typ'] !== TEACHER_TOKEN_TYPE ||
-      typeof payload.sub !== 'string' ||
-      !Number.isInteger(payload['sv']) ||
-      payload['sv'] < 0
-    ) {
-      throw new AppError('UNAUTHENTICATED');
-    }
-    return { userId: payload.sub, sessionVersion: payload['sv'] as number };
+    return accessClaimsOf(this.verifySigned(token));
   }
 
   /** For one participant in one session (docs/ARCHITECTURE.md, Student access). */
@@ -74,17 +69,19 @@ export class TokensService {
 
   /** Throws TOKEN_EXPIRED for an expired student token and UNAUTHENTICATED for anything else. */
   verifyStudent(token: string): StudentClaims {
+    return studentClaimsOf(this.verifySigned(token));
+  }
+
+  /**
+   * A teacher or a student access token, told apart by its `typ` (the Socket.IO handshake takes
+   * both). Throws TOKEN_EXPIRED when expired and UNAUTHENTICATED for anything else.
+   */
+  verifyAny(token: string): AnyClaims {
     const payload = this.verifySigned(token);
-    if (
-      typeof payload === 'string' ||
-      payload['typ'] !== STUDENT_TOKEN_TYPE ||
-      typeof payload.sub !== 'string' ||
-      typeof payload['sid'] !== 'string' ||
-      typeof payload['ph'] !== 'string'
-    ) {
-      throw new AppError('UNAUTHENTICATED');
+    if (typeof payload !== 'string' && payload['typ'] === STUDENT_TOKEN_TYPE) {
+      return { typ: STUDENT_TOKEN_TYPE, ...studentClaimsOf(payload) };
     }
-    return { participantId: payload.sub, sessionId: payload['sid'], binding: payload['ph'] };
+    return { typ: TEACHER_TOKEN_TYPE, ...accessClaimsOf(payload) };
   }
 
   /** The part of a participant token's hash that binds access tokens to it. */
@@ -118,4 +115,30 @@ export class TokensService {
   hashToken(raw: string): string {
     return createHash('sha256').update(raw).digest('hex');
   }
+}
+
+function accessClaimsOf(payload: string | jwt.JwtPayload): AccessClaims {
+  if (
+    typeof payload === 'string' ||
+    payload['typ'] !== TEACHER_TOKEN_TYPE ||
+    typeof payload.sub !== 'string' ||
+    !Number.isInteger(payload['sv']) ||
+    payload['sv'] < 0
+  ) {
+    throw new AppError('UNAUTHENTICATED');
+  }
+  return { userId: payload.sub, sessionVersion: payload['sv'] as number };
+}
+
+function studentClaimsOf(payload: string | jwt.JwtPayload): StudentClaims {
+  if (
+    typeof payload === 'string' ||
+    payload['typ'] !== STUDENT_TOKEN_TYPE ||
+    typeof payload.sub !== 'string' ||
+    typeof payload['sid'] !== 'string' ||
+    typeof payload['ph'] !== 'string'
+  ) {
+    throw new AppError('UNAUTHENTICATED');
+  }
+  return { participantId: payload.sub, sessionId: payload['sid'], binding: payload['ph'] };
 }
