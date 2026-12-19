@@ -25,6 +25,17 @@ export async function publishScheduledExam(browser: Browser, minutes: number): P
   const context = await browser.newContext({ baseURL: WEB_URL });
   const page = await context.newPage();
   await signIn(page, await createTeacher(context.request, TEACHER));
+  const code = await buildAndPublishScheduledExam(page, minutes);
+  await context.close();
+  return code;
+}
+
+/**
+ * On a signed-in teacher's page: builds the 3-question exam (multiple choice, true/false, fill
+ * in the blank), publishes it Scheduled from an hour ago to three hours from now, and answers
+ * its join code.
+ */
+export async function buildAndPublishScheduledExam(page: Page, minutes: number): Promise<string> {
   await buildExam(page, EXAM, MCQ, 'Queue', { minutes, instructions: INSTRUCTIONS });
 
   await button(page, 'Add question').click();
@@ -46,9 +57,7 @@ export async function publishScheduledExam(browser: Browser, minutes: number): P
   await page.getByLabel('Closes').fill(localDateTime(new Date(now + 3 * 60 * 60_000)));
   await button(page, 'Publish exam').click();
   await expect(publishedCard(page)).toBeFocused();
-  const code = await readCode(page);
-  await context.close();
-  return code;
+  return readCode(page);
 }
 
 /** Joins with the /j/ link; a scheduled session opens /exam/[code], not the lobby. */

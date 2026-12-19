@@ -234,7 +234,7 @@ function Result({
         </p>
       )}
       <div className="mt-[26px] rounded-[18px] bg-surface p-[22px]">
-        <h2 className="text-[13px] font-bold tracking-[0.08em] text-muted-foreground">
+        <h2 className="text-[13px] font-bold tracking-[0.08em] text-foreground-sub">
           {STUDENT_DONE.yourScore}
         </h2>
         <p className="sr-only">{STUDENT_DONE.scoreLabel(score, maxScore, result.percent)}</p>

@@ -18,6 +18,9 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 30_000 },
   forbidOnly: isCI,
+  // One retry on CI, where shared runners can stall a dev-server compile; none locally, so a
+  // flaky test shows up here first.
+  retries: isCI ? 1 : 0,
   reporter: isCI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: WEB_URL,

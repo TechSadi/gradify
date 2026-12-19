@@ -14,7 +14,10 @@ interface ExamDetails {
   instructions?: string;
 }
 
-/** A new exam in the builder: one multiple choice and one true/false question, both answered. */
+/**
+ * A new exam in the builder: one multiple choice and one true/false question, both answered.
+ * Opens /exams/new unless the page is already there (after "Create my first exam").
+ */
 export async function buildExam(
   page: Page,
   title: string,
@@ -22,7 +25,8 @@ export async function buildExam(
   option = 'Queue',
   { minutes = 15, instructions }: ExamDetails = {},
 ) {
-  await page.goto('/exams/new');
+  if (new URL(page.url()).pathname !== '/exams/new') await page.goto('/exams/new');
+  await expect(button(page, 'Create exam')).toBeEnabled();
   await page.getByLabel('Exam title').fill(title);
   await page.getByLabel('Time limit').fill(String(minutes));
   if (instructions) await page.getByLabel('Instructions for students').fill(instructions);
