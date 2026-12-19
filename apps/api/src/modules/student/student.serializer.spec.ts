@@ -4,8 +4,10 @@ import {
   studentAttemptSchema,
   studentSessionInfoSchema,
 } from '@gradify/shared';
+import { Prisma } from '../../generated/prisma/client';
 import {
   type StudentAttemptRow,
+  toAttemptResult,
   type StudentSessionRow,
   toStudentAttempt,
   toStudentQuestions,
@@ -262,5 +264,36 @@ describe('toStudentAttempt', () => {
       [Q_MCQ]: { response: { optionId: 'o2' }, clientSeq: 4 },
       [Q_BLANK]: { response: { text: '' }, clientSeq: 2 },
     });
+  });
+});
+
+describe('toAttemptResult', () => {
+  const submitted = {
+    id: '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a60',
+    submitReason: 'time_up' as const,
+    score: new Prisma.Decimal('12.00'),
+    maxScore: new Prisma.Decimal('15.00'),
+  };
+
+  it('builds the score only, as numbers (pinned)', () => {
+    expect(toAttemptResult(submitted)).toEqual({
+      attemptId: submitted.id,
+      reason: 'time_up',
+      score: 12,
+      maxScore: 15,
+      percent: 80,
+    });
+  });
+
+  it('copies nothing else, even when the row has more', () => {
+    const wider = { ...submitted, answers: [{ response: { optionId: 'o2' } }], submitKey: 'k' };
+
+    expect(Object.keys(toAttemptResult(wider)).sort()).toEqual(
+      ['attemptId', 'maxScore', 'percent', 'reason', 'score'].sort(),
+    );
+  });
+
+  it('refuses an attempt that has no result yet', () => {
+    expect(() => toAttemptResult({ ...submitted, submitReason: null, score: null })).toThrow();
   });
 });

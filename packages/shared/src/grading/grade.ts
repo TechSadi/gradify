@@ -50,6 +50,12 @@ export function gradeQuestion(
   };
 }
 
+/** Rounded to a whole number; 0 when nothing could be scored. */
+export function percentOf(score: number, maxScore: number): number {
+  // Multiplying first keeps the division exact: 57 / 200 * 100 would round down.
+  return maxScore === 0 ? 0 : Math.round((score * 100) / maxScore);
+}
+
 /** Marks an attempt against its own version. `responses` is keyed by question id. */
 export function gradeAttempt(
   questions: readonly PublishedQuestion[],
@@ -61,8 +67,7 @@ export function gradeAttempt(
   return {
     score,
     maxScore,
-    // Multiplying first keeps the division exact: 57 / 200 * 100 would round down.
-    percent: maxScore === 0 ? 0 : Math.round((score * 100) / maxScore),
+    percent: percentOf(score, maxScore),
     questions: grades,
   };
 }

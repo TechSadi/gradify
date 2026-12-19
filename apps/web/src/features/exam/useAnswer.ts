@@ -14,7 +14,7 @@ import { toast } from 'sonner';
 import type { AppSocket } from '@/lib/socket';
 import type { Answers } from './answers';
 import type { SaveState } from './SaveStatus';
-import { PENDING_KEY, readJson, SEQ_KEY, writeJson } from './storage';
+import { markDropped, PENDING_KEY, readJson, SEQ_KEY, writeJson } from './storage';
 import { type ServerClock, serverClock } from './useServerClock';
 
 // Autosave (docs/ARCHITECTURE.md, Autosave; docs/SOCKET-EVENTS.md, answer:save). Every change
@@ -32,6 +32,10 @@ const LOCKING_CODES: readonly ErrorCode[] = [
   'SESSION_PAUSED',
 ];
 const RETRY_CODES: readonly ErrorCode[] = ['RATE_LIMITED', 'INTERNAL_ERROR'];
+/** The attempt is finalized: answers still waiting will never be saved. */
+const FINAL_CODES: readonly ErrorCode[] = ['DEADLINE_PASSED', 'ATTEMPT_SUBMITTED'];
+/** How long submit waits for the waiting answers before it goes ahead (docs/ARCHITECTURE.md, Submit). */
+export const FLUSH_TIMEOUT_MS = 3_000;
 
 interface Pending {
   response: AnswerResponse;
@@ -81,6 +85,10 @@ class Autosave {
   /** Time on each question since its last save. */
   private readonly spent = new Map<string, number>();
   private current: { questionId: string; since: number } | null = null;
+  /** flush() calls waiting for every answer to be acknowledged. */
+  private readonly drained = new Set<() => void>();
+  /** Told when the server says the attempt is already finalized: time to show the result. */
+  private finalizedListener: (() => void) | undefined;
 
   constructor(
     private readonly attemptId: string,
@@ -164,6 +172,33 @@ class Autosave {
     this.changed();
   };
 
+  /**
+   * Freezes, then resolves once every waiting answer is acknowledged, the server refuses for
+   * good, or `timeoutMs` passes. Never rejects: submit goes ahead with what the server has.
+   */
+  readonly flush = (timeoutMs = FLUSH_TIMEOUT_MS): Promise<void> => {
+    this.freeze();
+    if (this.isDrained()) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.drained.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      this.drained.add(done);
+    });
+  };
+
+  /** Who to tell when the server says the attempt is finalized. */
+  setOnFinalized(listener: (() => void) | undefined) {
+    this.finalizedListener = listener;
+  }
+
+  private isDrained() {
+    return this.stopped || Object.keys(this.pending).length === 0;
+  }
+
   private onConnect() {
     this.ackLost = false;
     this.changed();
@@ -175,7 +210,7 @@ class Autosave {
         if (this.socket !== socket) return;
         if (!ack.ok) return this.replay();
         this.clock.sample(ack.data.serverNow);
-        if (ack.data.status !== 'in_progress') return this.stop();
+        if (ack.data.status !== 'in_progress') return this.finalized();
         this.replay();
       },
       () => {
@@ -220,7 +255,10 @@ class Autosave {
           return;
         }
         const { code, message } = ack.error;
-        if (LOCKING_CODES.includes(code)) {
+        if (FINAL_CODES.includes(code)) {
+          this.events.onError(message);
+          this.finalized();
+        } else if (LOCKING_CODES.includes(code)) {
           this.events.onError(message);
           this.stop();
         } else if (RETRY_CODES.includes(code)) {
@@ -248,6 +286,14 @@ class Autosave {
     this.locked = true;
     this.clearTimers();
     this.changed();
+  }
+
+  /** Time ran out or the attempt was submitted: what is still waiting is lost. */
+  private finalized() {
+    if (this.stopped) return;
+    if (Object.keys(this.pending).length > 0) markDropped(this.attemptId);
+    this.stop();
+    this.finalizedListener?.();
   }
 
   private schedule(questionId: string, delayMs: number) {
@@ -304,6 +350,9 @@ class Autosave {
   }
 
   private changed() {
+    if (this.drained.size > 0 && this.isDrained()) {
+      for (const done of [...this.drained]) done();
+    }
     const next = this.build();
     const { answers, status, locked } = this.snapshot;
     if (next.answers === answers && next.status === status && next.locked === locked) return;
@@ -319,6 +368,8 @@ interface UseAnswerOptions {
   socket: AppSocket | null;
   /** The question on screen. */
   currentQuestionId: string | undefined;
+  /** The server says the attempt is already finalized (watch, or a refused save). */
+  onFinalized?: () => void;
   clock?: ServerClock;
 }
 
@@ -328,6 +379,7 @@ export function useAnswer({
   serverAnswers,
   socket,
   currentQuestionId,
+  onFinalized,
   clock = serverClock,
 }: UseAnswerOptions) {
   const [autosave] = useState(
@@ -336,6 +388,8 @@ export function useAnswer({
         onError: (message) => toast.error(message),
       }),
   );
+  // Before attach, so a finalize seen on the first attempt:watch reaches it.
+  useEffect(() => autosave.setOnFinalized(onFinalized), [autosave, onFinalized]);
   useEffect(() => autosave.attach(socket), [autosave, socket]);
   useEffect(() => autosave.show(currentQuestionId), [autosave, currentQuestionId]);
   const snapshot = useSyncExternalStore(
@@ -343,5 +397,5 @@ export function useAnswer({
     autosave.getSnapshot,
     autosave.getSnapshot,
   );
-  return { ...snapshot, save: autosave.save, freeze: autosave.freeze };
+  return { ...snapshot, save: autosave.save, freeze: autosave.freeze, flush: autosave.flush };
 }

@@ -1,0 +1,201 @@
+import { MAX_TIMEOUT_MS } from '@gradify/shared';
+import { Logger } from '@nestjs/common';
+import { KeyedLock } from '../lib/keyedLock';
+import type { PrismaService } from '../prisma/prisma.service';
+import { DeadlineScheduler, type Finalizer } from './deadlineScheduler';
+
+const SWEEP_MS = 1_000;
+
+describe('DeadlineScheduler', () => {
+  let queryRaw: jest.Mock;
+  let executeRaw: jest.Mock;
+  let finalize: jest.Mock<ReturnType<Finalizer>, Parameters<Finalizer>>;
+  let scheduler: DeadlineScheduler;
+  let logError: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    logError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    queryRaw = jest.fn().mockResolvedValue([]);
+    executeRaw = jest.fn().mockResolvedValue(1);
+    finalize = jest.fn().mockResolvedValue(undefined);
+    const prisma = { $queryRaw: queryRaw, $executeRaw: executeRaw } as unknown as PrismaService;
+    scheduler = new DeadlineScheduler(prisma, new KeyedLock(), { sweepIntervalMs: SWEEP_MS });
+    scheduler.setFinalizer(finalize);
+  });
+  afterEach(() => {
+    scheduler.stop();
+    jest.useRealTimers();
+    logError.mockRestore();
+  });
+
+  describe('exact timeouts', () => {
+    it('submits an attempt with time_up when its time comes, not before', async () => {
+      scheduler.armAttempt('a', Date.now() + 5_000);
+
+      await jest.advanceTimersByTimeAsync(4_999);
+      expect(finalize).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(finalize).toHaveBeenCalledTimes(1);
+      expect(finalize).toHaveBeenCalledWith('a', 'time_up');
+    });
+
+    it('fires at once for a time already past', async () => {
+      scheduler.armAttempt('a', Date.now() - 1_000);
+
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(finalize).toHaveBeenCalledWith('a', 'time_up');
+    });
+
+    it('keeps one timer per attempt: arming again replaces it', async () => {
+      scheduler.armAttempt('a', Date.now() + 1_000);
+      scheduler.armAttempt('a', Date.now() + 3_000);
+
+      await jest.advanceTimersByTimeAsync(2_000);
+      expect(finalize).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      expect(finalize).toHaveBeenCalledTimes(1);
+    });
+
+    it('caps a timeout longer than setTimeout takes, then arms it again', async () => {
+      scheduler.armAttempt('a', Date.now() + MAX_TIMEOUT_MS + 60_000);
+
+      await jest.advanceTimersByTimeAsync(MAX_TIMEOUT_MS);
+      expect(finalize).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(59_999);
+      expect(finalize).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(finalize).toHaveBeenCalledTimes(1);
+    });
+
+    it('forgets the timer of an attempt that closed', async () => {
+      scheduler.attemptOpened();
+      scheduler.armAttempt('a', Date.now() + 1_000);
+
+      scheduler.attemptClosed('a');
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      expect(finalize).not.toHaveBeenCalled();
+    });
+
+    it('logs a failed auto-submit instead of throwing', async () => {
+      finalize.mockRejectedValueOnce(new Error('database asleep'));
+      scheduler.armAttempt('a', Date.now() + 10);
+
+      await jest.advanceTimersByTimeAsync(10);
+
+      expect(finalize).toHaveBeenCalledTimes(1);
+      expect(logError).toHaveBeenCalledWith(
+        expect.objectContaining({ attemptId: 'a' }),
+        'Auto-submit failed',
+      );
+    });
+
+    it('fires nothing after stop', async () => {
+      scheduler.armAttempt('a', Date.now() + 1_000);
+      scheduler.armWindowClose('s', Date.now() + 1_000);
+
+      scheduler.stop();
+      scheduler.armAttempt('b', Date.now() + 1_000);
+      await jest.advanceTimersByTimeAsync(2_000);
+
+      expect(finalize).not.toHaveBeenCalled();
+      expect(executeRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('window close', () => {
+    it('ends the session when its window closes, not before', async () => {
+      scheduler.armWindowClose('s', Date.now() + 5_000);
+
+      await jest.advanceTimersByTimeAsync(4_999);
+      expect(executeRaw).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(executeRaw).toHaveBeenCalledTimes(1);
+      const [sql, ...values] = executeRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
+      expect(sql.join('?')).toMatch(/window_closed/);
+      expect(values).toContain('s');
+    });
+  });
+
+  describe('sweeper', () => {
+    it('runs only while an attempt is open, and stops when none is', async () => {
+      expect(scheduler.isSweeping()).toBe(false);
+      await jest.advanceTimersByTimeAsync(SWEEP_MS * 3);
+      expect(queryRaw).not.toHaveBeenCalled();
+
+      scheduler.attemptOpened();
+      scheduler.attemptOpened();
+      expect(scheduler.isSweeping()).toBe(true);
+      await jest.advanceTimersByTimeAsync(SWEEP_MS);
+      expect(queryRaw).toHaveBeenCalledTimes(1);
+
+      scheduler.attemptClosed();
+      expect(scheduler.isSweeping()).toBe(true);
+      scheduler.attemptClosed();
+      expect(scheduler.isSweeping()).toBe(false);
+      expect(scheduler.openAttempts).toBe(0);
+      await jest.advanceTimersByTimeAsync(SWEEP_MS * 3);
+
+      expect(queryRaw).toHaveBeenCalledTimes(1);
+    });
+
+    it('never counts below zero', () => {
+      scheduler.attemptClosed();
+      scheduler.attemptOpened();
+
+      expect(scheduler.openAttempts).toBe(1);
+      expect(scheduler.isSweeping()).toBe(true);
+    });
+
+    it('submits every overdue attempt it finds with time_up', async () => {
+      queryRaw.mockResolvedValueOnce([{ id: 'a' }, { id: 'b' }]);
+      scheduler.attemptOpened();
+
+      await jest.advanceTimersByTimeAsync(SWEEP_MS);
+
+      expect(finalize.mock.calls).toEqual([
+        ['a', 'time_up'],
+        ['b', 'time_up'],
+      ]);
+    });
+
+    it('goes on after one attempt fails, and sweeps again next time', async () => {
+      queryRaw.mockResolvedValueOnce([{ id: 'a' }, { id: 'b' }]).mockResolvedValueOnce([]);
+      finalize.mockRejectedValueOnce(new Error('bad snapshot'));
+      scheduler.attemptOpened();
+
+      await jest.advanceTimersByTimeAsync(SWEEP_MS);
+      expect(finalize.mock.calls.map(([id]) => id)).toEqual(['a', 'b']);
+      await jest.advanceTimersByTimeAsync(SWEEP_MS);
+
+      expect(queryRaw).toHaveBeenCalledTimes(2);
+      expect(scheduler.isSweeping()).toBe(true);
+    });
+
+    it('goes on after the query fails', async () => {
+      queryRaw.mockRejectedValueOnce(new Error('connection lost'));
+      scheduler.attemptOpened();
+
+      await jest.advanceTimersByTimeAsync(SWEEP_MS * 2);
+
+      expect(queryRaw).toHaveBeenCalledTimes(2);
+    });
+
+    it('stops on stop', async () => {
+      scheduler.attemptOpened();
+
+      scheduler.stop();
+      scheduler.attemptOpened();
+      await jest.advanceTimersByTimeAsync(SWEEP_MS * 2);
+
+      expect(scheduler.isSweeping()).toBe(false);
+      expect(queryRaw).not.toHaveBeenCalled();
+    });
+  });
+});

@@ -3,12 +3,17 @@ import { WEB_URL } from './tests/accounts';
 
 const isCI = Boolean(process.env['CI']);
 
+// Locally the dev servers, Docker and two browsers share one machine; more workers starve
+// Postgres and Redis of memory and requests time out, so the default is 1. Try more with
+// E2E_WORKERS=2 on a machine with room to spare. CI runners have room for Playwright's default.
+const requestedWorkers = Number(process.env['E2E_WORKERS']);
+const localWorkers =
+  Number.isInteger(requestedWorkers) && requestedWorkers >= 1 ? requestedWorkers : 1;
+
 export default defineConfig({
   testDir: 'tests',
   fullyParallel: true,
-  // Locally the dev servers, Docker and two browsers share one machine; more workers starve
-  // Postgres and Redis of memory and requests time out. CI runners have room for the default.
-  ...(isCI ? {} : { workers: 1 }),
+  ...(isCI ? {} : { workers: localWorkers }),
   // The dev server compiles each route on its first visit, which can take several seconds.
   timeout: 60_000,
   expect: { timeout: 30_000 },

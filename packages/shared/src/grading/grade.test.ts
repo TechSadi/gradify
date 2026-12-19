@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AnswerResponse } from '../events';
 import { DEFAULT_MATCH_RULES } from '../schemas/question';
 import type { PublishedQuestion } from '../schemas/question';
-import { gradeAttempt, gradeQuestion } from './grade';
+import { gradeAttempt, gradeQuestion, percentOf } from './grade';
 
 const mcq = {
   id: 'mcq',
@@ -163,5 +163,14 @@ describe('gradeAttempt', () => {
       percent: 0,
       questions: [],
     });
+  });
+});
+
+describe('percentOf', () => {
+  it('rounds like gradeAttempt, also for stored fractional scores', () => {
+    expect(percentOf(12, 15)).toBe(80);
+    expect(percentOf(57, 200)).toBe(29);
+    expect(percentOf(1.5, 2)).toBe(75);
+    expect(percentOf(0, 0)).toBe(0);
   });
 });

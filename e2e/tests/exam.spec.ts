@@ -1,64 +1,12 @@
-import { type Browser, expect, type Page, test } from '@playwright/test';
-import { createTeacher, signIn, WEB_URL } from './accounts';
-import { buildExam, button, choose, publishedCard, readCode } from './exams';
+import { expect, type Page, test } from '@playwright/test';
+import { button, choose } from './exams';
 import { expectNoSidewaysScroll } from './helpers';
 import { resetJoinLimit } from './limits';
+import { BLANK, EXAM, join, MCQ, publishScheduledExam, TEACHER } from './student';
 
-// Step 2.8: taking a scheduled exam at /exam/[code]. Runs on both projects; the student pages
-// are built for the 390 px phone first. Copy from apps/web/src/features/exam/messages.ts.
-
-const EXAM = 'Data structures homework';
-const INSTRUCTIONS = 'Answer every question.\nYou can come back to flagged ones.';
-const MCQ = 'Which structure is first in, first out?';
-// buildExam's true/false question is 'A tree is a graph.'
-const BLANK = 'Binary search runs in O(_____) time.';
-
-/** "2026-12-19T09:05" in this computer's time zone, which the browser shares. */
-function localDateTime(date: Date): string {
-  const two = (value: number) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(
-    date.getHours(),
-  )}:${two(date.getMinutes())}`;
-}
-
-/** A teacher publishes a scheduled exam, open from an hour ago to three hours from now. */
-async function publishScheduledExam(browser: Browser, minutes: number): Promise<string> {
-  const context = await browser.newContext({ baseURL: WEB_URL });
-  const page = await context.newPage();
-  await signIn(page, await createTeacher(context.request, 'Ousmane Ba'));
-  await buildExam(page, EXAM, MCQ, 'Queue', { minutes, instructions: INSTRUCTIONS });
-
-  await button(page, 'Add question').click();
-  await page.getByRole('menuitem', { name: 'Fill in the blank' }).click();
-  const stem = page.getByRole('textbox', { name: 'Question text', exact: true });
-  await expect(stem).toBeFocused();
-  await stem.fill(BLANK);
-  const accepted = page.getByRole('textbox', { name: 'Accepted answers', exact: true });
-  await accepted.fill('log n');
-  await accepted.press('Enter');
-  await expect(page.getByRole('region', { name: 'Publish checklist' })).toContainText(
-    'Ready to publish',
-  );
-
-  await page.getByRole('link', { name: 'Publish', exact: true }).click();
-  await choose(page, 'Scheduled (homework or exam window)');
-  const now = Date.now();
-  await page.getByLabel('Opens').fill(localDateTime(new Date(now - 60 * 60_000)));
-  await page.getByLabel('Closes').fill(localDateTime(new Date(now + 3 * 60 * 60_000)));
-  await button(page, 'Publish exam').click();
-  await expect(publishedCard(page)).toBeFocused();
-  const code = await readCode(page);
-  await context.close();
-  return code;
-}
-
-/** Joins with the /j/ link; a scheduled session opens /exam/[code], not the lobby. */
-async function join(page: Page, code: string, name: string) {
-  await page.goto(`/j/${code}`);
-  await page.getByRole('textbox', { name: 'Your full name' }).fill(name);
-  await button(page, 'Join exam').click();
-  await expect(page).toHaveURL(new RegExp(`/exam/${code}$`));
-}
+// Steps 2.8 and 2.9: taking and submitting a scheduled exam at /exam/[code]. Runs on both
+// projects; the student pages are built for the 390 px phone first. Copy from
+// apps/web/src/features/exam/messages.ts. The exam is in ./student.ts.
 
 const timer = (page: Page) => page.getByRole('timer', { name: 'Time left' });
 const saveStatus = (page: Page) => page.getByRole('status').filter({ hasText: /^Saved$|Saving…/ });
@@ -170,6 +118,88 @@ test.describe('a scheduled exam', () => {
     await dialog.getByRole('button', { name: 'Keep working' }).click();
     await expect(dialog).toBeHidden();
     await expect(button(page, 'Review and submit')).toBeEnabled();
+  });
+
+  test('review the unanswered and flagged questions, submit, then see the score', async ({
+    page,
+  }) => {
+    test.slow();
+    const name = 'Fatou Ndiaye';
+    await join(page, code, name);
+    await button(page, 'Start exam').click();
+    await expect(timer(page)).toHaveText(/^1[45]:\d\d$/);
+
+    // Question 1 answered and flagged, question 2 skipped, question 3 answered.
+    await answerCurrent(page);
+    await button(page, 'Flag for review').click();
+    await expect(button(page, 'Flagged')).toHaveAttribute('aria-pressed', 'true');
+    await button(page, 'Next').click();
+    await button(page, 'Next').click();
+    await answerCurrent(page);
+
+    const dialog = page.getByRole('dialog', { name: 'Submit your exam?' });
+    const list = (title: string) => dialog.locator('section').filter({ hasText: title });
+    await button(page, 'Review and submit').click();
+    await expect(dialog).toContainText('2 of 3 answered');
+    await expect(list('1 unanswered').getByRole('button')).toHaveText(['Question 2']);
+    await expect(list('1 flagged').getByRole('button')).toHaveText(['Question 1']);
+    await expectNoSidewaysScroll(page);
+
+    // The unanswered one opens its question.
+    await list('1 unanswered').getByRole('button', { name: 'Question 2' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText('Question 2 of 3', { exact: false })).toBeVisible();
+    await answerCurrent(page);
+    await button(page, 'Next').click();
+    await button(page, 'Review and submit').click();
+    await expect(dialog).toContainText('3 of 3 answered');
+    await expect(dialog).toContainText('You have answered every question.');
+    await expect(list('1 flagged').getByRole('button')).toHaveText(['Question 1']);
+    await dialog.getByRole('button', { name: 'Submit exam' }).click();
+
+    // The result: the score only. answerCurrent picks 'Queue', and buildExam's key is 'Stack',
+    // so 2 of the 3 one-point questions are right.
+    const expectResult = async () => {
+      await expect(page).toHaveURL(new RegExp(`/exam/${code}/done$`));
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+        `Submitted. Well done, ${name}!`,
+      );
+      await expect(page.getByText(`${EXAM} · ${TEACHER}`)).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'YOUR SCORE' })).toBeVisible();
+      await expect(page.getByText('2 / 3 · 67%', { exact: true })).toBeAttached();
+      await expect(page.getByText('/ 3', { exact: true })).toBeVisible();
+      await expect(page.getByText('67%', { exact: true })).toBeVisible();
+      await expect(
+        page.getByText(
+          'Your teacher will share the answers and feedback. You can close this tab now.',
+        ),
+      ).toBeVisible();
+    };
+    await expectResult();
+    await expectNoSidewaysScroll(page);
+    // No question, answer or key reaches the page.
+    const text = await page.locator('body').innerText();
+    for (const secret of [MCQ, BLANK, 'A tree is a graph.', 'Queue', 'Stack', 'log n']) {
+      expect(text).not.toContain(secret);
+    }
+
+    // A reload keeps the score, and the exam page now sends the student here.
+    await page.reload();
+    await expectResult();
+    // Without the tab's cached copy, the page asks GET /api/student/attempt/result.
+    await page.evaluate(() => {
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith('gr_rs_')) sessionStorage.removeItem(key);
+      }
+    });
+    const fromServer = page.waitForResponse(
+      (response) => response.url().endsWith('/api/student/attempt/result') && response.ok(),
+    );
+    await page.reload();
+    await fromServer;
+    await expectResult();
+    await page.goto(`/exam/${code}`);
+    await expectResult();
   });
 });
 

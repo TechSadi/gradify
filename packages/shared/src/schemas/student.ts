@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { JOIN_CODE_LENGTH, MAX_STUDENT_NAME_LENGTH, MIN_STUDENT_NAME_LENGTH } from '../constants';
 import { answerResponseSchema } from '../events';
 import { collapseSpaces } from '../grading/normalize';
-import type { AttemptStatus, StudentSessionInfo } from '../types/realtime';
+import type { AttemptStatus, StudentSessionInfo, SubmitReason } from '../types/realtime';
 import { MONITORING_LEVELS, SESSION_MODES, SESSION_STATES } from './exam';
 import { QUESTION_TYPES } from './question';
 
@@ -151,3 +151,34 @@ export const studentAttemptSchema = z.strictObject({
   instructions: z.string().nullable(),
 });
 export type StudentAttempt = z.infer<typeof studentAttemptSchema>;
+
+// Submitting (docs/ARCHITECTURE.md, Submit)
+
+export const SUBMIT_REASONS = [
+  'student',
+  'time_up',
+  'teacher_ended',
+  'window_closed',
+  'violations',
+] as const satisfies SubmitReason[];
+
+/**
+ * POST /api/student/attempt/submit. Only the key: the server picks the reason from its own clock,
+ * and flags don't affect grading. The key is made once per attempt, so retries send the same one.
+ */
+export const submitAttemptBodySchema = z.strictObject({ submitKey: z.uuid() });
+export type SubmitAttemptBody = z.infer<typeof submitAttemptBodySchema>;
+
+/**
+ * The submit response, GET /api/student/attempt/result and the `attempt:submitted` payload.
+ * The score only (decided): strict, so no answer, key or explanation can slip in.
+ */
+export const attemptResultSchema = z.strictObject({
+  attemptId: z.uuid(),
+  reason: z.enum(SUBMIT_REASONS),
+  score: z.number().nonnegative(),
+  maxScore: z.number().nonnegative(),
+  /** Rounded to a whole number. */
+  percent: z.int().min(0).max(100),
+});
+export type AttemptResult = z.infer<typeof attemptResultSchema>;

@@ -69,7 +69,7 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 - **Student scope:** student endpoints and socket handlers take the participant and session **from the token only**, never from the payload, and every query filters by them.
 - **Socket permissions** are checked from the database on every command (owner of the session, owner of the attempt), never cached from the handshake.
 - **Teachers never receive per-question student answers** (decided). No endpoint, export or socket event returns `answers.response` to a teacher. Analytics return aggregates only.
-- **Authorization matrix test:** `apps/api/test/integration/authz.int-spec.ts` creates teacher A, teacher B, student X (session of A) and student Y, then calls **every** route and socket event as each identity and asserts the expected 200/404/401. A new route without a matrix entry fails CI, and so does a socket event registered in the gateway (`RealtimeGateway.events`) without an entry in its socket table. So far it covers `/api/exams` and its questions (step 2.2), `/api/dashboard` (step 2.3), the student routes (lookup, join, token, `POST /api/student/attempt/start`, `GET /api/student/attempt`; the attempt routes answer 401 to no token or a teacher token, and student Y never gets student X's attempt) and the socket events `attempt:watch`, `answer:save` and `clock:ping` (step 2.7: as student X, student Y of the same session, the owner and another teacher; another student's attempt → `NOT_FOUND`, a teacher socket on a student event → `FORBIDDEN`, and only student X's save reaches the database); widen it with each new teacher or student route and socket event.
+- **Authorization matrix test:** `apps/api/test/integration/authz.int-spec.ts` creates teacher A, teacher B, student X (session of A) and student Y, then calls **every** route and socket event as each identity and asserts the expected 200/404/401. A new route without a matrix entry fails CI, and so does a socket event registered in the gateway (`RealtimeGateway.events`) without an entry in its socket table. So far it covers `/api/exams` and its questions (step 2.2), `/api/dashboard` (step 2.3), the student routes (lookup, join, token, `POST /api/student/attempt/start`, `GET /api/student/attempt`, and from step 2.9 `POST /api/student/attempt/submit` and `GET /api/student/attempt/result`; the attempt routes answer 401 to no token or a teacher token, and student Y never gets student X's attempt) and the socket events `attempt:watch`, `answer:save` and `clock:ping` (step 2.7: as student X, student Y of the same session, the owner and another teacher; another student's attempt → `NOT_FOUND`, a teacher socket on a student event → `FORBIDDEN`, and only student X's save reaches the database); widen it with each new teacher or student route and socket event.
 - Verified email required for every teacher route (`VerifiedEmailGuard`, global) except `GET /api/users/me`, `verify-email[/resend]` and `signout-all` (`@AllowUnverified`).
 
 ### Answer secrecy and exam integrity
@@ -77,13 +77,13 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 | Control | Where |
 | --- | --- |
 | Student question payload built by one serializer copying `id, number, type, stem, points, options` only; a test fails if a field is added. The teacher's preview uses the same function | `packages/shared/src/exam/studentQuestion.ts` |
-| The student's attempt (`toStudentAttempt`) and session info (`toStudentSessionInfo`) have one builder each; a snapshot test pins the attempt payload and another fails if any answer-key field (`correct`, `accepted`, `matchRules`, `explanation`, `source`) appears at any depth; `studentAttemptSchema` is strict at every level | `modules/student/student.serializer.ts` |
+| The student's attempt (`toStudentAttempt`) and session info (`toStudentSessionInfo`) have one builder each; a snapshot test pins the attempt payload and another fails if any answer-key field (`correct`, `accepted`, `matchRules`, `explanation`, `source`) appears at any depth; `studentAttemptSchema` is strict at every level. The result (`toAttemptResult`, `attemptResultSchema`, strict) carries only `attemptId`, `reason`, `score`, `maxScore`, `percent` | `modules/student/student.serializer.ts` |
 | Grading runs only on the server against the frozen version | `modules/grading` |
 | Option ids are opaque (`o1`…), not the correct index; shuffled per attempt | `packages/shared/src/exam/shuffle.ts` |
 | Student pages and API responses: `Cache-Control: no-store`; no answer data in URLs | `common/interceptors/noStore.ts` |
 | Exam paper / answer key PDFs: owner only, audited | `modules/exports` |
 | Server-authoritative deadlines; saves after `deadlineAt + graceSec` refused; pause handled server-side | `modules/attempts`, `realtime/deadlineScheduler.ts` |
-| Idempotent submit (`submitKey`, row lock); autosave guarded by `clientSeq` | `attempts.service.finalize`, `saveAnswer` |
+| Idempotent submit (`submitKey`, per-attempt `keyedLock` + `SELECT … FOR UPDATE`; the server picks the reason from its own clock); autosave guarded by `clientSeq` | `attempts.service.finalize`, `saveAnswer` |
 | Immutable versions and append-only audit log enforced by DB triggers | `prisma/migrations/0002_append_only` |
 | Monitoring is evidence, not a verdict; students are told what's monitored before starting | `features/exam/monitoring`, copy in DESIGN-NOTES |
 
@@ -133,6 +133,7 @@ REST limits use a sliding window keyed by IP (`req.ip`, from `TRUST_PROXY_HOPS`;
 | `POST /api/auth/verify-email[/resend]` | 10 / 15 min / account, both together (counted in `EmailVerificationService`, since the guard runs before sign-in is known); resend 60 s cooldown |
 | `POST /api/student/lookup` and `POST /api/student/join` | 10 / min and 50 / hour / IP, both together (invalid bodies count too); more than 200 wrong codes / min across all IPs flags join for 15 min (detection and `warn` log only until Turnstile is added) |
 | `POST /api/student/attempt/submit` | 10 / min / participant (idempotent anyway) |
+| `GET /api/student/attempt/result` | 30 / min / participant |
 | `POST /api/imports/upload-url`, `POST /api/imports` | 10 / hour / teacher |
 | Exports | 10 / min / teacher |
 | Publish | 30 / hour / teacher |

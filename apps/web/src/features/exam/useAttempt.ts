@@ -24,7 +24,7 @@ const isTokenError = (error: unknown) =>
 const isSignedOut = (error: unknown) => error instanceof ApiError && error.status === 401;
 
 /** Calls with the student token, renewing it once from the participant cookie if it expired. */
-async function withToken<T>(
+export async function withToken<T>(
   sessionId: string,
   fallback: string,
   call: (token: string) => Promise<T>,

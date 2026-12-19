@@ -41,7 +41,7 @@ export const STUDENT_EXAM = {
     /** Shown instead of `offline` on phones; screen readers still hear the long one. */
     offlineShort: 'Offline',
   },
-  /** After Submit exam or at zero. The submit call comes with the submit step. */
+  /** After Submit exam or at zero, while the answers are sent and the exam submitted. */
   submitting: 'Submitting your answers…',
   loading: 'Loading your exam…',
   loadFailed: 'We couldn’t load your exam',
@@ -78,4 +78,28 @@ export const STUDENT_EXAM = {
     title: 'This tab is closed',
     body: 'You continued on another device. This tab is closed.',
   },
+} as const;
+
+/** /exam/[code]/done (mockup StyleCSubmitted; DESIGN-NOTES 4.6 Result; SOCKET-EVENTS reconnect). */
+export const STUDENT_DONE = {
+  submitting: {
+    title: 'Submitting your answers…',
+    body: 'Please keep this tab open for a moment.',
+  },
+  timeUp: {
+    title: 'Time’s up',
+    body: 'Your answers were submitted automatically when the timer reached zero.',
+  },
+  /** Without the joined name (a new tab), the greeting has no name. */
+  submitted: (name: string | null) =>
+    name ? `Submitted. Well done, ${name}!` : 'Submitted. Well done!',
+  examLine: (examTitle: string, teacherName: string) => `${examTitle} · ${teacherName}`,
+  yourScore: 'YOUR SCORE',
+  outOf: (maxScore: string) => ` / ${maxScore}`,
+  percent: (percent: number) => `${percent}%`,
+  /** What screen readers hear for the score box. */
+  scoreLabel: (score: string, maxScore: string, percent: number) =>
+    `${score} / ${maxScore} · ${percent}%`,
+  footer: 'Your teacher will share the answers and feedback. You can close this tab now.',
+  dropped: 'Some answers were not saved because the connection was lost after time ran out.',
 } as const;

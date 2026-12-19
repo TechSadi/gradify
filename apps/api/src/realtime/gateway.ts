@@ -17,6 +17,7 @@ import { attemptHandlers } from './handlers/attempt.handlers';
 import { clockHandlers } from './handlers/clock.handlers';
 import { socketAuth, socketCap } from './socketAuth';
 import { SocketRateLimiter } from './socketRateLimit';
+import { SocketHub } from './socketHub';
 import type { AppServer } from './types';
 
 /**
@@ -35,6 +36,7 @@ export class RealtimeGateway implements OnApplicationBootstrap, BeforeApplicatio
     private readonly prisma: PrismaService,
     private readonly tokens: TokensService,
     attempts: AttemptsService,
+    private readonly hub: SocketHub,
     @Inject(ENV) private readonly env: Pick<Env, 'APP_ORIGIN'>,
   ) {
     this.handlers = [...attemptHandlers(attempts), ...clockHandlers()];
@@ -68,13 +70,16 @@ export class RealtimeGateway implements OnApplicationBootstrap, BeforeApplicatio
       // TODO(rejoin step): disconnect the old device's sockets with participant:replaced.
     });
     this.io = io;
+    this.hub.attach(io);
   }
 
   async beforeApplicationShutdown(): Promise<void> {
-    // TODO(operations step): emit server:restarting to every socket before closing.
     const io = this.io;
     this.io = null;
+    this.hub.detach();
     if (!io) return;
+    // Clients show "Reconnecting…" and reconnect to the next instance (docs/SOCKET-EVENTS.md).
+    io.emit('server:restarting', {});
     // Also closes the HTTP server; Nest closing it again afterwards is harmless.
     await new Promise<void>((resolve) => {
       void io.close(() => resolve());

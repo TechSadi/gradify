@@ -1,6 +1,11 @@
 'use client';
 
-import type { StudentAttempt, StudentSessionInfo } from '@gradify/shared';
+import {
+  type AttemptResult,
+  SERVER_EVENTS,
+  type StudentAttempt,
+  type StudentSessionInfo,
+} from '@gradify/shared';
 import { KeyRound, LoaderCircle, MonitorSmartphone, WifiOff } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
@@ -22,6 +27,7 @@ import { StaticTimerPill, TimerPill } from './TimerPill';
 import { useAnswer } from './useAnswer';
 import { useAttempt } from './useAttempt';
 import { useFlags } from './useFlags';
+import { useSubmit } from './useSubmit';
 import { useClockSync } from './useServerClock';
 import { useStudentSession } from './useStudentSession';
 
@@ -156,7 +162,7 @@ function AttemptGate({
         </Stage>
       );
     case 'ready':
-      return <LiveExam info={info} data={state.data} code={code} />;
+      return <LiveExam info={info} data={state.data} code={code} token={token} />;
   }
 }
 
@@ -189,21 +195,41 @@ function LiveExam({
   info,
   data,
   code,
+  token,
 }: {
   info: StudentSessionInfo;
   data: StudentAttempt;
   code: string;
+  token: string;
 }) {
   const { attempt, questions } = data;
   const { socket, fatal } = useStudentSocket(info.sessionId);
   useClockSync(socket);
   const [current, setCurrent] = useState(0);
   const question = questions[current];
-  const { answers, status, locked, save, freeze } = useAnswer({
+  // Set below, once useSubmit exists; useAnswer reads it only when the server says so.
+  const showResultRef = useRef<() => void>(() => {});
+  const onFinalized = useCallback(() => showResultRef.current(), []);
+  const { answers, status, locked, save, flush } = useAnswer({
     attemptId: attempt.id,
     serverAnswers: data.answers,
     socket,
     currentQuestionId: question?.id,
+    onFinalized,
+  });
+  const {
+    submit,
+    showResult,
+    error: submitError,
+  } = useSubmit({
+    code,
+    sessionId: info.sessionId,
+    token,
+    attemptId: attempt.id,
+    flush,
+  });
+  useEffect(() => {
+    showResultRef.current = () => showResult();
   });
   const [flagged, setFlag] = useFlags(attempt.id);
   const [submitting, setSubmitting] = useState(attempt.status !== 'in_progress');
@@ -213,11 +239,28 @@ function LiveExam({
   // After a refresh there is no Start click: the first tap or key unlocks the chime.
   useEffect(() => unlockOnFirstGesture(), []);
 
+  // Already finalized (another tab, or the server's deadline timer): the result page.
+  useEffect(() => {
+    if (attempt.status !== 'in_progress') showResult();
+  }, [attempt.status, showResult]);
+
+  // Every tab of the student hears about a finalize, whoever caused it.
+  useEffect(() => {
+    if (!socket) return;
+    const onSubmitted = (result: AttemptResult) => {
+      if (result.attemptId === attempt.id) showResult(result);
+    };
+    socket.socket.on(SERVER_EVENTS.ATTEMPT_SUBMITTED, onSubmitted);
+    return () => {
+      socket.socket.off(SERVER_EVENTS.ATTEMPT_SUBMITTED, onSubmitted);
+    };
+  }, [socket, attempt.id, showResult]);
+
   const finish = useCallback(() => {
-    freeze();
     setReviewing(false);
     setSubmitting(true);
-  }, [freeze]);
+    void submit();
+  }, [submit]);
 
   // The keyboard handler reads the latest values without being added again on every change.
   const keys = useRef({ current, isLocked, reviewing, question, flagged });
@@ -266,7 +309,17 @@ function LiveExam({
           </>
         }
         ribbon={
-          submitting ? (
+          submitting && submitError ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-danger-soft px-4 py-2 text-[14px] font-semibold text-danger-text"
+            >
+              <span className="break-words">{submitError}</span>
+              <Button size="sm" variant="secondary" onClick={finish}>
+                {STUDENT_EXAM.retry}
+              </Button>
+            </div>
+          ) : submitting ? (
             <p
               role="status"
               className="flex items-center justify-center gap-2 bg-info-soft px-4 py-2 text-[14px] font-semibold text-info-text"

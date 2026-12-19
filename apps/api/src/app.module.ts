@@ -16,6 +16,7 @@ import { StudentModule } from './modules/student/student.module';
 import { UsersModule } from './modules/users/users.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RealtimeModule } from './realtime/realtime.module';
+import { SocketHubModule } from './realtime/socketHub';
 
 // Global so that every feature module can inject ENV.
 @Global()
@@ -34,6 +35,7 @@ export class AppModule implements OnApplicationShutdown {
         LoggerModule.forRoot({ pinoHttp: { logger }, useExisting: true }),
         PrismaModule,
         RedisModule,
+        SocketHubModule,
         HealthModule,
         AuthModule,
         UsersModule,

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { type ClientEventName, DEFAULT_DELIVERY, type ErrorCode } from '@gradify/shared';
 import { TokensService } from '../../src/modules/auth/tokens';
 import { RealtimeGateway } from '../../src/realtime/gateway';
@@ -67,7 +68,16 @@ const STUDENT_ROUTES: Route[] = [
   { method: 'post', path: '/api/student/sessions/:id/token' },
   { method: 'post', path: '/api/student/attempt/start' },
   { method: 'get', path: '/api/student/attempt' },
+  // Needs a valid body, or validation would answer before the participant is known.
+  {
+    method: 'post',
+    path: '/api/student/attempt/submit',
+    body: () => ({ submitKey: randomUUID() }),
+  },
+  { method: 'get', path: '/api/student/attempt/result' },
 ];
+
+const SUBMIT_ROUTE = STUDENT_ROUTES.find(({ path }) => path === '/api/student/attempt/submit');
 
 /** Student routes behind a student access token. */
 const STUDENT_TOKEN_ROUTES = named(
@@ -274,12 +284,16 @@ describe('authorization matrix', () => {
     const callStudent = (route: Route, token?: string) => {
       const req = t.http()[route.method](route.path);
       if (token !== undefined) void req.set('Authorization', `Bearer ${token}`);
-      return req;
+      return route.body ? req.send(route.body('')) : req;
     };
 
     it.each(STUDENT_TOKEN_ROUTES)('%s lets the participant in', async (_name, route) => {
       const { x } = await setupStudents();
       await callStudent({ method: 'post', path: '/api/student/attempt/start' }, x);
+      // The result exists only once the attempt is submitted.
+      if (route.path === '/api/student/attempt/result' && SUBMIT_ROUTE) {
+        await callStudent(SUBMIT_ROUTE, x).expect(200);
+      }
 
       const res = await callStudent(route, x);
 
@@ -299,6 +313,16 @@ describe('authorization matrix', () => {
       await callStudent({ method: 'post', path: '/api/student/attempt/start' }, x).expect(201);
 
       await callStudent({ method: 'get', path: '/api/student/attempt' }, y).expect(404);
+    });
+
+    it('never lets student Y submit or read the result of student X', async () => {
+      const { x, y } = await setupStudents();
+      await callStudent({ method: 'post', path: '/api/student/attempt/start' }, x).expect(201);
+
+      if (SUBMIT_ROUTE) await callStudent(SUBMIT_ROUTE, y).expect(404);
+      await callStudent({ method: 'get', path: '/api/student/attempt/result' }, y).expect(404);
+      const res = await callStudent({ method: 'get', path: '/api/student/attempt' }, x).expect(200);
+      expect((res.body as { attempt: { status: string } }).attempt.status).toBe('in_progress');
     });
   });
 

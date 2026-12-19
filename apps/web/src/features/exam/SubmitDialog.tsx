@@ -84,22 +84,22 @@ export function SubmitDialog({
             {STUDENT_EXAM.submit.answered(answered, questions.length)}
           </DialogDescription>
         </DialogHeader>
-        {unanswered.length === 0 && flaggedItems.length === 0 ? (
-          <p className="text-body">{STUDENT_EXAM.submit.allAnswered}</p>
-        ) : (
-          <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4">
+          {unanswered.length === 0 ? (
+            <p className="text-body">{STUDENT_EXAM.submit.allAnswered}</p>
+          ) : (
             <JumpList
               title={STUDENT_EXAM.submit.unanswered(unanswered.length)}
               items={unanswered}
               onJump={onJump}
             />
-            <JumpList
-              title={STUDENT_EXAM.submit.flagged(flaggedItems.length)}
-              items={flaggedItems}
-              onJump={onJump}
-            />
-          </div>
-        )}
+          )}
+          <JumpList
+            title={STUDENT_EXAM.submit.flagged(flaggedItems.length)}
+            items={flaggedItems}
+            onJump={onJump}
+          />
+        </div>
         <p className="text-meta text-muted-foreground">{STUDENT_EXAM.submit.note}</p>
         <DialogFooter>
           <DialogClose asChild>

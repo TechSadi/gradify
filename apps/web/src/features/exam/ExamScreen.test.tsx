@@ -73,6 +73,8 @@ const INFO: StudentSessionInfo = {
 const ATTEMPT_ID = '0193b3c4-5d6e-7f80-8a9b-0000000000d1';
 const GET = 'GET /api/student/attempt';
 const START = 'POST /api/student/attempt/start';
+const SUBMIT = 'POST /api/student/attempt/submit';
+const RESULT = { attemptId: ATTEMPT_ID, reason: 'student', score: 2, maxScore: 3, percent: 67 };
 
 function attemptPayload(changes: Partial<StudentAttempt> = {}): StudentAttempt {
   const now = Date.now();
@@ -99,8 +101,17 @@ function attemptPayload(changes: Partial<StudentAttempt> = {}): StudentAttempt {
 /** A connected socket that acknowledges everything at once. */
 function fakeSocket() {
   const sent: { event: string; payload: Payload }[] = [];
+  const listeners = new Map<string, Set<(payload: unknown) => void>>();
   const app = {
-    socket: { connected: true, on: vi.fn(), off: vi.fn() },
+    socket: {
+      connected: true,
+      on: vi.fn((event: string, fn: (payload: unknown) => void) => {
+        listeners.set(event, (listeners.get(event) ?? new Set()).add(fn));
+      }),
+      off: vi.fn((event: string, fn: (payload: unknown) => void) => {
+        listeners.get(event)?.delete(fn);
+      }),
+    },
     close: vi.fn(),
     emitWithAck: vi.fn(async (event: string, payload: Payload) => {
       sent.push({ event, payload });
@@ -125,7 +136,15 @@ function fakeSocket() {
     }),
   };
   mocks.createSocket.mockReturnValue(app);
-  return { sent, saves: () => sent.filter(({ event }) => event === 'answer:save') };
+  return {
+    sent,
+    saves: () => sent.filter(({ event }) => event === 'answer:save'),
+    /** A server event arriving on the socket. */
+    serverSends: async (event: string, payload: unknown) => {
+      await waitFor(() => expect(listeners.get(event)?.size).toBeGreaterThan(0));
+      act(() => listeners.get(event)?.forEach((fn) => fn(payload)));
+    },
+  };
 }
 
 function joined() {
@@ -136,10 +155,13 @@ function joined() {
 async function openExam(changes: Partial<StudentAttempt> = {}) {
   joined();
   const socket = fakeSocket();
-  stubApi({ [GET]: () => jsonResponse(200, attemptPayload(changes)) });
+  const api = stubApi({
+    [GET]: () => jsonResponse(200, attemptPayload(changes)),
+    [SUBMIT]: () => jsonResponse(200, RESULT),
+  });
   const view = render(<ExamScreen code={CODE} />);
   await screen.findByRole('heading', { level: 1, name: 'Which structure is LIFO?' });
-  return { ...view, ...socket, ue: userEvent.setup() };
+  return { ...view, ...socket, api, ue: userEvent.setup() };
 }
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
@@ -280,7 +302,7 @@ describe('ExamScreen', () => {
   });
 
   it('opens the review dialog on the last question, then locks while submitting', async () => {
-    const { ue } = await openExam();
+    const { ue, api } = await openExam();
     await ue.click(button('Flag for review'));
     await ue.click(radio('Queue'));
     await ue.click(button('Question 3, not answered'));
@@ -306,6 +328,61 @@ describe('ExamScreen', () => {
       true,
     );
     expect(button('Previous').disabled).toBe(true);
+
+    // The waiting answers are saved first, then the exam is submitted once and the result shown.
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(`/exam/${CODE}/done`));
+    expect(api.sent.filter(({ route }) => route === SUBMIT)).toHaveLength(1);
+    expect(api.bodyOf(SUBMIT)).toEqual({ submitKey: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(JSON.parse(sessionStorage.getItem(`gr_rs_${INFO.sessionId}`)!)).toEqual(RESULT);
+  });
+
+  it('goes to the result when attempt:submitted arrives from another tab or the server', async () => {
+    const { serverSends, api } = await openExam();
+    await serverSends('attempt:submitted', { ...RESULT, reason: 'time_up' });
+    expect(mocks.replace).toHaveBeenCalledWith(`/exam/${CODE}/done`);
+    expect(JSON.parse(sessionStorage.getItem(`gr_rs_${INFO.sessionId}`)!)).toMatchObject({
+      reason: 'time_up',
+    });
+    expect(api.sent.map(({ route }) => route)).not.toContain(SUBMIT);
+  });
+
+  it('goes to the result when the attempt is already submitted', async () => {
+    joined();
+    fakeSocket();
+    const now = Date.now();
+    stubApi({
+      [GET]: () =>
+        jsonResponse(
+          200,
+          attemptPayload({
+            attempt: {
+              id: ATTEMPT_ID,
+              status: 'submitted',
+              startedAt: now - 60_000,
+              deadlineAt: now + 60_000,
+              questionCount: 3,
+            },
+          }),
+        ),
+    });
+    render(<ExamScreen code={CODE} />);
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(`/exam/${CODE}/done`));
+  });
+
+  it('offers Try again when the submit fails', async () => {
+    const { ue, api } = await openExam();
+    api.sent.length = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => errorResponse(429, 'RATE_LIMITED', 'Too many requests. Try again soon.')),
+    );
+    await ue.click(button('Question 3, not answered'));
+    await ue.click(button('Review and submit'));
+    await ue.click(await screen.findByRole('button', { name: 'Submit exam' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Too many requests. Try again soon.');
+    expect(within(alert).getByRole('button', { name: 'Try again' })).toBeDefined();
+    expect(mocks.replace).not.toHaveBeenCalled();
   });
 
   it('keeps working with Keep working', async () => {
@@ -331,6 +408,8 @@ describe('ExamScreen', () => {
     expect(screen.getByRole('timer', { name: 'Time left' }).textContent).toBe('0:00');
     expect(await screen.findByText('Submitting your answers…')).toBeDefined();
     expect(radio('Stack').disabled).toBe(true);
+    // At zero the page submits by itself.
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(`/exam/${CODE}/done`));
   });
 
   it('does not re-render the question when the clock ticks', async () => {

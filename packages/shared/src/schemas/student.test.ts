@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import type { ServerEventPayloads } from '../events';
 import {
+  type AttemptResult,
+  attemptResultSchema,
   joinCodeSchema,
   joinResponseSchema,
   joinSchema,
@@ -7,6 +10,8 @@ import {
   studentAttemptSchema,
   studentNameSchema,
   studentSessionInfoSchema,
+  SUBMIT_REASONS,
+  submitAttemptBodySchema,
   toNameKey,
 } from './student';
 
@@ -251,5 +256,67 @@ describe('studentAttemptSchema', () => {
   it('has times as epoch milliseconds', () => {
     const iso = { ...attempt.attempt, deadlineAt: '2026-12-01T10:30:00.000Z' };
     expect(studentAttemptSchema.safeParse({ ...attempt, attempt: iso }).success).toBe(false);
+  });
+});
+
+describe('submitAttemptBodySchema', () => {
+  const submitKey = '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a52';
+
+  it('takes only a submit key', () => {
+    expect(submitAttemptBodySchema.parse({ submitKey })).toEqual({ submitKey });
+  });
+
+  it('refuses extra fields: the server picks the reason and never takes a score or flags', () => {
+    for (const extra of [{ reason: 'student' }, { score: 5 }, { flags: [] }]) {
+      expect(submitAttemptBodySchema.safeParse({ submitKey, ...extra }).success).toBe(false);
+    }
+  });
+
+  it('refuses a key that is not a UUID, or none', () => {
+    for (const body of [{ submitKey: '42' }, { submitKey: '' }, { submitKey: 7 }, {}]) {
+      expect(submitAttemptBodySchema.safeParse(body).success).toBe(false);
+    }
+  });
+});
+
+describe('attemptResultSchema', () => {
+  const result: AttemptResult = {
+    attemptId: '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a50',
+    reason: 'student',
+    score: 12,
+    maxScore: 15,
+    percent: 80,
+  };
+
+  it('describes the score only', () => {
+    expect(attemptResultSchema.parse(result)).toEqual(result);
+    expect(Object.keys(attemptResultSchema.shape).sort()).toEqual(
+      ['attemptId', 'maxScore', 'percent', 'reason', 'score'].sort(),
+    );
+  });
+
+  it('takes every submit reason and fractional points', () => {
+    for (const reason of SUBMIT_REASONS) {
+      expect(attemptResultSchema.safeParse({ ...result, reason }).success).toBe(true);
+    }
+    expect(attemptResultSchema.safeParse({ ...result, score: 1.5 }).success).toBe(true);
+    expect(attemptResultSchema.safeParse({ ...result, reason: 'other' }).success).toBe(false);
+  });
+
+  it('refuses any extra field, so no answers or keys can slip in', () => {
+    for (const leak of [{ answers: {} }, { questions: [] }, { correct: 'o2' }]) {
+      expect(attemptResultSchema.safeParse({ ...result, ...leak }).success).toBe(false);
+    }
+  });
+
+  it('has a whole percent and a UUID attempt id', () => {
+    expect(attemptResultSchema.safeParse({ ...result, percent: 80.5 }).success).toBe(false);
+    expect(attemptResultSchema.safeParse({ ...result, attemptId: '42' }).success).toBe(false);
+  });
+
+  it('is the payload of attempt:submitted', () => {
+    const payload: ServerEventPayloads['attempt:submitted'] = result;
+    const back: AttemptResult = payload;
+    expect(back).toBe(result);
   });
 });

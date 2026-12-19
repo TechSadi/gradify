@@ -111,7 +111,9 @@ pnpm --filter @gradify/e2e exec playwright install chromium webkit
 the web app and the API, or uses the ones already running on ports 3000 and 4000. The sign-in tests need
 the database: run `pnpm db:up` and `pnpm db:migrate` first. Before the tests it empties the local Redis
 (rate-limit counters only) and creates the test teacher `e2e.teacher@example.com`. Locally the tests run
-one at a time, because the dev servers, Docker and two browsers share one machine.
+one at a time, because the dev servers, Docker and two browsers share one machine. On a machine with
+room to spare, try more workers with `E2E_WORKERS=2 pnpm e2e`. `pnpm e2e:mobile` runs only the 390 px
+WebKit project, which is quicker while you work on a screen.
 
 ## Commands
 
@@ -130,6 +132,7 @@ one at a time, because the dev servers, Docker and two browsers share one machin
 | `pnpm test`                    | Unit tests                                          |
 | `pnpm test:int`                | API integration tests (needs Docker)                |
 | `pnpm e2e`                     | Playwright end-to-end tests                         |
+| `pnpm e2e:mobile`              | Only the 390 px WebKit (phone) project              |
 | `pnpm py:test` / `py:lint`     | Test or lint the import worker                      |
 
 ## Checks on GitHub

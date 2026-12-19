@@ -1,9 +1,12 @@
 import {
+  type AttemptResult,
   answerResponseSchema,
+  attemptResultSchema,
   type ExamSnapshot,
   examSnapshotSchema,
   MONITORING_LEVELS,
   type MonitoringLevel,
+  percentOf,
   type PublishedQuestion,
   type StudentAttempt,
   type StudentQuestion,
@@ -162,4 +165,37 @@ export function toStudentAttempt(row: StudentAttemptRow, now: number): StudentAt
     monitoring: monitoringOf(row.session.settings),
     instructions: snapshot.instructions,
   };
+}
+
+// ---------------------------------------------------------------------------
+// The result (docs/ARCHITECTURE.md, Submit)
+// ---------------------------------------------------------------------------
+
+/** Everything the result reads: no answers, no snapshot. */
+export const ATTEMPT_RESULT_SELECT = {
+  id: true,
+  submitReason: true,
+  score: true,
+  maxScore: true,
+} as const satisfies Prisma.AttemptSelect;
+
+export type AttemptResultRow = Prisma.AttemptGetPayload<{ select: typeof ATTEMPT_RESULT_SELECT }>;
+
+/**
+ * The only builder of the result a student sees: the score only (decided). Checked against the
+ * strict schema, so nothing else can be added by mistake. Only for a submitted attempt.
+ */
+export function toAttemptResult(row: AttemptResultRow): AttemptResult {
+  if (row.submitReason === null || row.score === null) {
+    throw new Error(`Attempt ${row.id} has no result yet`);
+  }
+  const score = Number(row.score);
+  const maxScore = Number(row.maxScore);
+  return attemptResultSchema.parse({
+    attemptId: row.id,
+    reason: row.submitReason,
+    score,
+    maxScore,
+    percent: percentOf(score, maxScore),
+  });
 }

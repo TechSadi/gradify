@@ -87,6 +87,10 @@ export const MAX_TIME_SPENT_MS = 3_600_000;
 /** Default time after the deadline during which saves already on their way still count. */
 export const GRACE_SEC = 5;
 export const MAX_GRACE_SEC = 30;
+/** How often the deadline sweeper runs, only while an attempt is open (ARCHITECTURE, The clock). */
+export const SWEEP_INTERVAL_MS = 15_000;
+/** The longest delay setTimeout takes (about 24.8 days); longer timeouts are capped and re-armed. */
+export const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 /** Highest number of violations a teacher can allow before strict monitoring submits. */
 export const MAX_STRICT_VIOLATIONS = 50;
 /** Time left at the one-minute sound and warning colour (DESIGN-NOTES §8). */
@@ -133,6 +137,12 @@ export const JOIN_ANOMALY = { maxWrongCodes: 200, windowMs: 60_000, flagMs: 15 *
 export const VERIFY_EMAIL_RATE_LIMIT: RateLimit = { max: 10, windowMs: 15 * 60_000 };
 /** POST /api/exams/:id/publish. */
 export const PUBLISH_RATE_LIMIT: RateLimit = { max: 30, windowMs: 3_600_000 };
+
+// REST, per participant
+/** POST /api/student/attempt/submit. Retries send the same key, so a few are plenty. */
+export const SUBMIT_RATE_LIMIT: RateLimit = { max: 10, windowMs: 60_000 };
+/** GET /api/student/attempt/result. */
+export const RESULT_RATE_LIMIT: RateLimit = { max: 30, windowMs: 60_000 };
 
 // REST, per email address (whether or not it has an account)
 export const FORGOT_PASSWORD_EMAIL_RATE_LIMIT: RateLimit = { max: 3, windowMs: 3_600_000 };

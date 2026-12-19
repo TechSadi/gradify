@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "e2e": "playwright test",
+    "e2e:mobile": "playwright test --project=mobile-webkit",
     "typecheck": "tsc"
   },
   "devDependencies": {

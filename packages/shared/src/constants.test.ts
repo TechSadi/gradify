@@ -94,6 +94,14 @@ describe('constants', () => {
     expect(constants.REJOIN_RATE_LIMIT).toEqual({ max: 10, windowMs: 60_000 });
   });
 
+  it('match the submit limits and the deadline scheduler', () => {
+    expect(constants.SUBMIT_RATE_LIMIT).toEqual({ max: 10, windowMs: 60_000 });
+    expect(constants.RESULT_RATE_LIMIT).toEqual({ max: 30, windowMs: 60_000 });
+    expect(constants.SWEEP_INTERVAL_MS).toBe(15_000);
+    // The longest delay setTimeout takes; longer ones fire at once.
+    expect(constants.MAX_TIMEOUT_MS).toBe(2_147_483_647);
+  });
+
   it('lets Sentry collect no request, user or variable data', () => {
     const { frameContextLines, httpBodies, ...rest } = constants.SENTRY_DATA_COLLECTION;
     const leaves = Object.values(rest).flatMap((value) =>

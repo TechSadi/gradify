@@ -22,7 +22,9 @@ export type StudentSessionState =
   | { status: 'error'; message: string };
 
 /** The session behind /exam/[code] and the student's token (docs/ARCHITECTURE.md, Student access). */
-async function resolveSession(code: string): Promise<{ info: StudentSessionInfo; token: string }> {
+export async function resolveSession(
+  code: string,
+): Promise<{ info: StudentSessionInfo; token: string }> {
   // Stored by the join; looked up again in a new tab or after storage was cleared.
   let info = readSessionInfo(code);
   if (!info) {

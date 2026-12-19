@@ -1,16 +1,11 @@
 import type { Metadata } from 'next';
-import { NotBuiltYet } from '@/components/common/NotBuiltYet';
-import { Stage } from '@/components/layout/Stage';
+import { DoneScreen } from '@/features/done/DoneScreen';
 
 export const metadata: Metadata = { title: 'Exam submitted' };
+// Per student, never cached (the no-store header is set for every student page).
+export const dynamic = 'force-dynamic';
 
-export default function DonePage() {
-  return (
-    <Stage>
-      <div className="w-full max-w-[640px] rounded-[24px] bg-card px-5 py-7 text-center shadow-popover md:px-12 md:py-11">
-        <h1 className="text-page-title-sm">Exam submitted</h1>
-        <NotBuiltYet />
-      </div>
-    </Stage>
-  );
+export default async function DonePage({ params }: { params: Promise<{ code: string }> }) {
+  const { code } = await params;
+  return <DoneScreen code={code} />;
 }

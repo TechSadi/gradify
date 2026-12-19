@@ -6,8 +6,8 @@ interface AuditEntry {
   actorType: 'teacher' | 'student' | 'system';
   actorId: string | null;
   /** The ones recorded so far. docs/ARCHITECTURE.md (Audit log) lists them all. */
-  action: 'exam.published' | 'session.created';
-  targetType: 'exam' | 'session';
+  action: 'exam.published' | 'session.created' | 'attempt.submitted';
+  targetType: 'exam' | 'session' | 'attempt';
   targetId: string;
   /** Ids and facts. Never join codes, student names or answers. */
   metadata?: Prisma.InputJsonObject;

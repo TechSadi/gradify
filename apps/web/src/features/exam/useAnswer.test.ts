@@ -312,4 +312,110 @@ describe('useAnswer', () => {
     await wait(AUTOSAVE_DEBOUNCE_MS);
     expect(saves()).toHaveLength(1);
   });
+
+  it('flush resolves once the waiting answers are acknowledged', async () => {
+    const { result, saves } = await mountWatched();
+    act(() => result.current.save(Q1, { optionId: 'o1' }));
+    let flushed = false;
+    act(() => {
+      void result.current.flush().then(() => {
+        flushed = true;
+      });
+    });
+    await settle();
+    expect(saves()).toHaveLength(1);
+    expect(flushed).toBe(false);
+    saves()[0]?.resolve(saveAck(1));
+    await settle();
+    expect(flushed).toBe(true);
+  });
+
+  it('flush gives up waiting after the timeout', async () => {
+    const { result, saves } = await mountWatched();
+    act(() => result.current.save(Q1, { optionId: 'o1' }));
+    let flushed = false;
+    act(() => {
+      void result.current.flush(3_000).then(() => {
+        flushed = true;
+      });
+    });
+    await wait(2_999);
+    expect(saves()).toHaveLength(1);
+    expect(flushed).toBe(false);
+    await wait(1);
+    expect(flushed).toBe(true);
+  });
+
+  it('flush resolves at once with nothing waiting', async () => {
+    const { result } = await mountWatched();
+    await act(() => result.current.flush());
+    expect(result.current.locked).toBe(true);
+  });
+
+  it('marks waiting answers as dropped when time ran out, and reports the finalize', async () => {
+    const fake = fakeSocket(true);
+    const onFinalized = vi.fn();
+    const { result } = renderHook(() =>
+      useAnswer({
+        attemptId: ATTEMPT_ID,
+        serverAnswers: {},
+        socket: fake.app,
+        currentQuestionId: Q1,
+        onFinalized,
+        clock: createServerClock(),
+      }),
+    );
+    fake.sent[0]?.resolve(watchAck());
+    await settle();
+    act(() => result.current.save(Q1, { optionId: 'o1' }));
+    await wait(AUTOSAVE_DEBOUNCE_MS);
+    fake.saves()[0]?.resolve({
+      ok: false,
+      error: { code: 'DEADLINE_PASSED', message: 'Time is up.' },
+    });
+    await settle();
+    expect(onFinalized).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem(`gr_dr_${ATTEMPT_ID}`)).toBe('true');
+  });
+
+  it('reports a finalize seen on attempt:watch, without marking a drop when nothing waits', async () => {
+    const fake = fakeSocket(true);
+    const onFinalized = vi.fn();
+    renderHook(() =>
+      useAnswer({
+        attemptId: ATTEMPT_ID,
+        serverAnswers: {},
+        socket: fake.app,
+        currentQuestionId: Q1,
+        onFinalized,
+        clock: createServerClock(),
+      }),
+    );
+    fake.sent[0]?.resolve(watchAck('submitted'));
+    await settle();
+    expect(onFinalized).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem(`gr_dr_${ATTEMPT_ID}`)).toBeNull();
+  });
+
+  it('does not report a finalize for a paused session', async () => {
+    const fake = fakeSocket(true);
+    const onFinalized = vi.fn();
+    const { result } = renderHook(() =>
+      useAnswer({
+        attemptId: ATTEMPT_ID,
+        serverAnswers: {},
+        socket: fake.app,
+        currentQuestionId: Q1,
+        onFinalized,
+        clock: createServerClock(),
+      }),
+    );
+    fake.sent[0]?.resolve(watchAck());
+    await settle();
+    act(() => result.current.save(Q1, { optionId: 'o1' }));
+    await wait(AUTOSAVE_DEBOUNCE_MS);
+    fake.saves()[0]?.resolve({ ok: false, error: { code: 'SESSION_PAUSED', message: 'Paused.' } });
+    await settle();
+    expect(onFinalized).not.toHaveBeenCalled();
+  });
 });

@@ -18,6 +18,7 @@ import type { Prisma } from '../../generated/prisma/client';
 import { createJoinCode } from '../../lib/ids';
 import { RATE_LIMIT_STORE, type RateLimitStore, rateLimitKey } from '../../lib/redis';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
+import { DeadlineScheduler } from '../../realtime/deadlineScheduler';
 import { AuditService } from '../audit/audit.service';
 import { createVersionData } from '../exams/examVersion';
 import { QUESTION_SELECT, toQuestionDTO } from '../questions/questions.serializer';
@@ -45,6 +46,7 @@ export class PublishService {
     private readonly audit: AuditService,
     @Inject(RATE_LIMIT_STORE) private readonly store: RateLimitStore,
     @Inject(ENV) private readonly env: Pick<Env, 'APP_URL'>,
+    private readonly scheduler: DeadlineScheduler,
   ) {}
 
   async publish(ownerId: string, examId: string, input: PublishExamInput): Promise<PublishResult> {
@@ -71,6 +73,10 @@ export class PublishService {
       return created;
     });
 
+    // A scheduled window ends on time even when no student ever comes (ARCHITECTURE, The clock).
+    if (session.mode === 'scheduled' && session.closesAt) {
+      this.scheduler.armWindowClose(session.id, session.closesAt.getTime());
+    }
     const joinUrl = new URL(`/j/${session.joinCode}`, this.env.APP_URL).href;
     return {
       session: toSessionDTO(session, now.getTime()),

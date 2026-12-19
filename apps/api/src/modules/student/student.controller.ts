@@ -8,6 +8,9 @@ import {
   type StudentAttempt,
   type StudentSessionInfo,
   type StudentTokenResponse,
+  type AttemptResult,
+  type SubmitAttemptBody,
+  submitAttemptBodySchema,
 } from '@gradify/shared';
 import {
   Body,
@@ -117,6 +120,31 @@ export class StudentController {
     @CurrentParticipant() participant: AuthenticatedParticipant,
   ): Promise<StudentAttempt> {
     return this.attempts.read(participant);
+  }
+
+  /**
+   * Submits the student's attempt; idempotent by attempt (a repeat returns the stored result).
+   * 10 per minute per participant, counted after the guard.
+   */
+  @Post('attempt/submit')
+  @HttpCode(200)
+  @UseGuards(StudentGuard)
+  @Header('Cache-Control', 'no-store')
+  submitAttempt(
+    @CurrentParticipant() participant: AuthenticatedParticipant,
+    @Body(new ZodValidationPipe(submitAttemptBodySchema)) body: SubmitAttemptBody,
+  ): Promise<AttemptResult> {
+    return this.attempts.submit(participant, body.submitKey);
+  }
+
+  /** The score once submitted, for the done page after a reload or in another tab. */
+  @Get('attempt/result')
+  @UseGuards(StudentGuard)
+  @Header('Cache-Control', 'no-store')
+  attemptResult(
+    @CurrentParticipant() participant: AuthenticatedParticipant,
+  ): Promise<AttemptResult> {
+    return this.attempts.result(participant);
   }
 
   private cookieOptions(): CookieOptions {

@@ -89,7 +89,7 @@ gradify/
 │   │       │   ├── dashboard/        #   the stat cards
 │   │       │   ├── imports/
 │   │       │   ├── sessions/
-│   │       │   ├── student/          #   join, token, attempt read/start/submit
+│   │       │   ├── student/          #   join, token, attempt read/start/submit/result
 │   │       │   ├── attempts/         #   start, read, watch, saveAnswer, finalize; responseFit.ts (response fits the question)
 │   │       │   ├── grading/
 │   │       │   ├── live/
@@ -110,11 +110,12 @@ gradify/
 │   │       │   ├── socketRateLimit.ts # per-identity limits, in memory
 │   │       │   ├── presence.ts       # in-memory participant presence
 │   │       │   ├── rosterBatcher.ts  # 1 s batching of roster:update
-│   │       │   ├── deadlineScheduler.ts
+│   │       │   ├── deadlineScheduler.ts # DeadlineScheduler + SchedulerModule (Prisma only): attempt and window timeouts, sweeper, boot recovery
+│   │       │   ├── socketHub.ts      # SocketHub (global): the io server for services that emit, attached by the gateway
 │   │       │   └── handlers/         # attempt.handlers.ts (attempt:watch, answer:save), clock.handlers.ts (clock:ping), live.handlers.ts, integrity.handlers.ts
 │   │       └── lib/
 │   │           ├── logger.ts
-│   │           ├── keyedLock.ts      # per-session mutex
+│   │           ├── keyedLock.ts      # in-memory mutex per key (attempt:<id>, session:<id>)
 │   │           ├── storage/          # B2 client, presign, keys
 │   │           ├── redis.ts          # Upstash client with in-memory fallback
 │   │           ├── importProcess.ts  # spawns the Python worker with limits
@@ -160,7 +161,8 @@ gradify/
 │           │   ├── home/  auth/  dashboard/  exams/  builder/  import/  publish/  preview/
 │           │   ├── sessions/  live/  results/  submissions/  settings/
 │           │   ├── join/
-│           │   └── exam/             # ExamView, QuestionCard, QuestionNavigator, useAttempt, useAnswer, offlineQueue, useServerClock, TimerPill, monitoring/
+│           │   ├── exam/             # ExamView, QuestionCard, QuestionNavigator, useAttempt, useAnswer, useSubmit, SubmitDialog, offlineQueue, useServerClock, TimerPill, monitoring/
+│           │   └── done/             # DoneScreen: Submitting…, Time’s up, Submitted with the score
 │           ├── lib/                  # api.ts, query/ (QueryProvider), socket.ts, auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations)
 │           └── hooks/
 ├── scripts/

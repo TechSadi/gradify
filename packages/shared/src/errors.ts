@@ -40,6 +40,7 @@ export const ERROR_MESSAGES = {
   SESSION_PAUSED: 'Paused by your teacher.',
   DEADLINE_PASSED: 'Time is up, so this answer wasn’t saved.',
   ATTEMPT_SUBMITTED: 'This exam has already been submitted.',
+  ATTEMPT_IN_PROGRESS: 'Submit the exam to see your score.',
   QUESTION_NOT_IN_EXAM: 'That question isn’t part of this exam.',
   RESPONSE_INVALID: 'That answer doesn’t fit this question.',
 
