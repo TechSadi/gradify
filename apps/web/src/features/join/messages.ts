@@ -31,6 +31,8 @@ export const JOIN = {
     title: (name: string | null) => (name ? `You’re in, ${name}` : 'You’re in'),
     waiting: 'Waiting for your teacher to start the exam.',
     keepOpen: 'Keep this page open. It will begin automatically.',
+    /** "38 students waiting": connected students, from lobby:count. */
+    count: (waiting: number) => `${formatCount(waiting, 'student')} waiting`,
   },
   /** Not in the mockups (RATE_LIMITED): the API's message, plus when to try again. */
   retryIn: (seconds: number) =>

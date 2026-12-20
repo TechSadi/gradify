@@ -1,16 +1,13 @@
 import type { Metadata } from 'next';
-import { NotBuiltYet } from '@/components/common/NotBuiltYet';
-import { FocusHeader } from '@/components/layout/FocusHeader';
+import { LiveView } from '@/features/live/LiveView';
 
 export const metadata: Metadata = { title: 'Live classroom' };
 
-export default function LiveClassroomPage() {
-  return (
-    <>
-      <FocusHeader title="Live classroom" />
-      <main>
-        <NotBuiltYet />
-      </main>
-    </>
-  );
+export default async function LiveClassroomPage({
+  params,
+}: {
+  params: Promise<{ sessionId: string }>;
+}) {
+  const { sessionId } = await params;
+  return <LiveView sessionId={sessionId} />;
 }

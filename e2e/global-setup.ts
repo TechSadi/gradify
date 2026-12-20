@@ -47,6 +47,7 @@ export default async function globalSetup() {
     '/exams/sample/preview',
     '/exams/sample/publish',
     '/sessions',
+    '/sessions/sample/live',
     '/settings',
     '/join',
     '/j/000000',

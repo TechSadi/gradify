@@ -94,4 +94,9 @@ export const TOKEN_GROUPS = [
       '--sidebar-track',
     ],
   },
+  {
+    /** The same in both themes: dark modules on white. */
+    title: 'QR code',
+    tokens: ['--qr-module', '--qr-ground'],
+  },
 ];

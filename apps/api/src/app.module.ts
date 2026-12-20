@@ -15,7 +15,9 @@ import { SessionsModule } from './modules/sessions/sessions.module';
 import { StudentModule } from './modules/student/student.module';
 import { UsersModule } from './modules/users/users.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { PresenceModule } from './realtime/presence.module';
 import { RealtimeModule } from './realtime/realtime.module';
+import { RosterModule } from './realtime/roster.module';
 import { SocketHubModule } from './realtime/socketHub';
 
 // Global so that every feature module can inject ENV.
@@ -36,6 +38,8 @@ export class AppModule implements OnApplicationShutdown {
         PrismaModule,
         RedisModule,
         SocketHubModule,
+        PresenceModule,
+        RosterModule,
         HealthModule,
         AuthModule,
         UsersModule,

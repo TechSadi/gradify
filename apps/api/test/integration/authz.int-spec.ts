@@ -104,6 +104,18 @@ const SOCKET_EVENTS: Record<string, Record<Identity, 'ok' | ErrorCode>> = {
     otherTeacher: 'FORBIDDEN',
   },
   'clock:ping': { studentX: 'ok', studentY: 'ok', owner: 'ok', otherTeacher: 'ok' },
+  'live:watch': {
+    studentX: 'FORBIDDEN',
+    studentY: 'FORBIDDEN',
+    owner: 'ok',
+    otherTeacher: 'NOT_FOUND',
+  },
+  'live:unwatch': {
+    studentX: 'FORBIDDEN',
+    studentY: 'FORBIDDEN',
+    owner: 'ok',
+    otherTeacher: 'NOT_FOUND',
+  },
 };
 
 function nameOf({ method, path }: Route): string {
@@ -380,6 +392,8 @@ describe('authorization matrix', () => {
           timeSpentMs: 0,
         },
         'clock:ping': { clientSentAt: Date.now() },
+        'live:watch': { sessionId: exam.session.id },
+        'live:unwatch': { sessionId: exam.session.id },
       };
 
       let seq = 0;

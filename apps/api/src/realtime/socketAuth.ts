@@ -13,6 +13,7 @@ import { AppError } from '../common/errors/appError';
 import { reportError } from '../lib/sentry';
 import type { TokensService } from '../modules/auth/tokens';
 import type { PrismaService } from '../prisma/prisma.service';
+import { participantRoom, sessionStudentsRoom, teacherRoom } from './rooms';
 import type { AppSocket, SocketIdentity } from './types';
 
 type Next = (error?: ExtendedError) => void;
@@ -86,15 +87,15 @@ export function socketAuth(deps: SocketAuthDeps) {
 /** The room every socket of one identity is in; its size is the identity's open sockets. */
 export function identityRoom(identity: SocketIdentity): string {
   return identity.kind === 'teacher'
-    ? `teacher:${identity.userId}`
-    : `participant:${identity.participantId}`;
+    ? teacherRoom(identity.userId)
+    : participantRoom(identity.participantId);
 }
 
 /** Private rooms joined on connect (docs/SOCKET-EVENTS.md, Connecting). */
 export function roomsOf(identity: SocketIdentity): string[] {
   return identity.kind === 'teacher'
     ? [identityRoom(identity)]
-    : [identityRoom(identity), `session:${identity.sessionId}:students`];
+    : [identityRoom(identity), sessionStudentsRoom(identity.sessionId)];
 }
 
 /**

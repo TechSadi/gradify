@@ -14,6 +14,8 @@ import { AppError } from '../../common/errors/appError';
 import { ENV, type Env } from '../../config/env';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
+import { Presence } from '../../realtime/presence';
+import { RosterBatcher } from '../../realtime/rosterBatcher';
 import { TokensService } from '../auth/tokens';
 import { stateAt } from '../exams/examStatus';
 import { ACCESS_SELECT, accessExpired } from './access';
@@ -72,6 +74,8 @@ export class StudentService {
     private readonly limiter: JoinLimiter,
     @Inject(ENV) private readonly env: Pick<Env, 'IP_HASH_SECRET'>,
     @Inject(JOIN_MIN_RESPONSE_MS) private readonly minResponseMs: number,
+    private readonly presence: Presence,
+    private readonly roster: RosterBatcher,
   ) {}
 
   /**
@@ -98,6 +102,11 @@ export class StudentService {
       const joinable = await this.findJoinable(input.code, now);
       const { session } = joinable;
       const bound = await this.bind(joinable, input.name, client, now);
+      // Committed: the teacher's roster shows the student (new or back on this device) within a
+      // second, as waiting until their socket connects or the presence grace runs out.
+      const identity = { sessionId: session.id, participantId: bound.participant.id };
+      this.presence.seen(identity);
+      this.roster.queue(identity.sessionId, identity.participantId);
       return {
         response: {
           participant: bound.participant,

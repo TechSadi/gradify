@@ -162,6 +162,10 @@
   --radius-panel: 20px;
   --radius-segment: 9px;
 
+  /* QR codes are dark on white in both themes, so cameras read them (DESIGN-NOTES section 6). */
+  --qr-module: #253041;
+  --qr-ground: #ffffff;
+
   /* Behind dialogs. */
   --overlay: rgb(17 23 34 / 0.6);
 

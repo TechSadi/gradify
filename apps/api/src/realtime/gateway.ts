@@ -11,14 +11,18 @@ import { Server } from 'socket.io';
 import { ENV, type Env } from '../config/env';
 import { AttemptsService } from '../modules/attempts/attempts.service';
 import { TokensService } from '../modules/auth/tokens';
+import { LiveService } from '../modules/live/live.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { bindHandler, type SocketHandler } from './handler';
 import { attemptHandlers } from './handlers/attempt.handlers';
 import { clockHandlers } from './handlers/clock.handlers';
+import { liveHandlers } from './handlers/live.handlers';
+import { Presence } from './presence';
+import { RosterBatcher } from './rosterBatcher';
 import { socketAuth, socketCap } from './socketAuth';
 import { SocketRateLimiter } from './socketRateLimit';
 import { SocketHub } from './socketHub';
-import type { AppServer } from './types';
+import type { AppServer, AppSocket } from './types';
 
 /**
  * The Socket.IO server (docs/ARCHITECTURE.md, Request flow: Socket.IO), on the same HTTP server
@@ -36,10 +40,13 @@ export class RealtimeGateway implements OnApplicationBootstrap, BeforeApplicatio
     private readonly prisma: PrismaService,
     private readonly tokens: TokensService,
     attempts: AttemptsService,
+    live: LiveService,
     private readonly hub: SocketHub,
+    private readonly presence: Presence,
+    private readonly roster: RosterBatcher,
     @Inject(ENV) private readonly env: Pick<Env, 'APP_ORIGIN'>,
   ) {
-    this.handlers = [...attemptHandlers(attempts), ...clockHandlers()];
+    this.handlers = [...attemptHandlers(attempts), ...clockHandlers(), ...liveHandlers(live)];
   }
 
   /** The client events with a handler, for the authorization matrix test. */
@@ -66,11 +73,23 @@ export class RealtimeGateway implements OnApplicationBootstrap, BeforeApplicatio
     io.on('connection', (socket) => {
       const deps = { limiter: this.limiter, logger: this.logger };
       for (const handler of this.handlers) bindHandler(socket, handler, deps);
-      // TODO(live step): presence and batched roster:update on connect and disconnect.
+      this.trackPresence(socket);
       // TODO(rejoin step): disconnect the old device's sockets with participant:replaced.
     });
     this.io = io;
     this.hub.attach(io);
+  }
+
+  /**
+   * A student socket counts towards their presence. Connecting also queues their row, so the
+   * teacher sees it and the student's lobby gets a lobby:count soon after.
+   */
+  private trackPresence(socket: AppSocket): void {
+    const identity = socket.data;
+    if (identity.kind !== 'student') return;
+    this.presence.connect(identity, socket.id);
+    this.roster.queue(identity.sessionId, identity.participantId);
+    socket.on('disconnect', () => this.presence.disconnect(socket.id));
   }
 
   async beforeApplicationShutdown(): Promise<void> {

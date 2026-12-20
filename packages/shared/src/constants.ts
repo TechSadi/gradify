@@ -107,6 +107,16 @@ export const MAX_SOCKETS_PER_STUDENT = 3;
 /** Longest duration a monitoring event may report. */
 export const MAX_INTEGRITY_DURATION_MS = 86_400_000;
 
+// Live classroom (docs/SOCKET-EVENTS.md, Events: live classroom)
+/** roster:update goes to a session's teachers at most once per this. */
+export const ROSTER_BATCH_MS = 1_000;
+/** lobby:count goes to a session's students at most once per this. */
+export const LOBBY_COUNT_INTERVAL_MS = 2_000;
+/** A student with no socket for this long is shown as disconnected. */
+export const PRESENCE_GRACE_MS = 10_000;
+/** How often connected participants' lastSeenAt is written, only while someone is connected. */
+export const PRESENCE_PERSIST_MS = 30_000;
+
 export interface RateLimit {
   max: number;
   windowMs: number;

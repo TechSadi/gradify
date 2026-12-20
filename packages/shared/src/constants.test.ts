@@ -102,6 +102,13 @@ describe('constants', () => {
     expect(constants.MAX_TIMEOUT_MS).toBe(2_147_483_647);
   });
 
+  it('match the live classroom timings in SOCKET-EVENTS.md and ARCHITECTURE.md', () => {
+    expect(constants.ROSTER_BATCH_MS).toBe(1_000);
+    expect(constants.LOBBY_COUNT_INTERVAL_MS).toBe(2_000);
+    expect(constants.PRESENCE_GRACE_MS).toBe(10_000);
+    expect(constants.PRESENCE_PERSIST_MS).toBe(30_000);
+  });
+
   it('lets Sentry collect no request, user or variable data', () => {
     const { frameContextLines, httpBodies, ...rest } = constants.SENTRY_DATA_COLLECTION;
     const leaves = Object.values(rest).flatMap((value) =>

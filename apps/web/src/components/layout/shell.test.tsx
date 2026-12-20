@@ -134,6 +134,15 @@ describe('FocusHeader', () => {
     await expectAccessible(container);
   });
 
+  it('shows a subtitle under the heading', async () => {
+    const { container } = render(
+      <FocusHeader title="Quiz 3" subtitle="15 questions · 15 min · Live classroom" />,
+    );
+    const heading = screen.getByRole('heading', { level: 1, name: 'Quiz 3' });
+    expect(heading.nextElementSibling?.textContent).toBe('15 questions · 15 min · Live classroom');
+    await expectAccessible(container);
+  });
+
   it('shows a breadcrumb and a status, and leaves the heading to the page', async () => {
     const { container } = render(
       <FocusHeader

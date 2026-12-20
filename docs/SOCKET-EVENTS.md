@@ -61,15 +61,27 @@ Clients wait up to 8 s for an ack (`emitWithAck` timeout, `SOCKET_ACK_TIMEOUT_MS
 
 | Event | Direction | Payload | Who may send it | Response |
 | --- | --- | --- | --- | --- |
-| `live:watch` | client → server | `{ sessionId }` | Owner | Joins `session:<id>:teacher`. Ack data: `{ session: LiveSession, counts: SessionCounts, roster: RosterRow[], serverNow }`. `LiveSession = { id, examTitle, mode, state, joinCode, joinUrl, questionCount, timeLimitSec, startedAt, endsAt, pausedAt, opensAt, closesAt, maxStudents, settings }`. Errors: `NOT_FOUND` (missing or not yours) |
-| `live:unwatch` | client → server | `{ sessionId }` | Owner | Leaves the room. Ack data: `{}` |
+| `live:watch` | client → server | `{ sessionId }` | Owner | Checks ownership, then joins `session:<id>:teacher` before reading the snapshot, so no change falls between the snapshot and the first `roster:update`. The snapshot comes only from this ack (there is no REST route for it). Ack data: `{ session: LiveSession, counts: SessionCounts, roster: RosterRow[], serverNow }`. `LiveSession = { id, examTitle, mode, state, joinCode, joinUrl, questionCount, timeLimitSec, startedAt, endsAt, pausedAt, opensAt, closesAt, maxStudents, settings }`. Errors: `NOT_FOUND` (missing or not yours) |
+| `live:unwatch` | client → server | `{ sessionId }` | Owner (checked again). Errors: `NOT_FOUND` | Leaves the room. Ack data: `{}` |
 | `session:start` | client → server | `{ sessionId }` | Owner, live mode, state `lobby`. Errors: `INVALID_TRANSITION`, `NO_STUDENTS` (nobody in the lobby) | Sets `startedAt`, `endsAt`; creates attempts for every participant present; state `running`. Ack data: `{ endsAt, serverNow }`. Then `session:started` to students and teacher |
 | `session:pause` | client → server | `{ sessionId }` | Owner, live, `running` | State `paused`, `pausedAt = now`. Ack data: `{}`. Then `session:paused` |
 | `session:resume` | client → server | `{ sessionId }` | Owner, live, `paused` | Shifts `endsAt` and every open attempt's `deadlineAt` by the paused time. Ack data: `{ endsAt, serverNow }`. Then `session:resumed` |
 | `session:end` | client → server | `{ sessionId }` | Owner, any mode, state not `ended` | Finalizes every open attempt (`teacher_ended`), state `ended`, join code released. Ack data: `{ submitted: number }`. Then `session:ended` |
 | `participant:allow-rejoin` | client → server | `{ sessionId, participantId }` | Owner, session not ended | Sets `rejoinAllowedUntil = now + 10 min`, audited. Ack data: `{ until }` |
-| `roster:update` | server → `session:<id>:teacher` | `{ sessionId, counts: SessionCounts, rows: RosterRow[] }`. `rows` holds only rows that changed since the last update. `SessionCounts = { joined, waiting, answering, submitted, disconnected, flagged }`. `RosterRow = { participantId, name, joinedAt, status: 'waiting'\|'answering'\|'submitted'\|'disconnected', answered, total, score: number \| null, flagCount, lastFlag: { type, at } \| null }` | Server only. Batched: at most once per second per session | n/a. `score` is null until submitted; the live view doesn't show it but Results does |
-| `roster:removed` | server → `session:<id>:teacher` | `{ sessionId, participantId }` | Server only. A participant who joined the lobby but left before Start for more than 2 min (live) | n/a |
+| `roster:update` | server → `session:<id>:teacher` | `{ sessionId, counts: SessionCounts, rows: RosterRow[] }`. `rows` holds only rows that changed since the last update. `SessionCounts = { joined, waiting, answering, submitted, disconnected, flagged }`. `RosterRow = { participantId, name, joinedAt, status: 'waiting'\|'answering'\|'submitted'\|'disconnected', answered, total, score: number \| null, flagCount, lastFlag: { type, at } \| null }` | Server only. Batched: at most once per second per session (`ROSTER_BATCH_MS`); see Roster and presence below | n/a. `score` is null until submitted; the live view doesn't show it but Results does |
+| `roster:removed` | server → `session:<id>:teacher` | `{ sessionId, participantId }` | Server only. A participant who joined the lobby but left before Start for more than 2 min (live). Not built yet: comes with step 3.2 | n/a |
+
+### Roster and presence
+
+**Counts** (`SessionCounts`): `joined` is every participant row of the session (disconnected students included); `waiting`, `answering`, `submitted` and `disconnected` count rows by their `status`; `flagged` counts rows with `violationCount > 0`.
+
+**Status** of a row, in this order: `submitted` if the attempt is submitted; `disconnected` if the participant isn't present; `answering` if their attempt is `in_progress`; otherwise `waiting`.
+
+**Presence** (`apps/api/src/realtime/presence.ts`, in memory): a participant is present while one of their sockets is open and for 10 s (`PRESENCE_GRACE_MS`) after the last one closes, so a reload or a short drop doesn't flash "Disconnected". A REST join (`POST /api/student/join`) also counts as being seen, so a student who has just joined shows `waiting` before their socket opens. `participants.lastSeenAt` is written every 30 s (`PRESENCE_PERSIST_MS`), only while someone is connected, and when a grace period runs out.
+
+**What queues a roster change:** a REST join (a same-device rejoin too), any student socket connecting, and a presence change (grace ran out, or a disconnected student came back). Answer saves, submits and flags come with step 3.2.
+
+**Batching** (`apps/api/src/realtime/rosterBatcher.ts`): the first change after at least 1 s of quiet goes out after about 50 ms; later ones wait for the last flush + 1 s. Each `roster:update` carries the fresh `counts` and only the rows that changed. In a live lobby the same flush feeds `lobby:count`.
 
 ## Events: session lifecycle (to students and teacher)
 
@@ -79,7 +91,7 @@ Clients wait up to 8 s for an ack (`emitWithAck` timeout, `SOCKET_ACK_TIMEOUT_MS
 | `session:paused` | server → both rooms | `{ sessionId, pausedAt, serverNow }` | Server only | Students: freeze timer, block input, show "Paused by your teacher". Saves are refused with `SESSION_PAUSED` until resume |
 | `session:resumed` | server → both rooms | `{ sessionId, endsAt, serverNow }` | Server only | Students: new deadline = `endsAt` (live). Unfreeze |
 | `session:ended` | server → both rooms | `{ sessionId, reason: 'teacher'\|'time'\|'window_closed' }` | Server only | Students: their attempt is already finalized; go to `/exam/[code]/done`, which loads the score. Teacher: banner "Exam ended" with a link to results |
-| `lobby:count` | server → `session:<id>:students` | `{ sessionId, waiting }` | Server only. While the live session is in `lobby`, at most once every 2 s | Waiting room shows "38 students waiting" |
+| `lobby:count` | server → `session:<id>:students` | `{ sessionId, waiting }` | Server only. Live sessions in state `lobby` only (never scheduled). Sent after a roster change, at most once every 2 s (`LOBBY_COUNT_INTERVAL_MS`); a change inside the 2 s gets one trailing emit with the latest value. `waiting` is `SessionCounts.waiting` (connected students who haven't started) | Waiting room shows "38 students waiting" once the first count arrives |
 | `server:restarting` | server → all sockets | `{}` | Server only, on graceful shutdown (`RealtimeGateway.beforeApplicationShutdown`, before Socket.IO closes) | Clients show "Reconnecting…" quietly (not the red offline state) for up to 90 s before escalating, because Render may take ~1 min to come back |
 
 ## Events: taking the exam (student)
