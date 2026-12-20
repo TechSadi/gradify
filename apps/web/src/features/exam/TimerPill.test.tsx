@@ -132,6 +132,59 @@ describe('TimerPill', () => {
     const { onExpire } = renderPill(0);
     expect(onExpire).toHaveBeenCalledTimes(1);
   });
+
+  it('stays frozen at the time left when paused, then counts on from there', () => {
+    const clock = createServerClock();
+    const onExpire = vi.fn();
+    const deadlineAt = START + 120_000;
+    const view = render(
+      <TimerPill deadlineAt={deadlineAt} clock={clock} onExpire={onExpire} pausedAt={null} />,
+    );
+    advance(30_000);
+    expect(timer().textContent).toBe('1:30');
+
+    // Paused at 1:30 left. Time passes, the pill doesn't move, nothing expires.
+    view.rerender(
+      <TimerPill
+        deadlineAt={deadlineAt}
+        clock={clock}
+        onExpire={onExpire}
+        pausedAt={START + 30_000}
+      />,
+    );
+    expect(timer().textContent).toBe('1:30');
+    advance(300_000);
+    expect(timer().textContent).toBe('1:30');
+    expect(onExpire).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+
+    // Resumed after 5 minutes: the deadline moved by the pause.
+    view.rerender(
+      <TimerPill
+        deadlineAt={deadlineAt + 300_000}
+        clock={clock}
+        onExpire={onExpire}
+        pausedAt={null}
+      />,
+    );
+    expect(timer().textContent).toBe('1:30');
+    advance(1_000);
+    expect(timer().textContent).toBe('1:29');
+  });
+
+  it('shows the frozen time of a session that loads paused', () => {
+    render(
+      <TimerPill
+        deadlineAt={START + 600_000}
+        clock={createServerClock()}
+        onExpire={vi.fn()}
+        pausedAt={START - 60_000}
+      />,
+    );
+    expect(timer().textContent).toBe('11:00');
+    advance(10_000);
+    expect(timer().textContent).toBe('11:00');
+  });
 });
 
 describe('StaticTimerPill', () => {

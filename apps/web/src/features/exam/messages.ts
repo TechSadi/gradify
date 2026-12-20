@@ -78,6 +78,11 @@ export const STUDENT_EXAM = {
     title: 'This tab is closed',
     body: 'You continued on another device. This tab is closed.',
   },
+  /** Not in the mockups (step 3.2): over the exam while the teacher has paused it. */
+  paused: {
+    title: 'Paused by your teacher',
+    body: 'Your timer is stopped. The exam continues when your teacher resumes it.',
+  },
 } as const;
 
 /** /exam/[code]/done (mockup StyleCSubmitted; DESIGN-NOTES 4.6 Result; SOCKET-EVENTS reconnect). */

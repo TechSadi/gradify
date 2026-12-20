@@ -5,6 +5,8 @@ import type {
   ClientEventName,
   ClientToServerEvents,
   ErrorPayload,
+  ServerEventName,
+  ServerEventPayloads,
   ServerToClientEvents,
 } from '@gradify/shared';
 import { io, type Socket } from 'socket.io-client';
@@ -74,4 +76,46 @@ export function emitAck<E extends ClientEventName>(
 export function closeSockets(): void {
   for (const socket of opened) socket.close();
   opened.clear();
+}
+
+type ServerPayload<E extends ServerEventName> = ServerEventPayloads[E];
+
+/** Every `event` the socket receives from now on. */
+export function record<E extends ServerEventName>(
+  socket: ClientSocket,
+  event: E,
+): ServerPayload<E>[] {
+  const received: ServerPayload<E>[] = [];
+  (socket.on as (event: string, listener: (payload: ServerPayload<E>) => void) => void)(
+    event,
+    (payload) => received.push(payload),
+  );
+  return received;
+}
+
+/** The first `event` matching `match`, or a rejection after `timeoutMs`. */
+export function waitFor<E extends ServerEventName>(
+  socket: ClientSocket,
+  event: E,
+  match: (payload: ServerPayload<E>) => boolean = () => true,
+  timeoutMs = 5_000,
+): Promise<ServerPayload<E>> {
+  return new Promise((resolve, reject) => {
+    const on = socket.on as (event: string, listener: (payload: ServerPayload<E>) => void) => void;
+    const off = socket.off as (
+      event: string,
+      listener: (payload: ServerPayload<E>) => void,
+    ) => void;
+    const listener = (payload: ServerPayload<E>) => {
+      if (!match(payload)) return;
+      clearTimeout(timer);
+      off.call(socket, event, listener);
+      resolve(payload);
+    };
+    const timer = setTimeout(() => {
+      off.call(socket, event, listener);
+      reject(new Error(`No matching ${event} within ${timeoutMs} ms`));
+    }, timeoutMs);
+    on.call(socket, event, listener);
+  });
 }

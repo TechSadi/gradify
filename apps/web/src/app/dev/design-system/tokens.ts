@@ -69,6 +69,7 @@ export const TOKEN_GROUPS = [
       '--warning-border',
       '--danger',
       '--danger-solid',
+      '--danger-solid-hover',
       '--danger-soft',
       '--danger-text',
       '--info-soft',

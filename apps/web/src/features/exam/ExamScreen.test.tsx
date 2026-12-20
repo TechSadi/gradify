@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   createSocket: vi.fn(),
   unlock: vi.fn(),
   questionCardRenders: { count: 0 },
+  /** When set, answer:save is refused with it. */
+  saveRefusal: null as null | { code: string; message: string },
 }));
 
 vi.mock('next/navigation', () => ({
@@ -94,12 +96,16 @@ function attemptPayload(changes: Partial<StudentAttempt> = {}): StudentAttempt {
     serverNow: now,
     monitoring: 'standard',
     instructions: INFO.instructions,
+    session: { state: 'open', pausedAt: null },
     ...changes,
   };
 }
 
-/** A connected socket that acknowledges everything at once. */
-function fakeSocket() {
+/**
+ * A connected socket that acknowledges everything at once. attempt:watch reports the session
+ * as the attempt GET does.
+ */
+function fakeSocket(session: StudentAttempt['session'] = { state: 'open', pausedAt: null }) {
   const sent: { event: string; payload: Payload }[] = [];
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
   const app = {
@@ -120,11 +126,16 @@ function fakeSocket() {
           ok: true,
           data: {
             status: 'in_progress',
-            deadlineAt: 0,
+            // Null: the page keeps the deadline it loaded with.
+            deadlineAt: null,
             serverNow: Date.now(),
-            sessionState: 'open',
+            sessionState: session.state,
+            pausedAt: session.pausedAt,
           },
         };
+      }
+      if (event === 'answer:save' && mocks.saveRefusal) {
+        return { ok: false, error: mocks.saveRefusal };
       }
       if (event === 'answer:save') {
         return {
@@ -147,14 +158,14 @@ function fakeSocket() {
   };
 }
 
-function joined() {
-  saveSessionInfo(CODE, INFO);
+function joined(info: StudentSessionInfo = INFO) {
+  saveSessionInfo(CODE, info);
   sessionStorage.setItem(`gr_st_${INFO.sessionId}`, 'student-jwt');
 }
 
-async function openExam(changes: Partial<StudentAttempt> = {}) {
-  joined();
-  const socket = fakeSocket();
+async function openExam(changes: Partial<StudentAttempt> = {}, info: StudentSessionInfo = INFO) {
+  joined(info);
+  const socket = fakeSocket(changes.session);
   const api = stubApi({
     [GET]: () => jsonResponse(200, attemptPayload(changes)),
     [SUBMIT]: () => jsonResponse(200, RESULT),
@@ -169,6 +180,7 @@ const radio = (name: string) => screen.getByRole<HTMLInputElement>('radio', { na
 
 beforeEach(() => {
   mocks.questionCardRenders.count = 0;
+  mocks.saveRefusal = null;
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -426,4 +438,141 @@ describe('ExamScreen', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(mocks.questionCardRenders.count).toBe(renders);
   }, 10_000);
+
+  describe('a live exam', () => {
+    const LIVE_INFO: StudentSessionInfo = { ...INFO, mode: 'live', state: 'lobby' };
+    const overlay = () => screen.queryByRole('dialog', { name: 'Paused by your teacher' });
+
+    it('sends a student with no attempt yet to the waiting room, not the Start screen', async () => {
+      joined(LIVE_INFO);
+      fakeSocket();
+      stubApi({ [GET]: () => errorResponse(404, 'NOT_FOUND') });
+      render(<ExamScreen code={CODE} />);
+      await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(`/exam/${CODE}/lobby`));
+      expect(screen.queryByRole('button', { name: 'Start exam' })).toBeNull();
+    });
+
+    it('shows the exam of a live session that has started', async () => {
+      await openExam({ session: { state: 'running', pausedAt: null } }, LIVE_INFO);
+      expect(mocks.replace).not.toHaveBeenCalled();
+      expect(overlay()).toBeNull();
+    });
+
+    it('blocks the exam behind "Paused by your teacher" and freezes the timer, then resumes', async () => {
+      const { serverSends, container } = await openExam(
+        { session: { state: 'running', pausedAt: null } },
+        LIVE_INFO,
+      );
+      const now = Date.now();
+      // Paused with 9 minutes left of the 10.
+      await serverSends('session:paused', {
+        sessionId: INFO.sessionId,
+        pausedAt: now + 60_000,
+        serverNow: now,
+      });
+
+      const dialog = overlay();
+      expect(dialog).not.toBeNull();
+      expect(dialog!.getAttribute('aria-modal')).toBe('true');
+      expect(
+        within(dialog!).getByText(
+          'Your timer is stopped. The exam continues when your teacher resumes it.',
+        ),
+      ).toBeDefined();
+      expect(document.activeElement).toBe(dialog);
+      // The page behind can't be reached or changed.
+      const page = container.querySelector('[inert]');
+      expect(page?.contains(screen.getByRole('heading', { level: 1, hidden: true }))).toBe(true);
+      expect(radio('Stack').disabled).toBe(true);
+      expect(screen.getByRole('timer', { name: 'Time left', hidden: true }).textContent).toBe(
+        '9:00',
+      );
+      await expectAccessible(container);
+
+      await serverSends('session:resumed', {
+        sessionId: INFO.sessionId,
+        endsAt: Date.now() + 300_000,
+        serverNow: Date.now(),
+      });
+      expect(overlay()).toBeNull();
+      expect(container.querySelector('[inert]')).toBeNull();
+      await waitFor(() => expect(radio('Stack').disabled).toBe(false));
+      expect(screen.getByRole('timer', { name: 'Time left' }).textContent).toBe('5:00');
+    });
+
+    it('opens paused when the session was paused before a reload', async () => {
+      const now = Date.now();
+      await openExam(
+        {
+          attempt: {
+            id: ATTEMPT_ID,
+            status: 'in_progress',
+            startedAt: now - 60_000,
+            deadlineAt: now + 600_000,
+            questionCount: 3,
+          },
+          session: { state: 'paused', pausedAt: now - 120_000 },
+        },
+        LIVE_INFO,
+      );
+      expect(overlay()).not.toBeNull();
+      expect(screen.getByRole('timer', { name: 'Time left', hidden: true }).textContent).toBe(
+        '12:00',
+      );
+    });
+
+    it('shows the overlay when a save is refused with SESSION_PAUSED, keeping the answer', async () => {
+      const { ue } = await openExam({ session: { state: 'running', pausedAt: null } }, LIVE_INFO);
+      mocks.saveRefusal = { code: 'SESSION_PAUSED', message: 'Paused by your teacher.' };
+      await ue.click(radio('Stack'));
+      await waitFor(() => expect(overlay()).not.toBeNull());
+      expect(radio('Stack').checked).toBe(true);
+      expect(mocks.toast.error).not.toHaveBeenCalled();
+    });
+
+    it('goes to the done screen when the teacher ends the exam', async () => {
+      const { serverSends } = await openExam(
+        { session: { state: 'running', pausedAt: null } },
+        LIVE_INFO,
+      );
+      await serverSends('session:ended', {
+        sessionId: INFO.sessionId,
+        reason: 'teacher',
+        serverNow: Date.now(),
+      });
+      expect(mocks.replace).toHaveBeenCalledWith(`/exam/${CODE}/done`);
+    });
+
+    it('goes to the done screen when the exam ends while paused', async () => {
+      const { serverSends } = await openExam(
+        { session: { state: 'paused', pausedAt: Date.now() } },
+        LIVE_INFO,
+      );
+      await serverSends('session:ended', {
+        sessionId: INFO.sessionId,
+        reason: 'teacher',
+        serverNow: Date.now(),
+      });
+      expect(mocks.replace).toHaveBeenCalledWith(`/exam/${CODE}/done`);
+    });
+
+    it('ignores session events for another session', async () => {
+      const { serverSends } = await openExam(
+        { session: { state: 'running', pausedAt: null } },
+        LIVE_INFO,
+      );
+      await serverSends('session:ended', {
+        sessionId: '0193b3c4-5d6e-7f80-8a9b-0000000000ff',
+        reason: 'teacher',
+        serverNow: Date.now(),
+      });
+      await serverSends('session:paused', {
+        sessionId: '0193b3c4-5d6e-7f80-8a9b-0000000000ff',
+        pausedAt: Date.now(),
+        serverNow: Date.now(),
+      });
+      expect(mocks.replace).not.toHaveBeenCalled();
+      expect(overlay()).toBeNull();
+    });
+  });
 });

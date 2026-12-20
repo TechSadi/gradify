@@ -1,0 +1,307 @@
+import {
+  type ClientEventAckData,
+  liveDeadline,
+  resumeClock,
+  type ServerEventPayloads,
+  type SessionEndReason,
+  type SubmitReason,
+} from '@gradify/shared';
+import { Injectable, type OnModuleInit } from '@nestjs/common';
+import { AppError } from '../../common/errors/appError';
+import { KeyedLock } from '../../lib/keyedLock';
+import { PrismaService } from '../../prisma/prisma.service';
+import { DeadlineScheduler } from '../../realtime/deadlineScheduler';
+import { Presence } from '../../realtime/presence';
+import { SocketHub } from '../../realtime/socketHub';
+import { AttemptsService, graceSecOf } from '../attempts/attempts.service';
+import { AuditService } from '../audit/audit.service';
+import { LiveService } from './live.service';
+
+/** The reasons a teacher command or a timer ends a session with. */
+type EndReason = Extract<SessionEndReason, 'teacher' | 'time'>;
+
+type SessionEvent = 'session:started' | 'session:paused' | 'session:resumed' | 'session:ended';
+
+const SUBMIT_REASON = {
+  teacher: 'teacher_ended',
+  time: 'time_up',
+} as const satisfies Record<EndReason, SubmitReason>;
+
+/**
+ * The teacher's live commands and the live end timer (docs/ARCHITECTURE.md, Session state machine;
+ * docs/SOCKET-EVENTS.md, Events: live classroom). Each runs under the session's lock, checks
+ * ownership (NOT_FOUND otherwise) and makes its transition with one conditional UPDATE: no row
+ * changed means INVALID_TRANSITION. Events go out after the commit.
+ */
+@Injectable()
+export class SessionCommandsService implements OnModuleInit {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly lock: KeyedLock,
+    private readonly live: LiveService,
+    private readonly attempts: AttemptsService,
+    private readonly audit: AuditService,
+    private readonly scheduler: DeadlineScheduler,
+    private readonly presence: Presence,
+    private readonly hub: SocketHub,
+  ) {}
+
+  /** The scheduler's live end timers end sessions through here; it can't import this module. */
+  onModuleInit(): void {
+    this.scheduler.setLiveEnder((sessionId) => this.endIfDue(sessionId));
+  }
+
+  /**
+   * session:start: live and in the lobby. Creates an attempt for every participant present, all
+   * with `deadlineAt = endsAt`, in the transaction that starts the session.
+   */
+  start(userId: string, sessionId: string): Promise<ClientEventAckData['session:start']> {
+    return this.locked(userId, sessionId, async () => {
+      const now = Date.now();
+      const session = await this.prisma.examSession.findUniqueOrThrow({
+        where: { id: sessionId },
+        select: { mode: true, state: true, timeLimitSec: true },
+      });
+      if (session.mode !== 'live' || session.state !== 'lobby') {
+        throw new AppError('INVALID_TRANSITION');
+      }
+      const joined = await this.prisma.participant.findMany({
+        where: { sessionId },
+        select: { id: true },
+        orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
+      });
+      const present = joined.map(({ id }) => id).filter((id) => this.presence.isConnected(id));
+      if (present.length === 0) throw new AppError('NO_STUDENTS');
+
+      const target = await this.attempts.attemptSessionOf(sessionId);
+      if (!target) throw new AppError('NOT_FOUND');
+      const endsAt = liveDeadline(now, session.timeLimitSec);
+      const created = await this.prisma.transaction(async (tx) => {
+        const changed = await tx.$executeRaw`
+          UPDATE exam_sessions
+          SET state = 'running', started_at = ${new Date(now)}, ends_at = ${new Date(endsAt)},
+              paused_at = NULL
+          WHERE id = ${sessionId}::uuid AND mode = 'live' AND state = 'lobby'`;
+        if (changed === 0) throw new AppError('INVALID_TRANSITION');
+        const attempts = await this.attempts.createAttempts(tx, target, present, {
+          now,
+          deadlineAt: endsAt,
+        });
+        await this.audit.record(tx, {
+          actorType: 'teacher',
+          actorId: userId,
+          action: 'session.started',
+          targetType: 'session',
+          targetId: sessionId,
+          metadata: { attempts: attempts.length, endsAt: new Date(endsAt).toISOString() },
+        });
+        return attempts;
+      });
+
+      this.attempts.attemptsCreated(target, created, endsAt);
+      this.armEnd(sessionId, endsAt, target.settings.graceSec);
+      this.broadcast(sessionId, 'session:started', { sessionId, endsAt, serverNow: now });
+      return { endsAt, serverNow: now };
+    });
+  }
+
+  /** session:pause: live, running and before `endsAt`. Saves are refused until resume. */
+  pause(userId: string, sessionId: string): Promise<ClientEventAckData['session:pause']> {
+    return this.locked(userId, sessionId, async () => {
+      const now = Date.now();
+      await this.prisma.transaction(async (tx) => {
+        const changed = await tx.$executeRaw`
+          UPDATE exam_sessions SET state = 'paused', paused_at = ${new Date(now)}
+          WHERE id = ${sessionId}::uuid AND mode = 'live' AND state = 'running'
+            AND ends_at > ${new Date(now)}`;
+        if (changed === 0) throw new AppError('INVALID_TRANSITION');
+        await this.audit.record(tx, {
+          actorType: 'teacher',
+          actorId: userId,
+          action: 'session.paused',
+          targetType: 'session',
+          targetId: sessionId,
+        });
+      });
+      this.broadcast(sessionId, 'session:paused', { sessionId, pausedAt: now, serverNow: now });
+      return {};
+    });
+  }
+
+  /**
+   * session:resume: live and paused. Gives back the paused time: `endsAt`, every open attempt's
+   * `deadlineAt` (one UPDATE) and `pausedTotalSec` move by it, then the timers are armed again
+   * (a timer that fired during the pause did nothing).
+   */
+  resume(userId: string, sessionId: string): Promise<ClientEventAckData['session:resume']> {
+    return this.locked(userId, sessionId, async () => {
+      const now = Date.now();
+      const session = await this.prisma.examSession.findUniqueOrThrow({
+        where: { id: sessionId },
+        select: {
+          mode: true,
+          state: true,
+          endsAt: true,
+          pausedAt: true,
+          pausedTotalSec: true,
+          settings: true,
+        },
+      });
+      if (session.mode !== 'live' || session.state !== 'paused' || !session.endsAt) {
+        throw new AppError('INVALID_TRANSITION');
+      }
+      const { clock, shiftMs } = resumeClock(
+        {
+          endsAt: session.endsAt.getTime(),
+          pausedAt: session.pausedAt?.getTime() ?? null,
+          pausedTotalSec: session.pausedTotalSec,
+        },
+        now,
+      );
+      const open = await this.prisma.transaction(async (tx) => {
+        const changed = await tx.$executeRaw`
+          UPDATE exam_sessions
+          SET state = 'running', paused_at = NULL, ends_at = ${new Date(clock.endsAt)},
+              paused_total_sec = ${clock.pausedTotalSec}
+          WHERE id = ${sessionId}::uuid AND mode = 'live' AND state = 'paused'`;
+        if (changed === 0) throw new AppError('INVALID_TRANSITION');
+        const moved = await tx.$queryRaw<{ id: string; deadline_at: Date }[]>`
+          UPDATE attempts
+          SET deadline_at = deadline_at + ${shiftMs} * interval '1 millisecond'
+          WHERE session_id = ${sessionId}::uuid AND status = 'in_progress'
+            AND deadline_at IS NOT NULL
+          RETURNING id, deadline_at`;
+        await this.audit.record(tx, {
+          actorType: 'teacher',
+          actorId: userId,
+          action: 'session.resumed',
+          targetType: 'session',
+          targetId: sessionId,
+          metadata: { pausedMs: shiftMs },
+        });
+        return moved;
+      });
+
+      const graceMs = graceSecOf(session.settings) * 1_000;
+      for (const { id, deadline_at } of open) {
+        this.scheduler.armAttempt(id, deadline_at.getTime() + graceMs);
+      }
+      this.scheduler.armSessionEnd(sessionId, clock.endsAt + graceMs);
+      this.broadcast(sessionId, 'session:resumed', {
+        sessionId,
+        endsAt: clock.endsAt,
+        serverNow: now,
+      });
+      return { endsAt: clock.endsAt, serverNow: now };
+    });
+  }
+
+  /**
+   * session:end: any mode, any state but `ended`. Submits every open attempt with
+   * `teacher_ended`, each through `finalize` (its own lock, idempotent), so a student is
+   * submitted exactly once even when they submit at the same moment.
+   */
+  end(userId: string, sessionId: string): Promise<ClientEventAckData['session:end']> {
+    return this.locked(userId, sessionId, () => this.endLocked(sessionId, 'teacher', userId));
+  }
+
+  /**
+   * The live end timer: ends the session with `time` when it is running, not paused and past
+   * `endsAt` plus the grace. Too early (the time moved): armed again. Paused: nothing, resume
+   * arms it.
+   */
+  endIfDue(sessionId: string): Promise<void> {
+    return this.lock.run(`session:${sessionId}`, async () => {
+      const session = await this.prisma.examSession.findUnique({
+        where: { id: sessionId },
+        select: { mode: true, state: true, endsAt: true, pausedAt: true, settings: true },
+      });
+      if (!session || session.mode !== 'live' || session.state !== 'running') return;
+      if (session.pausedAt || !session.endsAt) return;
+      const dueAt = session.endsAt.getTime() + graceSecOf(session.settings) * 1_000;
+      if (Date.now() < dueAt) {
+        this.scheduler.armSessionEnd(sessionId, dueAt);
+        return;
+      }
+      await this.endLocked(sessionId, 'time', null);
+    });
+  }
+
+  private async endLocked(
+    sessionId: string,
+    reason: EndReason,
+    userId: string | null,
+  ): Promise<ClientEventAckData['session:end']> {
+    const session = await this.prisma.examSession.findUniqueOrThrow({
+      where: { id: sessionId },
+      select: { state: true },
+    });
+    if (session.state === 'ended') throw new AppError('INVALID_TRANSITION');
+
+    let submitted = await this.submitOpen(sessionId, reason);
+    const now = Date.now();
+    await this.prisma.transaction(async (tx) => {
+      // Ending releases the join code: the partial unique index covers sessions not ended.
+      const changed = await tx.$executeRaw`
+        UPDATE exam_sessions
+        SET state = 'ended', ended_at = ${new Date(now)}, ended_reason = ${reason}::session_end_reason,
+            paused_at = NULL
+        WHERE id = ${sessionId}::uuid AND state <> 'ended'`;
+      if (changed === 0) throw new AppError('INVALID_TRANSITION');
+      await this.audit.record(tx, {
+        ...(userId === null
+          ? { actorType: 'system', actorId: null }
+          : { actorType: 'teacher', actorId: userId }),
+        action: 'session.ended',
+        targetType: 'session',
+        targetId: sessionId,
+        metadata: { reason, submitted },
+      });
+    });
+    // A scheduled student who pressed Start while the first pass ran: no one stays open.
+    submitted += await this.submitOpen(sessionId, reason);
+
+    this.scheduler.sessionEnded(sessionId);
+    this.broadcast(sessionId, 'session:ended', { sessionId, reason, serverNow: now });
+    return { submitted };
+  }
+
+  /** Finalizes each open attempt of the session, one after another. Counts the transitions. */
+  private async submitOpen(sessionId: string, reason: EndReason): Promise<number> {
+    const open = await this.prisma.attempt.findMany({
+      where: { sessionId, status: 'in_progress' },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
+    let submitted = 0;
+    for (const { id } of open) {
+      const { transitioned } = await this.attempts.finalize(id, SUBMIT_REASON[reason], {
+        actor: { actorType: 'system', actorId: null },
+      });
+      if (transitioned) submitted++;
+    }
+    return submitted;
+  }
+
+  /** Under the session's lock, for its owner only. */
+  private locked<T>(userId: string, sessionId: string, run: () => Promise<T>): Promise<T> {
+    return this.lock.run(`session:${sessionId}`, async () => {
+      await this.live.assertOwner(userId, sessionId);
+      return run();
+    });
+  }
+
+  private armEnd(sessionId: string, endsAt: number, graceSec: number): void {
+    this.scheduler.armSessionEnd(sessionId, endsAt + graceSec * 1_000);
+  }
+
+  /** To the session's students and its watching teacher. */
+  private broadcast<E extends SessionEvent>(
+    sessionId: string,
+    event: E,
+    payload: ServerEventPayloads[E],
+  ): void {
+    this.hub.toSessionStudents(sessionId).emit(event, payload);
+    this.hub.toSessionTeachers(sessionId).emit(event, payload);
+  }
+}

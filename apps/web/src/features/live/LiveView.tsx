@@ -2,6 +2,7 @@
 
 import type { LiveSession } from '@gradify/shared';
 import { SearchX } from 'lucide-react';
+import { useState } from 'react';
 import { ConnectionBanner } from '@/components/common/ConnectionBanner';
 import { EmptyState } from '@/components/common/EmptyState';
 import { LoadError } from '@/components/common/LoadError';
@@ -9,12 +10,15 @@ import { FocusHeader } from '@/components/layout/FocusHeader';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { LiveLobby } from './LiveLobby';
+import { LiveControls, LiveEndedBanner, LiveStats } from './LiveRunning';
 import { LIVE } from './messages';
 import { RosterTable } from './RosterTable';
 import { useLiveSession } from './useLiveSession';
 
 /** States in which students can still join, so the code and QR code are worth showing. */
 const JOINABLE: ReadonlySet<LiveSession['state']> = new Set(['lobby', 'scheduled', 'open']);
+/** A live exam under way: the stat row and Pause / End exam now. */
+const UNDER_WAY: ReadonlySet<LiveSession['state']> = new Set(['running', 'paused']);
 
 function Loading() {
   return (
@@ -28,11 +32,20 @@ function Loading() {
   );
 }
 
-/** The live classroom of one session (DESIGN-NOTES 2.2 row 15 and 4.7). Lobby state for now. */
+/** The live classroom of one session (DESIGN-NOTES 2.2 row 15 and 4.7): Lobby, then Running. */
 export function LiveView({ sessionId }: { sessionId: string }) {
   const live = useLiveSession(sessionId);
   const { session, counts } = live;
   const isReady = live.status === 'ready' && session && counts;
+  const isLive = session?.mode === 'live';
+  const isUnderWay = isLive && UNDER_WAY.has(session.state);
+  /** A Start, Pause or Resume that failed. End shows its error in its dialog. */
+  const [commandError, setCommandError] = useState<string | null>(null);
+
+  const start = async () => {
+    setCommandError(null);
+    setCommandError(await live.send('start'));
+  };
 
   return (
     <>
@@ -44,17 +57,44 @@ export function LiveView({ sessionId }: { sessionId: string }) {
             : undefined
         }
       >
-        {/* Wired in step 3.2 (session:start). Scheduled sessions open by themselves. */}
-        {session?.mode === 'live' && session.state === 'lobby' && (
-          <Button disabled>{LIVE.start}</Button>
+        {/* Scheduled sessions open by themselves. */}
+        {isLive && session.state === 'lobby' && (
+          <Button
+            onClick={() => void start()}
+            disabled={live.pending !== null}
+            aria-busy={live.pending === 'start'}
+          >
+            {LIVE.start}
+          </Button>
+        )}
+        {isUnderWay && (
+          <LiveControls
+            session={session}
+            pending={live.pending}
+            send={live.send}
+            onError={setCommandError}
+          />
         )}
       </FocusHeader>
       <main className="w-full">
         <ConnectionBanner connected={live.connected} className="mx-4 mt-4 block md:mx-8" />
+        {commandError && (
+          <p
+            role="alert"
+            className="mx-4 mt-4 rounded-option border border-danger-border bg-danger-soft px-4 py-3 text-body font-medium break-words text-danger-text md:mx-8"
+          >
+            {commandError}
+          </p>
+        )}
         {isReady ? (
           <>
             {JOINABLE.has(session.state) && <LiveLobby session={session} counts={counts} />}
-            <RosterTable title={LIVE.roster.title} rows={live.roster} />
+            {isUnderWay && <LiveStats session={session} counts={counts} clock={live.clock} />}
+            {session.state === 'ended' && <LiveEndedBanner sessionId={session.id} />}
+            <RosterTable
+              title={JOINABLE.has(session.state) ? LIVE.roster.title : LIVE.roster.runningTitle}
+              rows={live.roster}
+            />
           </>
         ) : live.status === 'not-found' ? (
           <EmptyState

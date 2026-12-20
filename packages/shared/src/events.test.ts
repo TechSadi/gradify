@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { CLIENT_EVENTS, SERVER_EVENTS, clientEventSchemas } from './events';
-import type { ClientEventName } from './events';
+import type { ClientEventAckData, ClientEventName, ServerEventPayloads } from './events';
+import type { SessionEndReason, SessionState } from './types/realtime';
 
 const ID = '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5b';
 const OTHER_ID = '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5c';
@@ -123,5 +124,25 @@ describe('integrity:event', () => {
   it('refuses types only the server may record', () => {
     expect(schema.safeParse({ ...event, type: 'multiple_devices' }).success).toBe(false);
     expect(schema.safeParse({ ...event, type: 'reconnected' }).success).toBe(false);
+  });
+});
+
+describe('session payloads', () => {
+  it('stamps session:ended with serverNow, like the other session events', () => {
+    expectTypeOf<ServerEventPayloads['session:ended']>().toEqualTypeOf<{
+      sessionId: string;
+      reason: SessionEndReason;
+      serverNow: number;
+    }>();
+  });
+
+  it("gives attempt:watch the session's pause, so a reconnect knows the exam is paused", () => {
+    expectTypeOf<ClientEventAckData['attempt:watch']>().toEqualTypeOf<{
+      status: 'not_started' | 'in_progress' | 'submitted' | 'voided';
+      deadlineAt: number | null;
+      serverNow: number;
+      sessionState: SessionState;
+      pausedAt: number | null;
+    }>();
   });
 });

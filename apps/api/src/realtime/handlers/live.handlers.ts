@@ -4,7 +4,7 @@ import { sessionTeachersRoom } from '../rooms';
 import type { SocketIdentity } from '../types';
 
 /** The teacher comes from the handshake only; the session must be theirs. */
-function teacherOf({ identity }: HandlerContext): string {
+export function teacherOf({ identity }: HandlerContext): string {
   // `kinds: ['teacher']` lets only teachers through; this narrows the type.
   return (identity as Extract<SocketIdentity, { kind: 'teacher' }>).userId;
 }

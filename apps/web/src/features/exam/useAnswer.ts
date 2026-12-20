@@ -5,6 +5,7 @@ import {
   answerResponseSchema,
   AUTOSAVE_DEBOUNCE_MS,
   CLIENT_EVENTS,
+  type ClientEventAckData,
   type ErrorCode,
   MAX_TIME_SPENT_MS,
   type StudentAttempt,
@@ -26,16 +27,15 @@ const REPLAY_GAP_MS = 100;
 /** A refused save that may work later (RATE_LIMITED, INTERNAL_ERROR) is tried again after this. */
 const RETRY_MS = 2_000;
 /** The answer can't be saved any more: input locks. */
-const LOCKING_CODES: readonly ErrorCode[] = [
-  'DEADLINE_PASSED',
-  'ATTEMPT_SUBMITTED',
-  'SESSION_PAUSED',
-];
+const LOCKING_CODES: readonly ErrorCode[] = ['DEADLINE_PASSED', 'ATTEMPT_SUBMITTED'];
 const RETRY_CODES: readonly ErrorCode[] = ['RATE_LIMITED', 'INTERNAL_ERROR'];
 /** The attempt is finalized: answers still waiting will never be saved. */
 const FINAL_CODES: readonly ErrorCode[] = ['DEADLINE_PASSED', 'ATTEMPT_SUBMITTED'];
 /** How long submit waits for the waiting answers before it goes ahead (docs/ARCHITECTURE.md, Submit). */
 export const FLUSH_TIMEOUT_MS = 3_000;
+
+/** What attempt:watch says on each (re)connect. */
+export type WatchData = ClientEventAckData['attempt:watch'];
 
 interface Pending {
   response: AnswerResponse;
@@ -45,7 +45,7 @@ interface Pending {
 export interface AutosaveSnapshot {
   answers: Answers;
   status: SaveState;
-  /** No more changes: time is up, the exam was submitted, or the session is paused. */
+  /** No changes for now: time is up, the exam was submitted, or the session is paused. */
   locked: boolean;
 }
 
@@ -80,6 +80,11 @@ class Autosave {
   /** Refused for good: nothing more is sent. */
   private stopped = false;
   private locked = false;
+  /**
+   * The teacher paused the session: nothing is sent or taken, and the waiting answers stay
+   * waiting until the resume replays them.
+   */
+  private paused = false;
   private answers: Record<string, AnswerResponse | undefined>;
   private snapshot: AutosaveSnapshot;
   /** Time on each question since its last save. */
@@ -89,6 +94,10 @@ class Autosave {
   private readonly drained = new Set<() => void>();
   /** Told when the server says the attempt is already finalized: time to show the result. */
   private finalizedListener: (() => void) | undefined;
+  /** Told when a save is refused because the session is paused. */
+  private pausedListener: (() => void) | undefined;
+  /** Told what attempt:watch says, on each (re)connect. */
+  private watchListener: ((data: WatchData) => void) | undefined;
 
   constructor(
     private readonly attemptId: string,
@@ -152,7 +161,7 @@ class Autosave {
   }
 
   readonly save = (questionId: string, response: AnswerResponse) => {
-    if (this.locked) return;
+    if (this.locked || this.paused) return;
     this.answers = { ...this.answers, [questionId]: response };
     this.pending[questionId] = { response, clientSeq: this.nextSeq() };
     this.persist();
@@ -195,6 +204,24 @@ class Autosave {
     this.finalizedListener = listener;
   }
 
+  /** Who to tell about a save refused with SESSION_PAUSED, and about each attempt:watch. */
+  setSessionListeners(
+    onPaused: (() => void) | undefined,
+    onWatch: ((data: WatchData) => void) | undefined,
+  ) {
+    this.pausedListener = onPaused;
+    this.watchListener = onWatch;
+  }
+
+  /** Paused: hold everything. Resumed: send what is waiting, 10 per second. */
+  setPaused(paused: boolean) {
+    if (paused === this.paused) return;
+    this.paused = paused;
+    if (paused) this.clearTimers();
+    else this.replay();
+    this.changed();
+  }
+
   private isDrained() {
     return this.stopped || Object.keys(this.pending).length === 0;
   }
@@ -211,6 +238,10 @@ class Autosave {
         if (!ack.ok) return this.replay();
         this.clock.sample(ack.data.serverNow);
         if (ack.data.status !== 'in_progress') return this.finalized();
+        this.watchListener?.(ack.data);
+        // A pause or a resume may have happened while offline.
+        if ((ack.data.pausedAt ?? null) !== null) return this.setPaused(true);
+        if (this.paused) return this.setPaused(false);
         this.replay();
       },
       () => {
@@ -230,7 +261,7 @@ class Autosave {
   private send(questionId: string) {
     const entry = this.pending[questionId];
     const socket = this.socket;
-    if (this.stopped || !entry) return;
+    if (this.stopped || this.paused || !entry) return;
     if (!socket?.socket.connected) {
       this.changed();
       return;
@@ -274,6 +305,10 @@ class Autosave {
         if (FINAL_CODES.includes(code)) {
           this.events.onError(message);
           this.finalized();
+        } else if (code === 'SESSION_PAUSED') {
+          // Not lost: it waits for the resume. The page shows "Paused by your teacher".
+          this.setPaused(true);
+          this.pausedListener?.();
         } else if (LOCKING_CODES.includes(code)) {
           this.events.onError(message);
           this.stop();
@@ -367,7 +402,7 @@ class Autosave {
     return {
       answers: this.answers,
       status: !waiting ? 'saved' : online ? 'saving' : 'offline',
-      locked: this.locked,
+      locked: this.locked || this.paused,
     };
   }
 
@@ -392,6 +427,12 @@ interface UseAnswerOptions {
   currentQuestionId: string | undefined;
   /** The server says the attempt is already finalized (watch, or a refused save). */
   onFinalized?: () => void;
+  /** The teacher has paused the session (from session:paused / resumed and the watch). */
+  paused?: boolean;
+  /** A save was refused with SESSION_PAUSED: the session is paused. */
+  onPaused?: () => void;
+  /** What attempt:watch said on a (re)connect: the deadline and whether the session is paused. */
+  onWatch?: (data: WatchData) => void;
   clock?: ServerClock;
 }
 
@@ -402,6 +443,9 @@ export function useAnswer({
   socket,
   currentQuestionId,
   onFinalized,
+  paused = false,
+  onPaused,
+  onWatch,
   clock = serverClock,
 }: UseAnswerOptions) {
   const [autosave] = useState(
@@ -412,6 +456,8 @@ export function useAnswer({
   );
   // Before attach, so a finalize seen on the first attempt:watch reaches it.
   useEffect(() => autosave.setOnFinalized(onFinalized), [autosave, onFinalized]);
+  useEffect(() => autosave.setSessionListeners(onPaused, onWatch), [autosave, onPaused, onWatch]);
+  useEffect(() => autosave.setPaused(paused), [autosave, paused]);
   useEffect(() => autosave.attach(socket), [autosave, socket]);
   useEffect(() => autosave.show(currentQuestionId), [autosave, currentQuestionId]);
   const snapshot = useSyncExternalStore(

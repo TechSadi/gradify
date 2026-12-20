@@ -2,7 +2,8 @@ import { ERROR_MESSAGES, type IntegrityEventType, type RosterRow } from '@gradif
 import { formatCount } from '@/lib/format';
 
 // The live classroom. Copy from the mockup: docs/design/Gradify interactive ui design.html,
-// tpl-Live / tpl-LiveMobile (Lobby state), and DESIGN-NOTES 4.7.
+// tpl-Live / tpl-LiveMobile (Lobby and Running states), and DESIGN-NOTES 4.7. Copy the mockups
+// don't have (Pause, Resume, the End dialog, Exam ended) was decided in step 3.2.
 
 export const LIVE = {
   page: 'Live classroom',
@@ -10,6 +11,32 @@ export const LIVE = {
   meta: (questions: number, minutes: number) =>
     `${formatCount(questions, 'question')} · ${minutes} min · Live classroom`,
   start: 'Start exam',
+  running: {
+    timeLeft: 'Time left',
+    /** "<b>21</b> of 38 submitted": the number is drawn bigger. */
+    submittedOf: (total: number) => `of ${total.toLocaleString('en')} submitted`,
+    /** "17 still working · 1 left the tab" */
+    working: (working: number, left: number) =>
+      `${working.toLocaleString('en')} still working · ${left.toLocaleString('en')} left the tab`,
+    /** Not in the mockups (step 3.2). */
+    pause: 'Pause',
+    resume: 'Resume',
+    paused: 'Paused',
+    end: 'End exam now',
+  },
+  /** Not in the mockups (step 3.2): asked before End exam now. */
+  endDialog: {
+    title: 'End the exam now?',
+    body: 'Everyone still working is submitted with the answers they’ve saved. This can’t be undone.',
+    confirm: 'End exam now',
+  },
+  /** Not in the mockups (step 3.2). */
+  ended: {
+    title: 'Exam ended',
+    results: 'See results',
+  },
+  /** A command with no ack in 8 s (docs/SOCKET-EVENTS.md, Acknowledgements). */
+  commandTimeout: 'That didn’t go through. Try again.',
   join: {
     /** "Go to <b>gradify.app/join</b> and enter": the address comes from APP_URL. */
     before: 'Go to',
@@ -21,6 +48,8 @@ export const LIVE = {
   },
   roster: {
     title: 'Joined so far',
+    /** Once the exam has started, as in the mockup. */
+    runningTitle: 'Students',
     columns: {
       number: '#',
       student: 'Student',

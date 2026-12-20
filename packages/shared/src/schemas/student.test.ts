@@ -227,10 +227,26 @@ describe('studentAttemptSchema', () => {
     serverNow: 1_796_112_000_500,
     monitoring: 'standard',
     instructions: null,
+    session: { state: 'running', pausedAt: null },
   };
 
   it('describes the attempt a student gets on start and read', () => {
     expect(studentAttemptSchema.parse(attempt)).toEqual(attempt);
+  });
+
+  it("carries the session's state and pause, so a reload knows the exam is paused", () => {
+    const paused = { ...attempt, session: { state: 'paused', pausedAt: 1_796_112_100_000 } };
+    expect(studentAttemptSchema.parse(paused).session).toEqual(paused.session);
+    const { session: _session, ...withoutSession } = attempt;
+    expect(studentAttemptSchema.safeParse(withoutSession).success).toBe(false);
+    for (const session of [
+      { state: 'frozen', pausedAt: null },
+      { state: 'paused', pausedAt: '2026-12-01T10:30:00.000Z' },
+      { state: 'running' },
+      { state: 'running', pausedAt: null, endsAt: 1 },
+    ]) {
+      expect(studentAttemptSchema.safeParse({ ...attempt, session }).success).toBe(false);
+    }
   });
 
   it('accepts an attempt with no answers yet', () => {

@@ -12,7 +12,7 @@ const buttonVariants = cva(
         primary: 'bg-primary text-primary-foreground hover:bg-primary/90',
         secondary: 'border-border bg-card text-foreground hover:bg-surface',
         soft: 'border-sky-soft-border bg-sky-soft text-sky-text hover:border-sky',
-        danger: 'bg-danger-solid text-primary-foreground hover:bg-danger-solid/90',
+        danger: 'bg-danger-solid text-primary-foreground hover:bg-danger-solid-hover',
         /** Opens a destructive step, such as Delete account in the Danger zone. */
         'danger-outline':
           'border-[1.5px] border-danger-text bg-card font-bold text-danger-text hover:bg-danger-soft',

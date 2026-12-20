@@ -12,11 +12,13 @@ import { ENV, type Env } from '../config/env';
 import { AttemptsService } from '../modules/attempts/attempts.service';
 import { TokensService } from '../modules/auth/tokens';
 import { LiveService } from '../modules/live/live.service';
+import { SessionCommandsService } from '../modules/live/sessionCommands.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { bindHandler, type SocketHandler } from './handler';
 import { attemptHandlers } from './handlers/attempt.handlers';
 import { clockHandlers } from './handlers/clock.handlers';
 import { liveHandlers } from './handlers/live.handlers';
+import { sessionHandlers } from './handlers/session.handlers';
 import { Presence } from './presence';
 import { RosterBatcher } from './rosterBatcher';
 import { socketAuth, socketCap } from './socketAuth';
@@ -41,12 +43,18 @@ export class RealtimeGateway implements OnApplicationBootstrap, BeforeApplicatio
     private readonly tokens: TokensService,
     attempts: AttemptsService,
     live: LiveService,
+    commands: SessionCommandsService,
     private readonly hub: SocketHub,
     private readonly presence: Presence,
     private readonly roster: RosterBatcher,
     @Inject(ENV) private readonly env: Pick<Env, 'APP_ORIGIN'>,
   ) {
-    this.handlers = [...attemptHandlers(attempts), ...clockHandlers(), ...liveHandlers(live)];
+    this.handlers = [
+      ...attemptHandlers(attempts),
+      ...clockHandlers(),
+      ...liveHandlers(live),
+      ...sessionHandlers(commands),
+    ];
   }
 
   /** The client events with a handler, for the authorization matrix test. */

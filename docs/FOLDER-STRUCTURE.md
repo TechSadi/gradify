@@ -92,7 +92,7 @@ gradify/
 │   │       │   ├── student/          #   join, token, attempt read/start/submit/result
 │   │       │   ├── attempts/         #   start, read, watch, saveAnswer, finalize; responseFit.ts (response fits the question)
 │   │       │   ├── grading/
-│   │       │   ├── live/             #   live.service.ts (ownership, snapshot, rows), live.serializer.ts (RosterRow), rosterStatus.ts
+│   │       │   ├── live/             #   live.service.ts (ownership, snapshot, rows), live.serializer.ts (RosterRow), rosterStatus.ts, sessionCommands.service.ts + .module.ts (start, pause, resume, end, live end timer)
 │   │       │   ├── integrity/
 │   │       │   ├── results/
 │   │       │   ├── analytics/
@@ -115,7 +115,7 @@ gradify/
 │   │       │   ├── roster.module.ts  # RosterModule (global, imports LiveModule)
 │   │       │   ├── deadlineScheduler.ts # DeadlineScheduler + SchedulerModule (Prisma only): attempt and window timeouts, sweeper, boot recovery
 │   │       │   ├── socketHub.ts      # SocketHub (global): the io server for services that emit, attached by the gateway
-│   │       │   └── handlers/         # attempt.handlers.ts (attempt:watch, answer:save), clock.handlers.ts (clock:ping), live.handlers.ts, integrity.handlers.ts
+│   │       │   └── handlers/         # attempt.handlers.ts (attempt:watch, answer:save), clock.handlers.ts (clock:ping), live.handlers.ts, session.handlers.ts (session:start|pause|resume|end), integrity.handlers.ts
 │   │       └── lib/
 │   │           ├── logger.ts
 │   │           ├── keyedLock.ts      # in-memory mutex per key (attempt:<id>, session:<id>)
@@ -163,9 +163,9 @@ gradify/
 │           ├── features/             # one folder per feature: components, hooks, api, messages.ts
 │           │   ├── home/  auth/  dashboard/  exams/  builder/  import/  publish/  preview/
 │           │   ├── sessions/  results/  submissions/  settings/
-│           │   ├── live/             # LiveView, LiveLobby, RosterTable, RosterStatusPill, useLiveSession, liveReducer, liveFixtures, messages.ts
+│           │   ├── live/             # LiveView, LiveLobby, LiveRunning (stats, Pause/Resume, End dialog, Exam ended), RosterTable, RosterStatusPill, useLiveSession, liveReducer, liveFixtures, messages.ts
 │           │   ├── join/             # JoinFlow, JoinCard, Lobby (waiting room with lobby:count)
-│           │   ├── exam/             # ExamView, QuestionCard, QuestionNavigator, useAttempt, useAnswer, useSubmit, SubmitDialog, offlineQueue, useServerClock, TimerPill, monitoring/
+│           │   ├── exam/             # ExamView, QuestionCard, QuestionNavigator, useAttempt, useAnswer, useSubmit, SubmitDialog, offlineQueue, useServerClock, TimerPill, PausedOverlay, monitoring/
 │           │   └── done/             # DoneScreen: Submitting…, Time’s up, Submitted with the score
 │           ├── lib/                  # api.ts, query/ (QueryProvider), socket.ts, auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations)
 │           └── hooks/

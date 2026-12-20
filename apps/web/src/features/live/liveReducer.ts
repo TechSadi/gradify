@@ -1,8 +1,9 @@
-import type { LiveSession, RosterRow, SessionCounts } from '@gradify/shared';
+import type { LiveSession, RosterRow, SessionCounts, SessionEndReason } from '@gradify/shared';
 
 // The teacher's live view as plain state (docs/SOCKET-EVENTS.md, Events: live classroom).
 // live:watch gives a snapshot, roster:update sends only the rows that changed, and a reconnect
-// watches again and replaces everything with the new snapshot.
+// watches again and replaces everything with the new snapshot. session:started / paused /
+// resumed / ended (and the command acks) move the session's state.
 
 export interface LiveState {
   status: 'loading' | 'ready' | 'not-found' | 'error';
@@ -13,6 +14,8 @@ export interface LiveState {
   connected: boolean;
   /** Safe to show, when status is 'error'. */
   error: string | null;
+  /** Why the session ended, when this page saw it end. */
+  endedReason: SessionEndReason | null;
 }
 
 export type LiveAction =
@@ -20,7 +23,11 @@ export type LiveAction =
   | { type: 'update'; sessionId: string; counts: SessionCounts; rows: readonly RosterRow[] }
   | { type: 'notFound' }
   | { type: 'failed'; message: string }
-  | { type: 'connection'; connected: boolean };
+  | { type: 'connection'; connected: boolean }
+  | { type: 'sessionStarted'; sessionId: string; endsAt: number; serverNow: number }
+  | { type: 'sessionPaused'; sessionId: string; pausedAt: number }
+  | { type: 'sessionResumed'; sessionId: string; endsAt: number }
+  | { type: 'sessionEnded'; sessionId: string; reason: SessionEndReason };
 
 export const INITIAL_LIVE_STATE: LiveState = {
   status: 'loading',
@@ -29,6 +36,7 @@ export const INITIAL_LIVE_STATE: LiveState = {
   roster: [],
   connected: false,
   error: null,
+  endedReason: null,
 };
 
 const byJoinTime = (a: RosterRow, b: RosterRow) =>
@@ -43,6 +51,18 @@ function merge(roster: RosterRow[], rows: readonly RosterRow[]): RosterRow[] {
     return next;
   });
   return [...merged, ...changed.values()].sort(byJoinTime);
+}
+
+/** Changes the session, once the snapshot is in and while it hasn't ended. */
+function withSession(
+  state: LiveState,
+  sessionId: string,
+  change: (session: LiveSession) => Partial<LiveSession>,
+): LiveState {
+  const { session } = state;
+  if (state.status !== 'ready' || !session || session.id !== sessionId) return state;
+  if (session.state === 'ended') return state;
+  return { ...state, session: { ...session, ...change(session) } };
 }
 
 export function liveReducer(state: LiveState, action: LiveAction): LiveState {
@@ -68,5 +88,27 @@ export function liveReducer(state: LiveState, action: LiveAction): LiveState {
       return { ...state, status: 'error', error: action.message };
     case 'connection':
       return { ...state, connected: action.connected };
+    case 'sessionStarted':
+      // The ack and the event both say so: the first one sets the start time.
+      return withSession(state, action.sessionId, (session) => ({
+        state: session.state === 'lobby' ? 'running' : session.state,
+        startedAt: session.startedAt ?? action.serverNow,
+        endsAt: session.state === 'lobby' ? action.endsAt : session.endsAt,
+      }));
+    case 'sessionPaused':
+      return withSession(state, action.sessionId, () => ({
+        state: 'paused',
+        pausedAt: action.pausedAt,
+      }));
+    case 'sessionResumed':
+      return withSession(state, action.sessionId, () => ({
+        state: 'running',
+        pausedAt: null,
+        endsAt: action.endsAt,
+      }));
+    case 'sessionEnded': {
+      const next = withSession(state, action.sessionId, () => ({ state: 'ended', pausedAt: null }));
+      return next === state ? state : { ...next, endedReason: action.reason };
+    }
   }
 }

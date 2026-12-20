@@ -2,31 +2,41 @@ import { MAX_TIMEOUT_MS } from '@gradify/shared';
 import { Logger } from '@nestjs/common';
 import { KeyedLock } from '../lib/keyedLock';
 import type { PrismaService } from '../prisma/prisma.service';
-import { DeadlineScheduler, type Finalizer } from './deadlineScheduler';
+import { DeadlineScheduler, type Finalizer, type LiveEnder } from './deadlineScheduler';
 
 const SWEEP_MS = 1_000;
 
 type RawCall = [TemplateStringsArray, ...unknown[]];
 const isCount = ([sql]: RawCall) => sql.join('?').includes('count(*)');
+const isLiveSessions = ([sql]: RawCall) => sql.join('?').includes(`mode = 'live'`);
 
 describe('DeadlineScheduler', () => {
   let queryRaw: jest.Mock;
   let executeRaw: jest.Mock;
   let finalize: jest.Mock<ReturnType<Finalizer>, Parameters<Finalizer>>;
+  let endLive: jest.Mock<ReturnType<LiveEnder>, Parameters<LiveEnder>>;
+  /** What the boot recovery query for running live sessions finds. */
+  let liveSessions: { id: string; due_at: Date }[];
   let scheduler: DeadlineScheduler;
   let logError: jest.SpyInstance;
   /** What the database says is in progress; by default it agrees with the scheduler. */
   let dbOpen: (() => number) | undefined;
   /** The deadline queries (overdue attempts), without the open-attempt counts. */
-  const overdueQueries = () => (queryRaw.mock.calls as RawCall[]).filter((call) => !isCount(call));
+  const overdueQueries = () =>
+    (queryRaw.mock.calls as RawCall[]).filter((call) => !isCount(call) && !isLiveSessions(call));
 
   beforeEach(() => {
     jest.useFakeTimers();
     logError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     dbOpen = undefined;
+    liveSessions = [];
     queryRaw = jest.fn((...call: RawCall) =>
       Promise.resolve(
-        isCount(call) ? [{ count: BigInt(dbOpen ? dbOpen() : scheduler.openAttempts) }] : [],
+        isCount(call)
+          ? [{ count: BigInt(dbOpen ? dbOpen() : scheduler.openAttempts) }]
+          : isLiveSessions(call)
+            ? liveSessions
+            : [],
       ),
     );
     executeRaw = jest.fn().mockResolvedValue(1);
@@ -34,6 +44,8 @@ describe('DeadlineScheduler', () => {
     const prisma = { $queryRaw: queryRaw, $executeRaw: executeRaw } as unknown as PrismaService;
     scheduler = new DeadlineScheduler(prisma, new KeyedLock(), { sweepIntervalMs: SWEEP_MS });
     scheduler.setFinalizer(finalize);
+    endLive = jest.fn().mockResolvedValue(undefined);
+    scheduler.setLiveEnder(endLive);
   });
   afterEach(() => {
     scheduler.stop();
@@ -132,6 +144,134 @@ describe('DeadlineScheduler', () => {
       const [sql, ...values] = executeRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
       expect(sql.join('?')).toMatch(/window_closed/);
       expect(values).toContain('s');
+    });
+  });
+
+  describe('live session end (endsAt)', () => {
+    it('asks the live ender to end the session when its time comes, not before', async () => {
+      scheduler.armSessionEnd('s', Date.now() + 5_000);
+
+      await jest.advanceTimersByTimeAsync(4_999);
+      expect(endLive).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(endLive.mock.calls).toEqual([['s']]);
+    });
+
+    it('keeps one timer per session: a resume arms it again for the later time', async () => {
+      scheduler.armSessionEnd('s', Date.now() + 1_000);
+      scheduler.armSessionEnd('s', Date.now() + 31_000);
+
+      await jest.advanceTimersByTimeAsync(30_999);
+      expect(endLive).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(endLive).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops the timer of a session that ended another way', async () => {
+      scheduler.armSessionEnd('s', Date.now() + 1_000);
+
+      scheduler.sessionEnded('s');
+      await jest.advanceTimersByTimeAsync(2_000);
+
+      expect(endLive).not.toHaveBeenCalled();
+    });
+
+    it('keeps the attempt timers apart from the session timers', async () => {
+      scheduler.armSessionEnd('x', Date.now() + 1_000);
+      scheduler.armAttempt('x', Date.now() + 1_000);
+
+      await jest.advanceTimersByTimeAsync(1_000);
+
+      expect(endLive.mock.calls).toEqual([['x']]);
+      expect(finalize.mock.calls).toEqual([['x', 'time_up']]);
+    });
+
+    it('logs a failed end instead of throwing', async () => {
+      endLive.mockRejectedValueOnce(new Error('database asleep'));
+      scheduler.armSessionEnd('s', Date.now() + 10);
+
+      await jest.advanceTimersByTimeAsync(10);
+
+      expect(endLive).toHaveBeenCalledTimes(1);
+      expect(logError).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 's' }),
+        'Ending the live session failed',
+      );
+    });
+
+    it('fires nothing after stop', async () => {
+      scheduler.armSessionEnd('s', Date.now() + 1_000);
+
+      scheduler.stop();
+      scheduler.armSessionEnd('t', Date.now() + 1_000);
+      await jest.advanceTimersByTimeAsync(2_000);
+
+      expect(endLive).not.toHaveBeenCalled();
+    });
+
+    it('logs instead of throwing when no live ender is registered', async () => {
+      const prisma = { $queryRaw: queryRaw, $executeRaw: executeRaw } as unknown as PrismaService;
+      const bare = new DeadlineScheduler(prisma, new KeyedLock(), { sweepIntervalMs: SWEEP_MS });
+      bare.armSessionEnd('s', Date.now());
+
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(logError).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 's' }),
+        expect.stringMatching(/No live ender/),
+      );
+      bare.stop();
+    });
+  });
+
+  describe('boot recovery of live sessions', () => {
+    it('arms the end of running live sessions and ends the ones already due at once', async () => {
+      liveSessions = [
+        { id: 'due', due_at: new Date(Date.now() - 1_000) },
+        { id: 'later', due_at: new Date(Date.now() + 10_000) },
+      ];
+
+      scheduler.onApplicationBootstrap();
+      await scheduler.whenRecovered();
+
+      expect(endLive.mock.calls).toEqual([['due']]);
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(endLive.mock.calls).toEqual([['due'], ['later']]);
+    });
+
+    it('asks only for running live sessions that are not paused (their clock stands still)', async () => {
+      scheduler.onApplicationBootstrap();
+      await scheduler.whenRecovered();
+
+      const query = (queryRaw.mock.calls as RawCall[]).find(isLiveSessions);
+      expect(query).toBeDefined();
+      const sql = (query as RawCall)[0].join('?');
+      expect(sql).toMatch(/state = 'running'/);
+      expect(sql).toMatch(/paused_at IS NULL/);
+      expect(sql).toMatch(/ends_at IS NOT NULL/);
+    });
+  });
+
+  describe('a batch of attempts', () => {
+    it('counts every attempt a live start opened, and sweeps while any is open', () => {
+      scheduler.attemptsOpened(3);
+
+      expect(scheduler.openAttempts).toBe(3);
+      expect(scheduler.isSweeping()).toBe(true);
+      scheduler.attemptClosed();
+      scheduler.attemptClosed();
+      expect(scheduler.isSweeping()).toBe(true);
+      scheduler.attemptClosed();
+      expect(scheduler.isSweeping()).toBe(false);
+    });
+
+    it('starts nothing for an empty batch', () => {
+      scheduler.attemptsOpened(0);
+
+      expect(scheduler.openAttempts).toBe(0);
+      expect(scheduler.isSweeping()).toBe(false);
     });
   });
 

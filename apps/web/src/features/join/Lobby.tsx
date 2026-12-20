@@ -2,7 +2,9 @@
 
 import { joinCodeSchema, type ServerToClientEvents } from '@gradify/shared';
 import { Check } from 'lucide-react';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useRouter } from 'next/navigation';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { fetchAttempt } from '@/features/exam/useAttempt';
 import { resolveSession } from '@/features/exam/useStudentSession';
 import { createSocket } from '@/lib/socket';
 import { JoinCard, StepDots } from './JoinCard';
@@ -12,31 +14,62 @@ import { getJoinedName } from './studentApi';
 const subscribe = () => () => {};
 
 /**
- * How many students are waiting, from lobby:count (docs/SOCKET-EVENTS.md). Null until the first
- * count arrives. The socket also tells the teacher this student is here.
+ * The waiting room's socket (docs/SOCKET-EVENTS.md). Counts the students waiting from
+ * lobby:count (null until the first count arrives), and tells the teacher this student is here.
+ * On session:started, on opening and on every (re)connect, it asks for the attempt: once there
+ * is one, the exam has started for this student and the page moves to it.
  */
-function useWaitingCount(rawCode: string): number | null {
+function useLobby(rawCode: string): number | null {
   const [waiting, setWaiting] = useState<number | null>(null);
+  const router = useRouter();
+  // Read in the effect without re-running it.
+  const routerRef = useRef(router);
+  useEffect(() => {
+    routerRef.current = router;
+  });
 
   useEffect(() => {
     const parsed = joinCodeSchema.safeParse(rawCode);
     if (!parsed.success) return;
+    const code = parsed.data;
     let close = () => {};
     let isActive = true;
+    let hasMoved = false;
 
-    resolveSession(parsed.data).then(
-      ({ info }) => {
+    resolveSession(code).then(
+      ({ info, token }) => {
         if (!isActive) return;
         const { sessionId } = info;
-        // UNAUTHENTICATED or PARTICIPANT_REPLACED: the socket stops; the start of the exam
-        // (step 3.2) sends the student on, so the waiting room just stops counting.
+
+        const resync = () => {
+          fetchAttempt(sessionId, token).then(
+            () => {
+              if (!isActive || hasMoved) return;
+              hasMoved = true;
+              routerRef.current.replace(`/exam/${code}`);
+            },
+            // No attempt yet (NOT_FOUND), or offline: keep waiting; the next event checks again.
+            () => {},
+          );
+        };
+
+        // UNAUTHENTICATED or PARTICIPANT_REPLACED: the socket stops and the waiting room just
+        // stops counting.
         const app = createSocket({ kind: 'student', sessionId }, {});
         const onCount: ServerToClientEvents['lobby:count'] = (payload) => {
           if (payload.sessionId === sessionId) setWaiting(payload.waiting);
         };
+        const onStarted: ServerToClientEvents['session:started'] = (payload) => {
+          if (payload.sessionId === sessionId) resync();
+        };
         app.socket.on('lobby:count', onCount);
+        app.socket.on('session:started', onStarted);
+        app.socket.on('connect', resync);
+        resync();
         close = () => {
           app.socket.off('lobby:count', onCount);
+          app.socket.off('session:started', onStarted);
+          app.socket.off('connect', resync);
           app.close();
         };
       },
@@ -53,7 +86,7 @@ function useWaitingCount(rawCode: string): number | null {
   return waiting;
 }
 
-/** The waiting room of a live session. The start of the exam comes in step 3.2. */
+/** The waiting room of a live session, until the teacher starts the exam. */
 export function Lobby({ code }: { code: string }) {
   // sessionStorage only exists in the browser: the server renders "You’re in".
   const name = useSyncExternalStore(
@@ -61,7 +94,7 @@ export function Lobby({ code }: { code: string }) {
     () => getJoinedName(code),
     () => null,
   );
-  const waiting = useWaitingCount(code);
+  const waiting = useLobby(code);
 
   return (
     <JoinCard>

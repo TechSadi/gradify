@@ -1,27 +1,56 @@
 'use client';
 
 import type { ServerToClientEvents } from '@gradify/shared';
-import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { messageOf } from '@/features/auth/formErrors';
-import { createSocket } from '@/lib/socket';
+import {
+  createServerClock,
+  type ServerClock,
+  startClockSync,
+} from '@/features/exam/useServerClock';
+import { AckTimeoutError, type AppSocket, createSocket } from '@/lib/socket';
 import { INITIAL_LIVE_STATE, liveReducer, type LiveState } from './liveReducer';
+import { LIVE } from './messages';
+
+/** The teacher's session commands (docs/SOCKET-EVENTS.md, Events: live classroom). */
+export type LiveCommand = 'start' | 'pause' | 'resume' | 'end';
 
 export interface LiveSessionView extends LiveState {
   /** Asks for the snapshot again, after a failed watch. */
   retry: () => void;
+  /**
+   * Sends a command and resolves with the message to show when it failed (a refusal, or no ack
+   * in 8 s), or null. The state itself changes with the session:* event that follows.
+   */
+  send: (command: LiveCommand) => Promise<string | null>;
+  /** The command waiting for its ack. */
+  pending: LiveCommand | null;
+  /** The server's clock, for the time left. */
+  clock: ServerClock;
 }
+
+const EVENTS = {
+  start: 'session:start',
+  pause: 'session:pause',
+  resume: 'session:resume',
+  end: 'session:end',
+} as const;
 
 /**
  * The teacher's live view of one session (docs/SOCKET-EVENTS.md, Events: live classroom).
  * Watches on every connect, so a reconnect replaces the state with a fresh snapshot, merges
- * roster:update, and unwatches when the page closes.
+ * roster:update and the session:* events, and unwatches when the page closes.
  */
 export function useLiveSession(sessionId: string): LiveSessionView {
   const [state, dispatch] = useReducer(liveReducer, INITIAL_LIVE_STATE);
+  const [clock] = useState(createServerClock);
+  const [pending, setPending] = useState<LiveCommand | null>(null);
   const watchRef = useRef<() => void>(() => {});
+  const appRef = useRef<AppSocket | null>(null);
 
   useEffect(() => {
     const app = createSocket({ kind: 'teacher' });
+    appRef.current = app;
     let isActive = true;
     /** Only the latest watch counts: an older ack would bring back an older snapshot. */
     let round = 0;
@@ -33,7 +62,8 @@ export function useLiveSession(sessionId: string): LiveSessionView {
         (ack) => {
           if (!isCurrent()) return;
           if (ack.ok) {
-            const { session, counts, roster } = ack.data;
+            const { session, counts, roster, serverNow } = ack.data;
+            clock.sample(serverNow);
             dispatch({ type: 'snapshot', session, counts, roster });
           } else if (ack.error.code === 'NOT_FOUND' || ack.error.code === 'VALIDATION_ERROR') {
             // Another teacher's session, or an id that can't be one.
@@ -55,26 +85,96 @@ export function useLiveSession(sessionId: string): LiveSessionView {
     const onDisconnect = () => dispatch({ type: 'connection', connected: false });
     const onUpdate: ServerToClientEvents['roster:update'] = ({ sessionId: id, counts, rows }) =>
       dispatch({ type: 'update', sessionId: id, counts, rows });
+    const onStarted: ServerToClientEvents['session:started'] = (payload) => {
+      clock.sample(payload.serverNow);
+      dispatch({ type: 'sessionStarted', ...payload });
+    };
+    const onPaused: ServerToClientEvents['session:paused'] = ({
+      sessionId: id,
+      pausedAt,
+      serverNow,
+    }) => {
+      clock.sample(serverNow);
+      dispatch({ type: 'sessionPaused', sessionId: id, pausedAt });
+    };
+    const onResumed: ServerToClientEvents['session:resumed'] = ({
+      sessionId: id,
+      endsAt,
+      serverNow,
+    }) => {
+      clock.sample(serverNow);
+      dispatch({ type: 'sessionResumed', sessionId: id, endsAt });
+    };
+    const onEnded: ServerToClientEvents['session:ended'] = ({
+      sessionId: id,
+      reason,
+      serverNow,
+    }) => {
+      clock.sample(serverNow);
+      dispatch({ type: 'sessionEnded', sessionId: id, reason });
+    };
 
     app.socket.on('connect', onConnect);
     app.socket.on('disconnect', onDisconnect);
     app.socket.on('roster:update', onUpdate);
+    app.socket.on('session:started', onStarted);
+    app.socket.on('session:paused', onPaused);
+    app.socket.on('session:resumed', onResumed);
+    app.socket.on('session:ended', onEnded);
+    // clock:ping works from any socket: the time left follows the server's clock.
+    const stopClock = startClockSync(app, clock);
     watchRef.current = watch;
 
     return () => {
       isActive = false;
       watchRef.current = () => {};
+      appRef.current = null;
+      stopClock();
       app.socket.off('connect', onConnect);
       app.socket.off('disconnect', onDisconnect);
       app.socket.off('roster:update', onUpdate);
+      app.socket.off('session:started', onStarted);
+      app.socket.off('session:paused', onPaused);
+      app.socket.off('session:resumed', onResumed);
+      app.socket.off('session:ended', onEnded);
       // The server also leaves the room when the socket closes; this says so sooner.
       if (app.socket.connected) {
         app.emitWithAck('live:unwatch', { sessionId }).catch(() => {});
       }
       app.close();
     };
-  }, [sessionId]);
+  }, [sessionId, clock]);
+
+  const send = useCallback(
+    async (command: LiveCommand): Promise<string | null> => {
+      const app = appRef.current;
+      if (!app) return LIVE.commandTimeout;
+      setPending(command);
+      try {
+        const ack = await app.emitWithAck(EVENTS[command], { sessionId });
+        if (!ack.ok) {
+          // Someone (another tab, the end timer) changed it first: show what it is now.
+          if (ack.error.code === 'INVALID_TRANSITION') watchRef.current();
+          return ack.error.message;
+        }
+        // The acks that carry the new times move the view at once; the events confirm it.
+        if (command === 'start' && 'endsAt' in ack.data) {
+          const { endsAt, serverNow } = ack.data;
+          clock.sample(serverNow);
+          dispatch({ type: 'sessionStarted', sessionId, endsAt, serverNow });
+        } else if (command === 'end') {
+          dispatch({ type: 'sessionEnded', sessionId, reason: 'teacher' });
+        }
+        return null;
+      } catch (error) {
+        return error instanceof AckTimeoutError ? LIVE.commandTimeout : messageOf(error);
+      } finally {
+        setPending(null);
+      }
+    },
+    [sessionId, clock],
+  );
 
   const retry = useCallback(() => watchRef.current(), []);
-  return { ...state, retry };
+  return { ...state, retry, send, pending, clock };
 }

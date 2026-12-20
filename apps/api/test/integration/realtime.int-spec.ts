@@ -244,6 +244,7 @@ describe('realtime (Socket.IO)', () => {
         deadlineAt: stored.deadlineAt?.getTime(),
         serverNow: expect.any(Number),
         sessionState: 'open',
+        pausedAt: null,
       });
       expect(ack.data.serverNow).toBeGreaterThanOrEqual(before);
     });

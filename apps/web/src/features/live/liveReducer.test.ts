@@ -109,3 +109,89 @@ describe('liveReducer', () => {
     expect(state.roster).toHaveLength(2);
   });
 });
+
+describe('liveReducer: session commands', () => {
+  const ENDS_AT = Date.UTC(2026, 11, 12, 14, 15);
+
+  it('moves to running on session:started, with the end time', () => {
+    const state = liveReducer(ready(), {
+      type: 'sessionStarted',
+      sessionId: SESSION_ID,
+      endsAt: ENDS_AT,
+      serverNow: ENDS_AT - 900_000,
+    });
+    expect(state.session).toMatchObject({
+      state: 'running',
+      endsAt: ENDS_AT,
+      startedAt: ENDS_AT - 900_000,
+      pausedAt: null,
+    });
+  });
+
+  it('keeps the first start time when the start ack and the event both arrive', () => {
+    let state = liveReducer(ready(), {
+      type: 'sessionStarted',
+      sessionId: SESSION_ID,
+      endsAt: ENDS_AT,
+      serverNow: 1_000,
+    });
+    state = liveReducer(state, {
+      type: 'sessionStarted',
+      sessionId: SESSION_ID,
+      endsAt: ENDS_AT,
+      serverNow: 2_000,
+    });
+    expect(state.session?.startedAt).toBe(1_000);
+  });
+
+  it('pauses with the server’s pause time, then resumes with the moved end time', () => {
+    let state = liveReducer(ready(), {
+      type: 'sessionStarted',
+      sessionId: SESSION_ID,
+      endsAt: ENDS_AT,
+      serverNow: 0,
+    });
+    state = liveReducer(state, { type: 'sessionPaused', sessionId: SESSION_ID, pausedAt: 5_000 });
+    expect(state.session).toMatchObject({ state: 'paused', pausedAt: 5_000, endsAt: ENDS_AT });
+    state = liveReducer(state, {
+      type: 'sessionResumed',
+      sessionId: SESSION_ID,
+      endsAt: ENDS_AT + 30_000,
+    });
+    expect(state.session).toMatchObject({
+      state: 'running',
+      pausedAt: null,
+      endsAt: ENDS_AT + 30_000,
+    });
+  });
+
+  it('ends on session:ended and stays ended', () => {
+    let state = liveReducer(ready(), {
+      type: 'sessionStarted',
+      sessionId: SESSION_ID,
+      endsAt: ENDS_AT,
+      serverNow: 0,
+    });
+    state = liveReducer(state, { type: 'sessionPaused', sessionId: SESSION_ID, pausedAt: 5 });
+    state = liveReducer(state, { type: 'sessionEnded', sessionId: SESSION_ID, reason: 'teacher' });
+    expect(state.session).toMatchObject({ state: 'ended', pausedAt: null });
+    expect(state.endedReason).toBe('teacher');
+    // A late start ack can't bring an ended session back.
+    const after = liveReducer(state, {
+      type: 'sessionStarted',
+      sessionId: SESSION_ID,
+      endsAt: ENDS_AT,
+      serverNow: 0,
+    });
+    expect(after.session?.state).toBe('ended');
+  });
+
+  it('ignores session events for another session, or before the snapshot', () => {
+    const before = ready();
+    const paused = { type: 'sessionPaused', sessionId: 'other', pausedAt: 1 } as const;
+    expect(liveReducer(before, paused)).toBe(before);
+    expect(liveReducer(INITIAL_LIVE_STATE, { ...paused, sessionId: SESSION_ID })).toBe(
+      INITIAL_LIVE_STATE,
+    );
+  });
+});

@@ -60,9 +60,16 @@ function fakeSocket(connected = true) {
   };
 }
 
-const watchAck = (status = 'in_progress') => ({
+const watchAck = (status = 'in_progress', changes: Record<string, unknown> = {}) => ({
   ok: true,
-  data: { status, deadlineAt: START + 600_000, serverNow: START, sessionState: 'open' },
+  data: {
+    status,
+    deadlineAt: START + 600_000,
+    serverNow: START,
+    sessionState: 'open',
+    pausedAt: null,
+    ...changes,
+  },
 });
 const saveAck = (clientSeq: number, stale = false) => ({
   ok: true,
@@ -369,7 +376,7 @@ describe('useAnswer', () => {
     expect(result.current.status).toBe('saved');
   });
 
-  it.each(['DEADLINE_PASSED', 'ATTEMPT_SUBMITTED', 'SESSION_PAUSED'])(
+  it.each(['DEADLINE_PASSED', 'ATTEMPT_SUBMITTED'])(
     'locks the answers and shows an error toast on %s',
     async (code) => {
       const { result, saves } = await mountWatched();
@@ -511,5 +518,103 @@ describe('useAnswer', () => {
     fake.saves()[0]?.resolve({ ok: false, error: { code: 'SESSION_PAUSED', message: 'Paused.' } });
     await settle();
     expect(onFinalized).not.toHaveBeenCalled();
+  });
+
+  describe('while the teacher has paused the session', () => {
+    function mountPausable(fake = fakeSocket(true)) {
+      const onPaused = vi.fn();
+      const onWatch = vi.fn();
+      const hook = renderHook(
+        ({ paused }) =>
+          useAnswer({
+            attemptId: ATTEMPT_ID,
+            serverAnswers: {},
+            socket: fake.app,
+            currentQuestionId: Q1,
+            paused,
+            onPaused,
+            onWatch,
+            clock: createServerClock(),
+          }),
+        { initialProps: { paused: false } },
+      );
+      return { ...fake, ...hook, onPaused, onWatch };
+    }
+
+    it('keeps an answer refused with SESSION_PAUSED and sends it again on resume', async () => {
+      const { result, saves, sent, rerender, onPaused } = mountPausable();
+      sent[0]?.resolve(watchAck());
+      await settle();
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      await wait(AUTOSAVE_DEBOUNCE_MS);
+      saves()[0]?.resolve({ ok: false, error: { code: 'SESSION_PAUSED', message: 'Paused.' } });
+      await settle();
+
+      // Not lost and not a permanent lock: paused, with the answer still waiting.
+      expect(onPaused).toHaveBeenCalledTimes(1);
+      expect(result.current.locked).toBe(true);
+      expect(result.current.answers[Q1]).toEqual({ optionId: 'o1' });
+      expect(result.current.status).not.toBe('saved');
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(JSON.parse(sessionStorage.getItem(`gr_pa_${ATTEMPT_ID}`) ?? '{}')).toHaveProperty(Q1);
+
+      rerender({ paused: true });
+      await wait(5_000);
+      expect(saves()).toHaveLength(1);
+
+      rerender({ paused: false });
+      await settle();
+      expect(result.current.locked).toBe(false);
+      await wait(100);
+      expect(saves()).toHaveLength(2);
+      expect(saves()[1]?.payload).toMatchObject({
+        questionId: Q1,
+        response: { optionId: 'o1' },
+        clientSeq: 1,
+      });
+      saves()[1]?.resolve(saveAck(1));
+      await settle();
+      expect(result.current.status).toBe('saved');
+    });
+
+    it('takes no changes and sends nothing while paused, then takes them again', async () => {
+      const { result, saves, sent, rerender } = mountPausable();
+      sent[0]?.resolve(watchAck());
+      await settle();
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      rerender({ paused: true });
+      expect(result.current.locked).toBe(true);
+      await wait(AUTOSAVE_DEBOUNCE_MS * 2);
+      // The waiting answer stays waiting; a new one is not taken.
+      expect(saves()).toHaveLength(0);
+      act(() => result.current.save(Q2, { value: true }));
+      expect(result.current.answers[Q2]).toBeUndefined();
+
+      rerender({ paused: false });
+      await wait(100);
+      expect(saves().map(({ payload }) => payload.questionId)).toEqual([Q1]);
+      act(() => result.current.save(Q2, { value: true }));
+      expect(result.current.answers[Q2]).toEqual({ value: true });
+    });
+
+    it('reports what attempt:watch says, and replays nothing while the session is paused', async () => {
+      const fake = fakeSocket(false);
+      const { result, sent, saves, onWatch, fire, socket } = mountPausable(fake);
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      await wait(AUTOSAVE_DEBOUNCE_MS);
+      expect(saves()).toHaveLength(0);
+
+      socket.connected = true;
+      fire('connect');
+      sent[0]?.resolve(
+        watchAck('in_progress', { sessionState: 'paused', pausedAt: START - 1_000 }),
+      );
+      await settle();
+      expect(onWatch).toHaveBeenCalledWith(
+        expect.objectContaining({ pausedAt: START - 1_000, deadlineAt: START + 600_000 }),
+      );
+      await wait(1_000);
+      expect(saves()).toHaveLength(0);
+    });
   });
 });

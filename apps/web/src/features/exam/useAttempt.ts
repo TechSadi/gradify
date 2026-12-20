@@ -39,6 +39,10 @@ export async function withToken<T>(
 
 const getAttempt = (token: string) =>
   api<StudentAttempt>('/api/student/attempt', { token, schema: studentAttemptSchema });
+
+/** GET /api/student/attempt with the tab's token. Rejects with NOT_FOUND before there is one. */
+export const fetchAttempt = (sessionId: string, token: string) =>
+  withToken(sessionId, token, getAttempt);
 const postStart = (token: string) =>
   api<StudentAttempt>('/api/student/attempt/start', {
     method: 'POST',

@@ -7,7 +7,7 @@ import { playOneMinute } from '@/lib/sound';
 import { cn } from '@/lib/utils';
 import { formatClock } from './clock';
 import { STUDENT_EXAM } from './messages';
-import { type ServerClock, serverClock, useTimeLeft } from './useServerClock';
+import { type ServerClock, secondsLeft, serverClock, useTimeLeft } from './useServerClock';
 
 const WARNING_SEC = ONE_MINUTE_WARNING_MS / 1_000;
 
@@ -64,16 +64,25 @@ interface TimerPillProps {
   deadlineAt: number;
   /** Once, when the time left reaches 0. */
   onExpire: () => void;
+  /** Set while the teacher has paused the session: the time stops at what was left then. */
+  pausedAt?: number | null;
   clock?: ServerClock;
 }
 
 /**
  * The live countdown. The only part of the exam that re-renders every second. At one minute it
  * turns warning-coloured, chimes once (unless muted) and shows a toast; screen readers hear it
- * only at 5 minutes, 1 minute and 0 (docs/ARCHITECTURE.md, The clock).
+ * only at 5 minutes, 1 minute and 0 (docs/ARCHITECTURE.md, The clock). While paused it stands
+ * still and never expires.
  */
-export function TimerPill({ deadlineAt, onExpire, clock = serverClock }: TimerPillProps) {
-  const seconds = useTimeLeft(deadlineAt, clock) ?? 0;
+export function TimerPill({
+  deadlineAt,
+  onExpire,
+  pausedAt = null,
+  clock = serverClock,
+}: TimerPillProps) {
+  const ticking = useTimeLeft(pausedAt === null ? deadlineAt : null, clock);
+  const seconds = pausedAt === null ? (ticking ?? 0) : secondsLeft(deadlineAt, pausedAt);
   // What the page loaded with, to tell a crossed threshold from one already past.
   const [loadedWith] = useState(seconds);
   const announcement = announcementOf(seconds, loadedWith);

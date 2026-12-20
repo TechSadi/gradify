@@ -32,19 +32,33 @@ export interface SchedulerOptions {
 export type Finalizer = (attemptId: string, reason: SubmitReason) => Promise<unknown>;
 
 /**
- * Auto-submit without the browser (docs/ARCHITECTURE.md, The clock). Live sessions' `endsAt`
- * timers and re-arming on resume come with the live classroom, behind the same interface.
+ * Ends a live session with reason `time` if it is running, not paused and past `endsAt` plus the
+ * grace; otherwise does nothing (re-arming when the time moved). SessionCommandsService registers
+ * it, for the same reason as the finalizer.
  */
+export type LiveEnder = (sessionId: string) => Promise<unknown>;
+
+/** Auto-submit without the browser (docs/ARCHITECTURE.md, The clock). */
 export interface Scheduler {
   /** One timeout per attempt at `dueAt` (its deadline plus the grace); arming again replaces it. */
   armAttempt(attemptId: string, dueAt: number): void;
   /** Ends a scheduled session with `window_closed` at `closesAt`. */
   armWindowClose(sessionId: string, closesAt: number): void;
+  /**
+   * Ends a running live session with `time` at `dueAt` (its `endsAt` plus the grace); arming
+   * again replaces it, so resume moves it. A pause leaves it: the ender finds nothing due.
+   */
+  armSessionEnd(sessionId: string, dueAt: number): void;
+  /** The session ended: its end timer goes. */
+  sessionEnded(sessionId: string): void;
   /** An attempt started: the sweeper runs while at least one is open. */
   attemptOpened(): void;
+  /** A live start opened `count` attempts at once. */
+  attemptsOpened(count: number): void;
   /** An attempt was submitted: its timer goes, and the sweeper stops when none is open. */
   attemptClosed(attemptId?: string): void;
   setFinalizer(finalizer: Finalizer): void;
+  setLiveEnder(ender: LiveEnder): void;
   stop(): void;
 }
 
@@ -66,6 +80,7 @@ export class DeadlineScheduler
   private readonly logger = new Logger('DeadlineScheduler');
   private readonly attemptTimers: Timers = new Map();
   private readonly windowTimers: Timers = new Map();
+  private readonly sessionEndTimers: Timers = new Map();
   private readonly inFlight = new Set<Promise<unknown>>();
   private readonly sweepIntervalMs: number;
   private readonly now: () => number;
@@ -74,6 +89,7 @@ export class DeadlineScheduler
   private sweeping: Promise<void> | null = null;
   private recovered: Promise<void> = Promise.resolve();
   private finalizer: Finalizer | null = null;
+  private liveEnder: LiveEnder | null = null;
   private stopped = false;
   private readonly bootRecovery: boolean;
 
@@ -100,6 +116,10 @@ export class DeadlineScheduler
     this.finalizer = finalizer;
   }
 
+  setLiveEnder(ender: LiveEnder): void {
+    this.liveEnder = ender;
+  }
+
   armAttempt(attemptId: string, dueAt: number): void {
     this.arm(this.attemptTimers, attemptId, dueAt, () => {
       void this.track(this.finalizeSafely(attemptId, 'time_up'));
@@ -112,8 +132,23 @@ export class DeadlineScheduler
     });
   }
 
+  armSessionEnd(sessionId: string, dueAt: number): void {
+    this.arm(this.sessionEndTimers, sessionId, dueAt, () => {
+      void this.track(this.endLiveIfDue(sessionId));
+    });
+  }
+
+  sessionEnded(sessionId: string): void {
+    this.clear(this.sessionEndTimers, sessionId);
+  }
+
   attemptOpened(): void {
-    this.open++;
+    this.attemptsOpened(1);
+  }
+
+  attemptsOpened(count: number): void {
+    if (count <= 0) return;
+    this.open += count;
     this.startSweeper();
   }
 
@@ -125,8 +160,8 @@ export class DeadlineScheduler
 
   /**
    * Boot recovery, in the background so the API starts while the database wakes up: counts the
-   * open attempts, submits the overdue ones, arms the others and the scheduled windows, and ends
-   * windows that closed while the process was down.
+   * open attempts, submits the overdue ones, arms the others and the scheduled windows, ends
+   * windows that closed while the process was down, and arms or ends running live sessions.
    */
   onApplicationBootstrap(): void {
     if (!this.bootRecovery) return;
@@ -147,7 +182,7 @@ export class DeadlineScheduler
   stop(): void {
     this.stopped = true;
     this.stopSweeper();
-    for (const timers of [this.attemptTimers, this.windowTimers]) {
+    for (const timers of [this.attemptTimers, this.windowTimers, this.sessionEndTimers]) {
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
     }
@@ -214,8 +249,19 @@ export class DeadlineScheduler
         }
       }
 
-      if (overdue.length > 0 || closed > 0) {
-        this.logger.log({ overdue: overdue.length, closed }, 'Boot recovery caught up');
+      let liveEnded = 0;
+      for (const { id, due_at } of await this.runningLiveSessions()) {
+        if (this.stopped) return;
+        if (due_at.getTime() <= this.now()) {
+          await this.endLiveIfDue(id);
+          liveEnded++;
+        } else {
+          this.armSessionEnd(id, due_at.getTime());
+        }
+      }
+
+      if (overdue.length > 0 || closed > 0 || liveEnded > 0) {
+        this.logger.log({ overdue: overdue.length, closed, liveEnded }, 'Boot recovery caught up');
       }
       this.startSweeper();
     } catch (error) {
@@ -258,6 +304,27 @@ export class DeadlineScheduler
     return this.prisma.$queryRaw`
       SELECT id, closes_at FROM exam_sessions
       WHERE mode = 'scheduled' AND state IN ('scheduled', 'open') AND closes_at IS NOT NULL`;
+  }
+
+  /** Running live sessions with their end time plus grace. Paused ones wait for a resume. */
+  private runningLiveSessions(): Promise<{ id: string; due_at: Date }[]> {
+    return this.prisma.$queryRaw`
+      SELECT s.id, s.ends_at + make_interval(secs => ${GRACE_SQL}) AS due_at
+      FROM exam_sessions s
+      WHERE s.mode = 'live' AND s.state = 'running' AND s.paused_at IS NULL
+        AND s.ends_at IS NOT NULL`;
+  }
+
+  private async endLiveIfDue(sessionId: string): Promise<void> {
+    if (!this.liveEnder) {
+      this.logger.error({ sessionId }, 'No live ender registered; the session is not ended');
+      return;
+    }
+    try {
+      await this.liveEnder(sessionId);
+    } catch (error) {
+      this.logger.error({ err: error, sessionId }, 'Ending the live session failed');
+    }
   }
 
   private async finalizeSafely(attemptId: string, reason: SubmitReason): Promise<void> {

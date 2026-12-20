@@ -7,7 +7,9 @@ import { resetJoinLimit } from './limits';
 
 // Step 3.1: the live classroom in its Lobby state (DESIGN-NOTES 2.2 row 15 and 4.7) and the
 // student waiting room (docs/SOCKET-EVENTS.md, live:watch, roster:update and lobby:count).
-// Copy from apps/web/src/features/live/messages.ts and features/join/messages.ts.
+// Step 3.2: the teacher's Start, Pause, Resume and End exam now (session:*), the student's
+// "Paused by your teacher" overlay and the done screen. Copy from
+// apps/web/src/features/live/messages.ts, features/join/messages.ts and features/exam/messages.ts.
 
 const TEACHER = 'Ibrahima Diallo';
 const EXAM = 'Graph theory warm-up';
@@ -24,23 +26,28 @@ const DISCONNECT_TIMEOUT = 15_000;
 /** "482913" as the teacher's screen shows it: "482 913". */
 const spaced = (value: string) => `${value.slice(0, 3)} ${value.slice(3)}`;
 
-let teacher: Awaited<ReturnType<typeof createTeacher>>;
-let code: string;
-let livePath: string;
+interface LiveExam {
+  teacher: Awaited<ReturnType<typeof createTeacher>>;
+  code: string;
+  livePath: string;
+}
 
-// A teacher publishes one live exam per project; the tests watch its live view.
-test.beforeAll(async ({ browser }) => {
-  test.setTimeout(300_000);
+/** A teacher publishes a live exam; answers its join code and the path of its live view. */
+async function publishLiveExam(
+  browser: Browser,
+  teacherName: string,
+  title: string,
+): Promise<LiveExam> {
   const context = await browser.newContext({ baseURL: WEB_URL });
   const page = await context.newPage();
-  teacher = await createTeacher(context.request, TEACHER);
+  const teacher = await createTeacher(context.request, teacherName);
   await signIn(page, teacher);
-  await buildExam(page, EXAM, 'Which graph has no cycles?', 'Tree');
+  await buildExam(page, title, 'Which graph has no cycles?', 'Tree');
   await page.getByRole('link', { name: 'Publish', exact: true }).click();
   await choose(page, 'Live in class');
   await button(page, 'Publish exam').click();
   await expect(publishedCard(page)).toContainText('Students can join now');
-  code = await readCode(page);
+  const code = await readCode(page);
 
   // The exam's card links to its live view; the session id is only in that link.
   await page.goto('/exams');
@@ -49,21 +56,27 @@ test.beforeAll(async ({ browser }) => {
     .first()
     .getAttribute('href');
   expect(href).toMatch(/^\/sessions\/[^/]+\/live$/);
-  livePath = href ?? '';
   await context.close();
-});
+  return { teacher, code, livePath: href ?? '' };
+}
 
 // Lookups and joins share 10 a minute per IP, and every test runs from this computer.
 test.beforeEach(() => resetJoinLimit());
 
-const roster = (page: Page) => page.getByRole('table', { name: 'Joined so far' });
-const rosterRow = (page: Page, name: string) => roster(page).getByRole('row', { name });
+/** The roster is "Joined so far" in the lobby, and "Students" once the exam has started. */
+const lobbyRoster = (page: Page) => page.getByRole('table', { name: 'Joined so far' });
+const runningRoster = (page: Page) => page.getByRole('table', { name: 'Students' });
+const rosterRow = (page: Page, name: string) => lobbyRoster(page).getByRole('row', { name });
+const runningRow = (page: Page, name: string) => runningRoster(page).getByRole('row', { name });
+/** The roster's empty state (the refused Start's alert says the same). */
+const emptyRoster = (page: Page) =>
+  page.locator('p:not([role="alert"])', { hasText: 'No students have joined yet.' });
 const joinedCount = (page: Page) =>
   page.locator('p[aria-live]').filter({ hasText: /students? joined/ });
 const waitingCount = (page: Page) => page.getByText(/^\d+ students? waiting$/);
 
 /** A student on their own phone joins with the /j/ link and lands in the waiting room. */
-async function joinFromPhone(browser: Browser, name: string): Promise<Page> {
+async function joinFromPhone(browser: Browser, code: string, name: string): Promise<Page> {
   const context = await browser.newContext({ ...devices['iPhone 14'], baseURL: WEB_URL });
   const page = await context.newPage();
   await page.goto(`/j/${code}`);
@@ -74,75 +87,236 @@ async function joinFromPhone(browser: Browser, name: string): Promise<Page> {
   return page;
 }
 
-test('students who join show up on the live view within a second', async ({
-  page,
-  browser,
-}, testInfo) => {
-  // Two extra browsers, axe on two pages and the 10 s grace: slow on a busy machine.
-  test.setTimeout(240_000);
-  await signIn(page, teacher);
-  await page.goto(livePath);
+test.describe('the lobby', () => {
+  let exam: LiveExam;
 
-  // Lobby state, before anyone joins.
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(EXAM);
-  await expect(page.getByText('2 questions · 15 min · Live classroom')).toBeVisible();
-  await expect(button(page, 'Start exam')).toBeDisabled();
-  await expect(page.getByText(spaced(code), { exact: true })).toBeVisible();
-  await expect(page.getByRole('img', { name: 'QR code to join' })).toBeVisible();
-  await expect(page.getByText('No students have joined yet.')).toBeVisible();
-  await expect(joinedCount(page)).toHaveText('0 students joined');
-  await expectNoSidewaysScroll(page);
-  await expectNoA11yViolations(page, { label: 'live view, empty' });
-
-  // Two phones join; each row appears on the teacher's screen within a second.
-  const first = await joinFromPhone(browser, FIRST);
-  await expect(rosterRow(page, FIRST)).toBeVisible({ timeout: ROW_TIMEOUT });
-  await expect(rosterRow(page, FIRST)).toContainText('Waiting');
-  await expect(joinedCount(page)).toHaveText('1 student joined');
-
-  const second = await joinFromPhone(browser, SECOND);
-  await expect(rosterRow(page, SECOND)).toBeVisible({ timeout: ROW_TIMEOUT });
-  await expect(rosterRow(page, SECOND)).toContainText('Waiting');
-  await expect(joinedCount(page)).toHaveText('2 students joined');
-  await expect(page.getByText('No students have joined yet.')).toBeHidden();
-
-  // Both waiting rooms count the connected students.
-  await expect(waitingCount(first)).toHaveText('2 students waiting', { timeout: COUNT_TIMEOUT });
-  await expect(waitingCount(second)).toHaveText('2 students waiting', { timeout: COUNT_TIMEOUT });
-  await expectNoSidewaysScroll(first);
-  await expectNoA11yViolations(first, { label: 'student lobby' });
-
-  await expectNoSidewaysScroll(page);
-  await expectNoA11yViolations(page, { label: 'live view, two students' });
-  if (!isPhoneProject(testInfo)) {
-    for (const width of WIDTHS) {
-      await page.setViewportSize({ width, height: 900 });
-      await test.step(`live view at ${width} px`, () => expectNoSidewaysScroll(page));
-    }
-    await page.setViewportSize({ width: 1440, height: 900 });
-  }
-
-  // The second phone goes away: after the grace period the teacher sees it, and the other
-  // student's count drops. Joined still counts them.
-  await second.context().close();
-  await expect(rosterRow(page, SECOND)).toContainText('Disconnected', {
-    timeout: DISCONNECT_TIMEOUT,
+  // A teacher publishes one live exam per worker; the tests watch its live view.
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(300_000);
+    exam = await publishLiveExam(browser, TEACHER, EXAM);
   });
-  await expect(rosterRow(page, FIRST)).toContainText('Waiting');
-  await expect(joinedCount(page)).toHaveText('2 students joined');
-  await expect(waitingCount(first)).toHaveText('1 student waiting', { timeout: COUNT_TIMEOUT });
 
-  await first.context().close();
+  test('students who join show up on the live view within a second', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    // Two extra browsers, axe on two pages and the 10 s grace: slow on a busy machine.
+    test.setTimeout(240_000);
+    const { code } = exam;
+    await signIn(page, exam.teacher);
+    await page.goto(exam.livePath);
+
+    // Lobby state, before anyone joins.
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(EXAM);
+    await expect(page.getByText('2 questions · 15 min · Live classroom')).toBeVisible();
+    await expect(button(page, 'Start exam')).toBeEnabled();
+    await expect(page.getByText(spaced(code), { exact: true })).toBeVisible();
+    await expect(page.getByRole('img', { name: 'QR code to join' })).toBeVisible();
+    await expect(emptyRoster(page)).toBeVisible();
+    await expect(joinedCount(page)).toHaveText('0 students joined');
+    await expectNoSidewaysScroll(page);
+    await expectNoA11yViolations(page, { label: 'live view, empty' });
+
+    // With nobody here, Start is refused (NO_STUDENTS) and the lobby stays.
+    await button(page, 'Start exam').click();
+    await expect(
+      page.getByRole('alert').filter({ hasText: 'No students have joined yet.' }),
+    ).toBeVisible();
+    await expect(button(page, 'Start exam')).toBeEnabled();
+    await expect(emptyRoster(page)).toBeVisible();
+
+    // Two phones join; each row appears on the teacher's screen within a second.
+    const first = await joinFromPhone(browser, code, FIRST);
+    await expect(rosterRow(page, FIRST)).toBeVisible({ timeout: ROW_TIMEOUT });
+    await expect(rosterRow(page, FIRST)).toContainText('Waiting');
+    await expect(joinedCount(page)).toHaveText('1 student joined');
+
+    const second = await joinFromPhone(browser, code, SECOND);
+    await expect(rosterRow(page, SECOND)).toBeVisible({ timeout: ROW_TIMEOUT });
+    await expect(rosterRow(page, SECOND)).toContainText('Waiting');
+    await expect(joinedCount(page)).toHaveText('2 students joined');
+    await expect(emptyRoster(page)).toBeHidden();
+
+    // Both waiting rooms count the connected students.
+    await expect(waitingCount(first)).toHaveText('2 students waiting', {
+      timeout: COUNT_TIMEOUT,
+    });
+    await expect(waitingCount(second)).toHaveText('2 students waiting', {
+      timeout: COUNT_TIMEOUT,
+    });
+    await expectNoSidewaysScroll(first);
+    await expectNoA11yViolations(first, { label: 'student lobby' });
+
+    await expectNoSidewaysScroll(page);
+    await expectNoA11yViolations(page, { label: 'live view, two students' });
+    if (!isPhoneProject(testInfo)) {
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: 900 });
+        await test.step(`live view at ${width} px`, () => expectNoSidewaysScroll(page));
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+
+    // The second phone goes away: after the grace period the teacher sees it, and the other
+    // student's count drops. Joined still counts them.
+    await second.context().close();
+    await expect(rosterRow(page, SECOND)).toContainText('Disconnected', {
+      timeout: DISCONNECT_TIMEOUT,
+    });
+    await expect(rosterRow(page, FIRST)).toContainText('Waiting');
+    await expect(joinedCount(page)).toHaveText('2 students joined');
+    await expect(waitingCount(first)).toHaveText('1 student waiting', { timeout: COUNT_TIMEOUT });
+
+    await first.context().close();
+  });
+
+  test('another teacher can’t open the live view', async ({ page, request }) => {
+    await signIn(page, await createTeacher(request, 'Rokhaya Mbaye'));
+    await page.goto(exam.livePath);
+    await expect(page.getByRole('heading', { name: 'We couldn’t find that.' })).toBeVisible();
+    await expect(
+      page.getByText('This session doesn’t exist, or it belongs to another teacher.'),
+    ).toBeVisible();
+    await expect(page.getByText(spaced(exam.code), { exact: true })).toBeHidden();
+    await expect(lobbyRoster(page)).toBeHidden();
+    await expect(runningRoster(page)).toBeHidden();
+    await expectNoSidewaysScroll(page);
+  });
 });
 
-test('another teacher can’t open the live view', async ({ page, request }) => {
-  await signIn(page, await createTeacher(request, 'Rokhaya Mbaye'));
-  await page.goto(livePath);
-  await expect(page.getByRole('heading', { name: 'We couldn’t find that.' })).toBeVisible();
-  await expect(
-    page.getByText('This session doesn’t exist, or it belongs to another teacher.'),
-  ).toBeVisible();
-  await expect(page.getByText(spaced(code), { exact: true })).toBeHidden();
-  await expect(roster(page)).toBeHidden();
-  await expectNoSidewaysScroll(page);
+const RUN_TEACHER = 'Khady Ndiaye';
+const RUN_EXAM = 'Trees and cycles quiz';
+const RUN_FIRST = 'Cheikh Sarr';
+const RUN_SECOND = 'Awa Cissé';
+
+/** The student's exam (features/exam): its timer, and the answer that saved. */
+const studentTimer = (page: Page) => page.getByRole('timer', { name: 'Time left' });
+const saveStatus = (page: Page) => page.getByRole('status').filter({ hasText: /^Saved$|Saving…/ });
+const pausedOverlay = (page: Page) => page.getByRole('dialog', { name: 'Paused by your teacher' });
+/** Every answer input of the question on screen (the two options of either question). */
+const answerInputs = (page: Page) => page.locator('main input[type="radio"]');
+
+/** Answers the question on screen, whichever it is (the questions are shuffled). */
+async function answerCurrent(page: Page) {
+  const stem = await page.getByRole('heading', { level: 1 }).innerText();
+  await choose(page, stem.includes('no cycles') ? 'Tree' : 'True');
+  await expect(saveStatus(page)).toHaveText('Saved');
+}
+
+/** "N of M submitted" on the teacher's stat row. */
+const submittedLine = (page: Page) => page.getByTestId('live-submitted');
+const timeLeft = (page: Page) => page.getByTestId('live-time-left');
+
+test.describe('a full live run', () => {
+  let exam: LiveExam;
+
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(300_000);
+    exam = await publishLiveExam(browser, RUN_TEACHER, RUN_EXAM);
+  });
+
+  test('start, pause, resume and end on three devices', async ({ page, browser }, testInfo) => {
+    // A teacher and two phones, axe on five screens and a pause: slow on a busy machine.
+    test.setTimeout(480_000);
+    const { code } = exam;
+    await signIn(page, exam.teacher);
+    await page.goto(exam.livePath);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(RUN_EXAM);
+
+    const students = [
+      await joinFromPhone(browser, code, RUN_FIRST),
+      await joinFromPhone(browser, code, RUN_SECOND),
+    ];
+    await expect(rosterRow(page, RUN_FIRST)).toBeVisible({ timeout: ROW_TIMEOUT });
+    await expect(rosterRow(page, RUN_SECOND)).toBeVisible({ timeout: ROW_TIMEOUT });
+
+    // Start: both waiting rooms move to the exam; the teacher sees the Running state.
+    await button(page, 'Start exam').click();
+    for (const student of students) {
+      await expect(student).toHaveURL(new RegExp(`/exam/${code}$`));
+      await expect(studentTimer(student)).toBeVisible();
+    }
+    await expect(button(page, 'Start exam')).toBeHidden();
+    await expect(lobbyRoster(page)).toBeHidden();
+    await expect(runningRow(page, RUN_FIRST)).toContainText('Answering');
+    await expect(runningRow(page, RUN_SECOND)).toContainText('Answering');
+    await expect(timeLeft(page)).toHaveText(/^1[45]:\d{2}$/);
+    await expect(submittedLine(page)).toHaveText('0 of 2 submitted');
+    await expect(page.getByText('2 still working · 0 left the tab')).toBeVisible();
+    await expect(button(page, 'Pause')).toBeVisible();
+    await expect(button(page, 'End exam now')).toBeVisible();
+    // The join code and QR code are gone: nobody joins a running exam from the lobby screen.
+    await expect(page.getByText(spaced(code), { exact: true })).toBeHidden();
+    await expectNoA11yViolations(page, { label: 'live view, running' });
+    if (isPhoneProject(testInfo)) await expectNoSidewaysScroll(page);
+
+    // Both students answer the question on screen.
+    for (const student of students) await answerCurrent(student);
+
+    // Pause: the teacher's clock stops; each student sees the overlay and can't answer.
+    await button(page, 'Pause').click();
+    await expect(button(page, 'Resume')).toBeVisible();
+    await expect(page.getByText('Paused', { exact: true })).toBeVisible();
+    for (const student of students) {
+      await expect(pausedOverlay(student)).toBeVisible();
+      await expect(pausedOverlay(student)).toContainText(
+        'Your timer is stopped. The exam continues when your teacher resumes it.',
+      );
+      await expect(pausedOverlay(student)).toBeFocused();
+      await expect(answerInputs(student)).toHaveCount(2);
+      for (const input of await answerInputs(student).all()) await expect(input).toBeDisabled();
+    }
+    const frozen = await timeLeft(page).innerText();
+    // More than a second goes by; a running clock would have moved.
+    await page.waitForTimeout(2_200);
+    await expect(timeLeft(page)).toHaveText(frozen);
+
+    const [first] = students;
+    if (!first) throw new Error('no student');
+    await expectNoA11yViolations(first, { label: 'student exam, paused' });
+    // The students are on 390 px phones in both projects.
+    await expectNoSidewaysScroll(first);
+    await expectNoA11yViolations(page, { label: 'live view, paused' });
+    if (isPhoneProject(testInfo)) await expectNoSidewaysScroll(page);
+
+    // Resume: the overlay goes away and the answers can change again.
+    await button(page, 'Resume').click();
+    await expect(button(page, 'Pause')).toBeVisible();
+    await expect(page.getByText('Paused', { exact: true })).toBeHidden();
+    for (const student of students) {
+      await expect(pausedOverlay(student)).toBeHidden();
+      for (const input of await answerInputs(student).all()) await expect(input).toBeEnabled();
+    }
+    // The teacher's clock runs again.
+    await expect(timeLeft(page)).not.toHaveText(frozen, { timeout: 5_000 });
+
+    // End exam now asks first; the dialog's own button ends it.
+    await button(page, 'End exam now').click();
+    const dialog = page.getByRole('dialog', { name: 'End the exam now?' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText(
+      'Everyone still working is submitted with the answers they’ve saved. This can’t be undone.',
+    );
+    await expectNoA11yViolations(page, {
+      label: 'end the exam dialog',
+      include: '[role="dialog"]',
+    });
+    await dialog.getByRole('button', { name: 'End exam now' }).click();
+    await expect(dialog).toBeHidden();
+
+    // Everyone is submitted and on the done screen; the teacher sees Exam ended.
+    for (const student of students) {
+      await expect(student).toHaveURL(new RegExp(`/exam/${code}/done$`));
+    }
+    await expect(page.getByRole('heading', { name: 'Exam ended' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'See results' })).toBeVisible();
+    await expect(button(page, 'Pause')).toBeHidden();
+    await expect(button(page, 'End exam now')).toBeHidden();
+    await expect(runningRow(page, RUN_FIRST)).toContainText('Submitted');
+    await expect(runningRow(page, RUN_SECOND)).toContainText('Submitted');
+    await expectNoA11yViolations(page, { label: 'live view, ended' });
+    if (isPhoneProject(testInfo)) await expectNoSidewaysScroll(page);
+
+    for (const student of students) await student.context().close();
+  });
 });

@@ -8,14 +8,16 @@ import {
   type StudentTokenResponse,
   toNameKey,
 } from '@gradify/shared';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { z } from 'zod';
 import { AppError } from '../../common/errors/appError';
 import { ENV, type Env } from '../../config/env';
 import { Prisma } from '../../generated/prisma/client';
+import { reportError } from '../../lib/sentry';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
 import { Presence } from '../../realtime/presence';
 import { RosterBatcher } from '../../realtime/rosterBatcher';
+import { AttemptsService } from '../attempts/attempts.service';
 import { TokensService } from '../auth/tokens';
 import { stateAt } from '../exams/examStatus';
 import { ACCESS_SELECT, accessExpired } from './access';
@@ -68,6 +70,8 @@ interface Bound {
 /** Joining without accounts (docs/ARCHITECTURE.md, Student access). */
 @Injectable()
 export class StudentService {
+  private readonly logger = new Logger('StudentService');
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly tokens: TokensService,
@@ -76,6 +80,7 @@ export class StudentService {
     @Inject(JOIN_MIN_RESPONSE_MS) private readonly minResponseMs: number,
     private readonly presence: Presence,
     private readonly roster: RosterBatcher,
+    private readonly attempts: AttemptsService,
   ) {}
 
   /**
@@ -102,6 +107,7 @@ export class StudentService {
       const joinable = await this.findJoinable(input.code, now);
       const { session } = joinable;
       const bound = await this.bind(joinable, input.name, client, now);
+      await this.joinLate(bound.participant.id, session.id, now);
       // Committed: the teacher's roster shows the student (new or back on this device) within a
       // second, as waiting until their socket connects or the presence grace runs out.
       const identity = { sessionId: session.id, participantId: bound.participant.id };
@@ -230,7 +236,7 @@ export class StudentService {
           data: { sessionId: session.id, name, nameKey, tokenHash: token.hash, ...device },
           select: { id: true, name: true },
         });
-        // TODO(step 2.7): a late joiner of a running live exam gets their attempt here.
+        // A late joiner of a running live exam gets their attempt once this commits (joinLate).
         return { participant: created, raw: token.raw, hash: token.hash };
       });
     } catch (error) {
@@ -239,6 +245,21 @@ export class StudentService {
         throw new AppError('NAME_TAKEN', { cause: error });
       }
       throw error;
+    }
+  }
+
+  /**
+   * Late join (docs/ARCHITECTURE.md, Start): in a live exam that is running or paused, a
+   * participant without an attempt gets one with `deadlineAt = endsAt`. Only participants this
+   * join let in get here: newcomers when allowLateJoin is on, and anyone who joined before Start.
+   * A failure doesn't undo the join, which has committed: reading the attempt tries again.
+   */
+  private async joinLate(participantId: string, sessionId: string, now: number): Promise<void> {
+    try {
+      await this.attempts.ensureLiveAttempt(participantId, sessionId, now);
+    } catch (error) {
+      this.logger.error({ err: error, sessionId }, 'Creating the late attempt failed');
+      reportError(error, { method: 'POST', route: '/api/student/join' });
     }
   }
 

@@ -116,6 +116,33 @@ const SOCKET_EVENTS: Record<string, Record<Identity, 'ok' | ErrorCode>> = {
     owner: 'ok',
     otherTeacher: 'NOT_FOUND',
   },
+  // The fixture is a scheduled, open session: the owner gets past ownership to the state check,
+  // which only session:end (any mode) passes. It ends the session, after which only the other
+  // teacher asks, and ownership comes first.
+  'session:start': {
+    studentX: 'FORBIDDEN',
+    studentY: 'FORBIDDEN',
+    owner: 'INVALID_TRANSITION',
+    otherTeacher: 'NOT_FOUND',
+  },
+  'session:pause': {
+    studentX: 'FORBIDDEN',
+    studentY: 'FORBIDDEN',
+    owner: 'INVALID_TRANSITION',
+    otherTeacher: 'NOT_FOUND',
+  },
+  'session:resume': {
+    studentX: 'FORBIDDEN',
+    studentY: 'FORBIDDEN',
+    owner: 'INVALID_TRANSITION',
+    otherTeacher: 'NOT_FOUND',
+  },
+  'session:end': {
+    studentX: 'FORBIDDEN',
+    studentY: 'FORBIDDEN',
+    owner: 'ok',
+    otherTeacher: 'NOT_FOUND',
+  },
 };
 
 function nameOf({ method, path }: Route): string {
@@ -394,6 +421,10 @@ describe('authorization matrix', () => {
         'clock:ping': { clientSentAt: Date.now() },
         'live:watch': { sessionId: exam.session.id },
         'live:unwatch': { sessionId: exam.session.id },
+        'session:start': { sessionId: exam.session.id },
+        'session:pause': { sessionId: exam.session.id },
+        'session:resume': { sessionId: exam.session.id },
+        'session:end': { sessionId: exam.session.id },
       };
 
       let seq = 0;

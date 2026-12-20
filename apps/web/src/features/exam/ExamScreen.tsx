@@ -3,6 +3,7 @@
 import {
   type AttemptResult,
   SERVER_EVENTS,
+  type ServerToClientEvents,
   type StudentAttempt,
   type StudentSessionInfo,
 } from '@gradify/shared';
@@ -21,14 +22,15 @@ import { unlockOnFirstGesture } from '@/lib/sound';
 import { ExamView } from './ExamView';
 import { STUDENT_EXAM } from './messages';
 import { MuteToggle } from './MuteToggle';
+import { PausedOverlay } from './PausedOverlay';
 import { SaveStatus } from './SaveStatus';
 import { StartScreen } from './StartScreen';
 import { StaticTimerPill, TimerPill } from './TimerPill';
-import { useAnswer } from './useAnswer';
+import { useAnswer, type WatchData } from './useAnswer';
 import { useAttempt } from './useAttempt';
 import { useFlags } from './useFlags';
 import { useSubmit } from './useSubmit';
-import { useClockSync } from './useServerClock';
+import { serverClock, useClockSync } from './useServerClock';
 import { useStudentSession } from './useStudentSession';
 
 // Loaded when first opened: students' phones download as little as possible.
@@ -100,7 +102,10 @@ function LoadFailed({ message, onRetry }: { message: string; onRetry: () => void
   );
 }
 
-/** /exam/[code]: finds the session, then the attempt, then shows Start or the exam. */
+/**
+ * /exam/[code]: finds the session, then the attempt, then shows Start or the exam. A live
+ * session without an attempt yet belongs in its waiting room.
+ */
 export function ExamScreen({ code }: { code: string }) {
   const { state, retry } = useStudentSession(code);
   switch (state.status) {
@@ -151,6 +156,8 @@ function AttemptGate({
         </Stage>
       );
     case 'not_started':
+      // Live: the teacher's Start makes the attempts.
+      if (info.mode === 'live') return <ToLobby code={code} />;
       return (
         <Stage homeLink>
           <StartScreen
@@ -164,6 +171,15 @@ function AttemptGate({
     case 'ready':
       return <LiveExam info={info} data={state.data} code={code} token={token} />;
   }
+}
+
+/** Sends a live student who has no attempt yet to the waiting room. */
+function ToLobby({ code }: { code: string }) {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace(`/exam/${code}/lobby`);
+  }, [router, code]);
+  return <Loading />;
 }
 
 /** One socket for the tab, closed when the exam leaves the page. */
@@ -207,15 +223,30 @@ function LiveExam({
   useClockSync(socket);
   const [current, setCurrent] = useState(0);
   const question = questions[current];
+  // The server's deadline: a resume moves it (live: the session's new endsAt).
+  const [deadlineAt, setDeadlineAt] = useState(attempt.deadlineAt);
+  // Set while the teacher has paused the session: the timer stops and input is blocked.
+  const [pausedAt, setPausedAt] = useState<number | null>(data.session.pausedAt);
+  const isPaused = pausedAt !== null;
   // Set below, once useSubmit exists; useAnswer reads it only when the server says so.
   const showResultRef = useRef<() => void>(() => {});
   const onFinalized = useCallback(() => showResultRef.current(), []);
+  // A save refused with SESSION_PAUSED before session:paused arrived: paused from now.
+  const onPaused = useCallback(() => setPausedAt((before) => before ?? serverClock.now()), []);
+  // After a (re)connect: a pause or resume may have happened while offline.
+  const onWatch = useCallback((watched: WatchData) => {
+    if (watched.deadlineAt !== null) setDeadlineAt(watched.deadlineAt);
+    setPausedAt(watched.pausedAt ?? null);
+  }, []);
   const { answers, status, locked, save, flush } = useAnswer({
     attemptId: attempt.id,
     serverAnswers: data.answers,
     socket,
     currentQuestionId: question?.id,
     onFinalized,
+    paused: isPaused,
+    onPaused,
+    onWatch,
   });
   const {
     submit,
@@ -256,6 +287,38 @@ function LiveExam({
     };
   }, [socket, attempt.id, showResult]);
 
+  // The teacher's Pause, Resume and End (docs/SOCKET-EVENTS.md, session:*).
+  useEffect(() => {
+    if (!socket) return;
+    const mine = (id: string) => id === info.sessionId;
+    const onPausedEvent: ServerToClientEvents['session:paused'] = (payload) => {
+      if (!mine(payload.sessionId)) return;
+      serverClock.sample(payload.serverNow);
+      setPausedAt(payload.pausedAt);
+      setReviewing(false);
+    };
+    const onResumed: ServerToClientEvents['session:resumed'] = (payload) => {
+      if (!mine(payload.sessionId)) return;
+      serverClock.sample(payload.serverNow);
+      setDeadlineAt(payload.endsAt);
+      setPausedAt(null);
+    };
+    // Every attempt is already finalized: the done screen loads the score.
+    const onEnded: ServerToClientEvents['session:ended'] = (payload) => {
+      if (!mine(payload.sessionId)) return;
+      serverClock.sample(payload.serverNow);
+      showResult();
+    };
+    socket.socket.on(SERVER_EVENTS.SESSION_PAUSED, onPausedEvent);
+    socket.socket.on(SERVER_EVENTS.SESSION_RESUMED, onResumed);
+    socket.socket.on(SERVER_EVENTS.SESSION_ENDED, onEnded);
+    return () => {
+      socket.socket.off(SERVER_EVENTS.SESSION_PAUSED, onPausedEvent);
+      socket.socket.off(SERVER_EVENTS.SESSION_RESUMED, onResumed);
+      socket.socket.off(SERVER_EVENTS.SESSION_ENDED, onEnded);
+    };
+  }, [socket, info.sessionId, showResult]);
+
   const finish = useCallback(() => {
     setReviewing(false);
     setSubmitting(true);
@@ -289,55 +352,59 @@ function LiveExam({
 
   return (
     <>
-      <ExamView
-        title={info.examTitle}
-        questions={questions}
-        current={current}
-        answers={answers}
-        flagged={flagged}
-        isMonitored={data.monitoring !== 'off'}
-        locked={isLocked}
-        status={<SaveStatus state={status} />}
-        timer={
-          <>
-            <MuteToggle />
-            {attempt.deadlineAt === null ? (
-              <StaticTimerPill seconds={info.timeLimitSec} />
-            ) : (
-              <TimerPill deadlineAt={attempt.deadlineAt} onExpire={finish} />
-            )}
-          </>
-        }
-        ribbon={
-          submitting && submitError ? (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-danger-soft px-4 py-2 text-[14px] font-semibold text-danger-text"
-            >
-              <span className="break-words">{submitError}</span>
-              <Button size="sm" variant="secondary" onClick={finish}>
-                {STUDENT_EXAM.retry}
-              </Button>
-            </div>
-          ) : submitting ? (
-            <p
-              role="status"
-              className="flex items-center justify-center gap-2 bg-info-soft px-4 py-2 text-[14px] font-semibold text-info-text"
-            >
-              <LoaderCircle
-                aria-hidden="true"
-                className="size-4 animate-spin motion-reduce:animate-none"
-              />
-              {STUDENT_EXAM.submitting}
-            </p>
-          ) : undefined
-        }
-        onNavigate={setCurrent}
-        onAnswer={save}
-        onFlag={setFlag}
-        onReview={() => setReviewing(true)}
-      />
-      {reviewing && (
+      {/* While paused, nothing behind the overlay can be reached or changed. */}
+      <div inert={isPaused}>
+        <ExamView
+          title={info.examTitle}
+          questions={questions}
+          current={current}
+          answers={answers}
+          flagged={flagged}
+          isMonitored={data.monitoring !== 'off'}
+          locked={isLocked}
+          status={<SaveStatus state={status} />}
+          timer={
+            <>
+              <MuteToggle />
+              {deadlineAt === null ? (
+                <StaticTimerPill seconds={info.timeLimitSec} />
+              ) : (
+                <TimerPill deadlineAt={deadlineAt} pausedAt={pausedAt} onExpire={finish} />
+              )}
+            </>
+          }
+          ribbon={
+            submitting && submitError ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-danger-soft px-4 py-2 text-[14px] font-semibold text-danger-text"
+              >
+                <span className="break-words">{submitError}</span>
+                <Button size="sm" variant="secondary" onClick={finish}>
+                  {STUDENT_EXAM.retry}
+                </Button>
+              </div>
+            ) : submitting ? (
+              <p
+                role="status"
+                className="flex items-center justify-center gap-2 bg-info-soft px-4 py-2 text-[14px] font-semibold text-info-text"
+              >
+                <LoaderCircle
+                  aria-hidden="true"
+                  className="size-4 animate-spin motion-reduce:animate-none"
+                />
+                {STUDENT_EXAM.submitting}
+              </p>
+            ) : undefined
+          }
+          onNavigate={setCurrent}
+          onAnswer={save}
+          onFlag={setFlag}
+          onReview={() => setReviewing(true)}
+        />
+      </div>
+      {isPaused && <PausedOverlay />}
+      {reviewing && !isPaused && (
         <SubmitDialog
           open={reviewing}
           onOpenChange={setReviewing}
