@@ -47,6 +47,7 @@ export const ROSTER_PARTICIPANT_SELECT = {
     select: {
       status: true,
       score: true,
+      submittedAt: true,
       violationCount: true,
       _count: { select: { answers: { where: ANSWERED } } },
       integrityEvents: {
@@ -102,6 +103,7 @@ export function toRosterRow(
     answered: attempt?._count.answers ?? 0,
     total,
     score: attempt?.status === 'submitted' && attempt.score ? attempt.score.toNumber() : null,
+    submittedAt: attempt?.status === 'submitted' ? ms(attempt.submittedAt) : null,
     flagCount: attempt?.violationCount ?? 0,
     lastFlag: flag ? { type: flag.type as IntegrityEventType, at: flag.at.getTime() } : null,
   };

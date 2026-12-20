@@ -78,6 +78,8 @@ export const STUDENT_EXAM = {
     title: 'This tab is closed',
     body: 'You continued on another device. This tab is closed.',
   },
+  /** Not in the mockups (step 3.3): above the exam when a live student joined after the start. */
+  lateJoin: 'You joined late, so you have less time. The exam ends at the same time for everyone.',
   /** Not in the mockups (step 3.2): over the exam while the teacher has paused it. */
   paused: {
     title: 'Paused by your teacher',

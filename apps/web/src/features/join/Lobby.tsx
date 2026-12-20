@@ -4,23 +4,32 @@ import { joinCodeSchema, type ServerToClientEvents } from '@gradify/shared';
 import { Check } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ReplacedCard } from '@/features/exam/ReplacedCard';
 import { fetchAttempt } from '@/features/exam/useAttempt';
 import { resolveSession } from '@/features/exam/useStudentSession';
-import { createSocket } from '@/lib/socket';
+import { createSocket, type SocketFatalCode } from '@/lib/socket';
 import { JoinCard, StepDots } from './JoinCard';
 import { JOIN } from './messages';
 import { getJoinedName } from './studentApi';
 
 const subscribe = () => () => {};
 
+interface LobbyState {
+  /** Null until the first count arrives. */
+  waiting: number | null;
+  /** Why the socket stopped for good, such as PARTICIPANT_REPLACED. */
+  fatal: SocketFatalCode | null;
+}
+
 /**
  * The waiting room's socket (docs/SOCKET-EVENTS.md). Counts the students waiting from
- * lobby:count (null until the first count arrives), and tells the teacher this student is here.
- * On session:started, on opening and on every (re)connect, it asks for the attempt: once there
- * is one, the exam has started for this student and the page moves to it.
+ * lobby:count, and tells the teacher this student is here. On session:started, on opening and
+ * on every (re)connect, it asks for the attempt: once there is one, the exam has started for
+ * this student and the page moves to it.
  */
-function useLobby(rawCode: string): number | null {
+function useLobby(rawCode: string): LobbyState {
   const [waiting, setWaiting] = useState<number | null>(null);
+  const [fatal, setFatal] = useState<SocketFatalCode | null>(null);
   const router = useRouter();
   // Read in the effect without re-running it.
   const routerRef = useRef(router);
@@ -53,9 +62,19 @@ function useLobby(rawCode: string): number | null {
           );
         };
 
-        // UNAUTHENTICATED or PARTICIPANT_REPLACED: the socket stops and the waiting room just
-        // stops counting.
-        const app = createSocket({ kind: 'student', sessionId }, {});
+        // UNAUTHENTICATED or PARTICIPANT_REPLACED: the socket stops. Replaced (the student
+        // continued on another device) closes this tab; otherwise the room just stops counting.
+        const app = createSocket(
+          { kind: 'student', sessionId },
+          {
+            onFatal: (code) => {
+              if (!isActive) return;
+              // A closed tab never moves on to the exam.
+              if (code === 'PARTICIPANT_REPLACED') hasMoved = true;
+              setFatal(code);
+            },
+          },
+        );
         const onCount: ServerToClientEvents['lobby:count'] = (payload) => {
           if (payload.sessionId === sessionId) setWaiting(payload.waiting);
         };
@@ -83,7 +102,7 @@ function useLobby(rawCode: string): number | null {
     };
   }, [rawCode]);
 
-  return waiting;
+  return { waiting, fatal };
 }
 
 /** The waiting room of a live session, until the teacher starts the exam. */
@@ -94,7 +113,9 @@ export function Lobby({ code }: { code: string }) {
     () => getJoinedName(code),
     () => null,
   );
-  const waiting = useLobby(code);
+  const { waiting, fatal } = useLobby(code);
+
+  if (fatal === 'PARTICIPANT_REPLACED') return <ReplacedCard />;
 
   return (
     <JoinCard>

@@ -108,12 +108,18 @@ pnpm --filter @gradify/e2e exec playwright install chromium webkit
 ```
 
 `pnpm e2e` then opens the site in desktop Chromium and in WebKit at phone size (390 px wide). It starts
-the web app and the API, or uses the ones already running on ports 3000 and 4000. The sign-in tests need
-the database: run `pnpm db:up` and `pnpm db:migrate` first. Before the tests it empties the local Redis
-(rate-limit counters only) and creates the test teacher `e2e.teacher@example.com`. Locally the tests run
-one at a time, because the dev servers, Docker and two browsers share one machine. On a machine with
-room to spare, try more workers with `E2E_WORKERS=2 pnpm e2e`. `pnpm e2e:mobile` runs only the 390 px
-WebKit project, which is quicker while you work on a screen. The full student run (`student-flow.spec.ts`, WebKit only) waits for a real
+the API and a production build of the web app (`next build`, then `next start`), so no test waits for a
+page to compile. It uses servers already running on ports 3000 and 4000 instead: stop `pnpm dev` first,
+or the tests run against the slower dev server. `E2E_WEB=dev pnpm e2e` uses the dev server on purpose,
+which is handier while writing one test. The sign-in tests need the database: run `pnpm db:up` and
+`pnpm db:migrate` first. Before the tests it empties the local Redis (rate-limit counters only) and
+creates the test teacher `e2e.teacher@example.com`. Locally the tests run one at a time, because the
+servers, Docker and two browsers share one machine; try more workers with `E2E_WORKERS=2 pnpm e2e`.
+
+While working on a step, run only the specs it touches, for example
+`pnpm --filter @gradify/e2e exec playwright test live.spec.ts` (add `--project=mobile-webkit` for the
+390 px project only). Run the whole suite on both projects once before the pull request.
+`pnpm e2e:mobile` runs only the 390 px WebKit project. The full student run (`student-flow.spec.ts`, WebKit only) waits for a real
 2-minute timer to reach zero, so it takes a few minutes on its own. `a11y.spec.ts` runs axe-core
 (WCAG 2.2 A/AA rules) on every student page.
 

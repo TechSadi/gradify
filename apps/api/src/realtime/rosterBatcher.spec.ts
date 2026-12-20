@@ -22,6 +22,7 @@ const row = (participantId: string, status: RosterRow['status'] = 'waiting'): Ro
   answered: 0,
   total: 3,
   score: null,
+  submittedAt: null,
   flagCount: 0,
   lastFlag: null,
 });

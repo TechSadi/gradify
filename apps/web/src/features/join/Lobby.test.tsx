@@ -225,6 +225,20 @@ describe('Lobby', () => {
     expect(gets(api)).toBe(before + 1);
   });
 
+  it('says the tab is closed when the student continues on another device', async () => {
+    const { container } = await renderLobby();
+    const [, options] = mocks.createSocket.mock.calls[0] as [
+      unknown,
+      { onFatal?: (code: string) => void },
+    ];
+    act(() => options.onFatal?.('PARTICIPANT_REPLACED'));
+    expect(screen.getByRole('heading', { level: 1, name: 'This tab is closed' })).toBeTruthy();
+    expect(screen.getByText('You continued on another device. This tab is closed.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Go to homepage' })).toBeTruthy();
+    expect(screen.queryByText(/Waiting for your teacher/)).toBeNull();
+    await expectAccessible(container);
+  });
+
   it('stops listening when the page closes', async () => {
     const { unmount, listeners } = await renderLobby();
     unmount();

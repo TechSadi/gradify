@@ -82,7 +82,6 @@ export class RealtimeGateway implements OnApplicationBootstrap, BeforeApplicatio
       const deps = { limiter: this.limiter, logger: this.logger };
       for (const handler of this.handlers) bindHandler(socket, handler, deps);
       this.trackPresence(socket);
-      // TODO(rejoin step): disconnect the old device's sockets with participant:replaced.
     });
     this.io = io;
     this.hub.attach(io);

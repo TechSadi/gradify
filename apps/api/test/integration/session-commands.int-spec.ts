@@ -3,6 +3,8 @@ import {
   ERROR_MESSAGES,
   type JoinResponse,
   joinResponseSchema,
+  REJOIN_RATE_LIMIT,
+  REJOIN_WINDOW_MIN,
   ROSTER_BATCH_MS,
   studentAttemptSchema,
 } from '@gradify/shared';
@@ -23,6 +25,7 @@ import {
   closeSockets,
   connectSocket,
   emitAck,
+  handshakeError,
   listenTestApp,
   record,
   waitFor,
@@ -663,7 +666,12 @@ describe('live session commands (start, pause, resume, end)', () => {
       expect(attempt.deadlineAt?.getTime()).toBe(started.endsAt);
       const body = await readAttempt(joined.accessToken);
       expect(body.attempt.deadlineAt).toBe(started.endsAt);
-      await roster;
+      const update = await roster;
+      expect(update.rows.find(({ name }) => name === 'Late Comer')).toMatchObject({
+        participantId: joined.participant.id,
+        answered: 0,
+        submittedAt: null,
+      });
       expect(await attemptsOf(sessionId)).toHaveLength(2);
     });
 
@@ -700,6 +708,161 @@ describe('live session commands (start, pause, resume, end)', () => {
 
       expect(res.status).toBe(404);
       expect(await attemptsOf(sessionId)).toHaveLength(1);
+    });
+  });
+
+  describe('participant:allow-rejoin (other-device resume)', () => {
+    const NAME = 'Aminata Diallo';
+    const WINDOW_MS = REJOIN_WINDOW_MIN * 60_000;
+
+    /** A join from a browser without cookies: a new device each time. */
+    const join = (code: string, name: string) =>
+      t.http().post('/api/student/join').send({ code, name });
+    const joinOk = async (code: string, name: string): Promise<JoinResponse> =>
+      joinResponseSchema.parse((await join(code, name).expect(201)).body) as JoinResponse;
+
+    const allow = (socket: ClientSocket, sessionId: string, participantId: string) =>
+      emitAck(socket, 'participant:allow-rejoin', { sessionId, participantId });
+    const participantOf = (id: string) =>
+      db.prisma.participant.findUniqueOrThrow({ where: { id } });
+
+    /** A live lobby with one student who joined over REST and is online on that device. */
+    const withStudent = async () => {
+      const lobby = await liveLobby();
+      const first = await joinOk(lobby.session.joinCode, NAME);
+      const oldSocket = await connectSocket(url, first.accessToken);
+      return { ...lobby, first, participantId: first.participant.id, oldSocket };
+    };
+
+    it('lets the owner open a 10-minute window, stored and audited without names', async () => {
+      const { owner, sessionId, participantId } = await withStudent();
+      const before = Date.now();
+
+      const { until } = okData(await allow(owner, sessionId, participantId));
+
+      expect(until).toBeGreaterThanOrEqual(before + WINDOW_MS);
+      expect(until).toBeLessThanOrEqual(Date.now() + WINDOW_MS);
+      expect((await participantOf(participantId)).rejoinAllowedUntil?.getTime()).toBe(until);
+      const logs = await db.prisma.auditLog.findMany({
+        where: { action: 'participant.rejoin_allowed', targetId: participantId },
+      });
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toMatchObject({
+        actorType: 'teacher',
+        targetType: 'participant',
+        metadata: { sessionId, participantId },
+      });
+      expect(JSON.stringify(logs[0])).not.toContain(NAME);
+    });
+
+    it('answers NOT_FOUND to another teacher and changes nothing', async () => {
+      const { sessionId, participantId } = await withStudent();
+      const other = await createTeacher(db.prisma, { emailVerifiedAt: new Date() });
+      const intruder = await connectSocket(url, tokens.signAccess(other));
+
+      expect(await allow(intruder, sessionId, participantId)).toEqual(refused('NOT_FOUND'));
+
+      expect((await participantOf(participantId)).rejoinAllowedUntil).toBeNull();
+    });
+
+    it('refuses a student socket with FORBIDDEN', async () => {
+      const { sessionId, participantId, oldSocket } = await withStudent();
+
+      expect(await allow(oldSocket, sessionId, participantId)).toEqual(refused('FORBIDDEN'));
+    });
+
+    it('answers NOT_FOUND for a participant of another session', async () => {
+      const { owner, sessionId } = await withStudent();
+      const elsewhere = await liveLobby();
+      const stranger = await student(elsewhere.sessionId);
+
+      expect(await allow(owner, sessionId, stranger.participant.id)).toEqual(refused('NOT_FOUND'));
+      expect((await participantOf(stranger.participant.id)).rejoinAllowedUntil).toBeNull();
+    });
+
+    it('refuses an ended session with INVALID_TRANSITION', async () => {
+      const { owner, sessionId, participantId } = await withStudent();
+      okData(await command(owner, 'session:end', sessionId));
+
+      expect(await allow(owner, sessionId, participantId)).toEqual(refused('INVALID_TRANSITION'));
+      expect((await participantOf(participantId)).rejoinAllowedUntil).toBeNull();
+    });
+
+    it('refuses an invalid payload, naming the problem', async () => {
+      const { owner, sessionId } = await withStudent();
+
+      const ack = await emitAck(owner, 'participant:allow-rejoin', {
+        sessionId,
+        participantId: 'p1',
+      });
+
+      expect(ack).toMatchObject({
+        ok: false,
+        error: { code: 'VALIDATION_ERROR', message: expect.stringContaining('participantId') },
+      });
+    });
+
+    it(`is rate limited to ${REJOIN_RATE_LIMIT.max} a minute per teacher`, async () => {
+      const { owner, sessionId, participantId } = await withStudent();
+
+      const acks = [];
+      for (let i = 0; i < REJOIN_RATE_LIMIT.max; i++) {
+        acks.push(await allow(owner, sessionId, participantId));
+      }
+      const over = await allow(owner, sessionId, participantId);
+
+      expect(acks.every(({ ok }) => ok)).toBe(true);
+      expect(over).toEqual(refused('RATE_LIMITED'));
+    });
+
+    it('lets the student move to a new device once inside the window', async () => {
+      const { owner, session, sessionId, participantId, first } = await withStudent();
+      okData(await allow(owner, sessionId, participantId));
+
+      const moved = await joinOk(session.joinCode, NAME);
+
+      expect(moved.participant.id).toBe(participantId);
+      expect(moved.accessToken).not.toBe(first.accessToken);
+      expect((await participantOf(participantId)).rejoinAllowedUntil).toBeNull();
+      // The window is single-use.
+      const again = await join(session.joinCode, NAME).expect(409);
+      expect((again.body as { error: { code: string } }).error.code).toBe('NAME_TAKEN');
+    });
+
+    it('refuses the same name once the window has passed', async () => {
+      const { owner, session, sessionId, participantId } = await withStudent();
+      okData(await allow(owner, sessionId, participantId));
+      await db.prisma.participant.update({
+        where: { id: participantId },
+        data: { rejoinAllowedUntil: new Date(Date.now() - 1_000) },
+      });
+
+      const late = await join(session.joinCode, NAME).expect(409);
+
+      expect((late.body as { error: { code: string } }).error.code).toBe('NAME_TAKEN');
+    });
+
+    it('closes the old device: participant:replaced, a server disconnect, no way back', async () => {
+      const { owner, session, sessionId, participantId, oldSocket, first } = await withStudent();
+      const replaced = record(oldSocket, 'participant:replaced');
+      const disconnected = new Promise<string>((resolve) =>
+        oldSocket.once('disconnect', (reason) => resolve(reason)),
+      );
+      okData(await allow(owner, sessionId, participantId));
+
+      const moved = await joinOk(session.joinCode, NAME);
+
+      expect(await disconnected).toBe('io server disconnect');
+      expect(replaced).toEqual([{}]);
+      expect(await handshakeError(url, first.accessToken)).toEqual({
+        code: 'PARTICIPANT_REPLACED',
+        message: ERROR_MESSAGES.PARTICIPANT_REPLACED,
+      });
+      const newSocket = await connectSocket(url, moved.accessToken);
+      expect(newSocket.connected).toBe(true);
+      // The new device's socket is not closed by the move.
+      await sleep(MARGIN_MS);
+      expect(newSocket.connected).toBe(true);
     });
   });
 });

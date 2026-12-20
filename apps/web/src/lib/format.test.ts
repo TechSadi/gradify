@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { formatAgo, formatCount, formatDateTime, formatDay, formatUpcomingDay } from './format';
+import {
+  formatAgo,
+  formatCount,
+  formatDateTime,
+  formatDay,
+  formatTime,
+  formatUpcomingDay,
+} from './format';
 
 // Wednesday, local time.
 const NOW = new Date(2026, 11, 9, 19, 5);
@@ -52,4 +59,11 @@ describe('formatCount', () => {
     [1, '1 question'],
     [1200, '1,200 questions'],
   ])('writes %i as %s', (count, expected) => expect(formatCount(count, 'question')).toBe(expected));
+});
+
+describe('formatTime', () => {
+  it.each([
+    [new Date(2026, 11, 9, 14, 7).getTime(), '14:07'],
+    [new Date(2026, 11, 9, 0, 5).getTime(), '00:05'],
+  ])('writes %s as %s', (ms, expected) => expect(formatTime(ms)).toBe(expected));
 });

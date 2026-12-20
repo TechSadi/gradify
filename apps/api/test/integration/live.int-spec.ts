@@ -231,6 +231,7 @@ describe('live classroom (lobby and roster)', () => {
           answered: 0,
           total: 3,
           score: null,
+          submittedAt: null,
           flagCount: 0,
           lastFlag: null,
         },

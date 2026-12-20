@@ -57,6 +57,7 @@ const attempt = (
 ): NonNullable<RosterParticipantRow['attempt']> => ({
   status: 'in_progress',
   score: null,
+  submittedAt: null,
   violationCount: 0,
   _count: { answers: 4 },
   integrityEvents: [],
@@ -71,6 +72,7 @@ const row = (status: RosterRow['status'], flagCount = 0): RosterRow => ({
   answered: 0,
   total: 15,
   score: null,
+  submittedAt: null,
   flagCount,
   lastFlag: null,
 });
@@ -129,6 +131,7 @@ describe('toRosterRow', () => {
       answered: 0,
       total: 15,
       score: null,
+      submittedAt: null,
       flagCount: 0,
       lastFlag: null,
     });
@@ -162,6 +165,20 @@ describe('toRosterRow', () => {
     ).toMatchObject({ status: 'submitted', score: 12.5 });
   });
 
+  it('gives the submit time in epoch ms once submitted, null before', () => {
+    const submittedAt = new Date('2026-12-20T11:50:00Z');
+
+    expect(toRosterRow(participant(), 15, true).submittedAt).toBeNull();
+    expect(toRosterRow(participant({ attempt: attempt() }), 15, true).submittedAt).toBeNull();
+    expect(
+      toRosterRow(
+        participant({ attempt: attempt({ status: 'submitted', submittedAt }) }),
+        15,
+        false,
+      ).submittedAt,
+    ).toBe(submittedAt.getTime());
+  });
+
   it('has exactly the RosterRow fields: progress only, never answers', () => {
     const mapped = toRosterRow(participant({ attempt: attempt() }), 15, true);
 
@@ -175,6 +192,7 @@ describe('toRosterRow', () => {
         'participantId',
         'score',
         'status',
+        'submittedAt',
         'total',
       ].sort(),
     );

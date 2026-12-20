@@ -7,7 +7,7 @@ import {
   type StudentAttempt,
   type StudentSessionInfo,
 } from '@gradify/shared';
-import { KeyRound, LoaderCircle, MonitorSmartphone, WifiOff } from 'lucide-react';
+import { Hourglass, KeyRound, LoaderCircle, WifiOff } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -16,13 +16,13 @@ import { MessageCard } from '@/components/common/MessageCard';
 import { Stage } from '@/components/layout/Stage';
 import { Button } from '@/components/ui/button';
 import { JoinErrorCard } from '@/features/join/JoinErrorCard';
-import { JOIN_ERRORS } from '@/features/join/messages';
 import { type AppSocket, createSocket, type SocketFatalCode } from '@/lib/socket';
 import { unlockOnFirstGesture } from '@/lib/sound';
 import { ExamView } from './ExamView';
 import { STUDENT_EXAM } from './messages';
 import { MuteToggle } from './MuteToggle';
 import { PausedOverlay } from './PausedOverlay';
+import { ReplacedCard } from './ReplacedCard';
 import { SaveStatus } from './SaveStatus';
 import { StartScreen } from './StartScreen';
 import { StaticTimerPill, TimerPill } from './TimerPill';
@@ -71,18 +71,23 @@ function Rejoin({ code }: { code: string }) {
 function Replaced() {
   return (
     <Stage homeLink>
-      <MessageCard
-        icon={MonitorSmartphone}
-        tone="amber"
-        title={STUDENT_EXAM.replaced.title}
-        description={STUDENT_EXAM.replaced.body}
-      >
-        <Button asChild variant="secondary" size="lg" className="w-full sm:w-auto">
-          <Link href="/">{JOIN_ERRORS.home}</Link>
-        </Button>
-      </MessageCard>
+      <ReplacedCard />
     </Stage>
   );
+}
+
+/** A few seconds less than the time limit still counts as the full time (joining at the start). */
+const LATE_JOIN_SLACK_MS = 5_000;
+
+/**
+ * A live student who joined after the start gets the session's end as their deadline
+ * (docs/ARCHITECTURE.md, Late join), so less than the time limit.
+ */
+function joinedLate(info: StudentSessionInfo, attempt: StudentAttempt['attempt']): boolean {
+  if (info.mode !== 'live' || attempt.startedAt === null || attempt.deadlineAt === null) {
+    return false;
+  }
+  return attempt.deadlineAt - attempt.startedAt < info.timeLimitSec * 1000 - LATE_JOIN_SLACK_MS;
 }
 
 function LoadFailed({ message, onRetry }: { message: string; onRetry: () => void }) {
@@ -266,6 +271,8 @@ function LiveExam({
   const [submitting, setSubmitting] = useState(attempt.status !== 'in_progress');
   const [reviewing, setReviewing] = useState(false);
   const isLocked = locked || submitting;
+  // From the attempt as loaded: a resume later moves the deadline, not the time this student had.
+  const [isLate] = useState(() => joinedLate(info, attempt));
 
   // After a refresh there is no Start click: the first tap or key unlocks the chime.
   useEffect(() => unlockOnFirstGesture(), []);
@@ -394,6 +401,14 @@ function LiveExam({
                   className="size-4 animate-spin motion-reduce:animate-none"
                 />
                 {STUDENT_EXAM.submitting}
+              </p>
+            ) : isLate ? (
+              <p
+                role="status"
+                className="flex items-center justify-center gap-2 bg-amber-soft px-4 py-2 text-center text-[14px] font-semibold text-amber-text"
+              >
+                <Hourglass aria-hidden="true" className="size-4 shrink-0" />
+                <span className="min-w-0 break-words">{STUDENT_EXAM.lateJoin}</span>
               </p>
             ) : undefined
           }

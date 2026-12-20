@@ -253,6 +253,6 @@ These came up while turning the plan and mockups into this spec. Until Sadibou d
 | The v1 plan has "teacher can hold scores until Release"; the settings mockup shows "Show score after submitting · Always on". | Always on (score shown right after submitting). |
 | Question banks with tags are in the v1 plan but have no screen in the mockups. | Reuse via **Duplicate an exam**. Add a bank when it's designed. |
 | Optional TOTP 2FA for teachers is in the v1 plan but not in the mockups. | Build in milestone 7 as a "Two-step verification" row in Settings › Profile and sign-in, if time allows. |
-| Other-device resume needs a teacher action ("Let them continue on another device") not shown in the mockups. | A row menu item in the live roster and submissions list. |
+| Other-device resume needs a teacher action ("Let them continue on another device") not shown in the mockups. | Decided: a row menu item. Built in the live roster in step 3.3; the submissions list gets it in phase 5. |
 | Strict mode's "auto-submit after N violations" has no field in the settings mockup. | A small number field under Strict, empty = never. |
 | Final product name and domain. | Working name Gradify from `APP_NAME`; links use the Vercel domain until a domain is bought. |

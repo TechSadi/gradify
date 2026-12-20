@@ -17,6 +17,7 @@ import { reportError } from '../../lib/sentry';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
 import { Presence } from '../../realtime/presence';
 import { RosterBatcher } from '../../realtime/rosterBatcher';
+import { SocketHub } from '../../realtime/socketHub';
 import { AttemptsService } from '../attempts/attempts.service';
 import { TokensService } from '../auth/tokens';
 import { stateAt } from '../exams/examStatus';
@@ -65,6 +66,8 @@ interface Bound {
   participant: { id: string; name: string };
   raw: string;
   hash: string;
+  /** Rebound to this device: the old device's sockets must go (participant:replaced). */
+  replaced: boolean;
 }
 
 /** Joining without accounts (docs/ARCHITECTURE.md, Student access). */
@@ -81,6 +84,7 @@ export class StudentService {
     private readonly presence: Presence,
     private readonly roster: RosterBatcher,
     private readonly attempts: AttemptsService,
+    private readonly hub: SocketHub,
   ) {}
 
   /**
@@ -107,6 +111,8 @@ export class StudentService {
       const joinable = await this.findJoinable(input.code, now);
       const { session } = joinable;
       const bound = await this.bind(joinable, input.name, client, now);
+      // Committed: the old device's token no longer matches, so its sockets can't come back.
+      if (bound.replaced) this.hub.replaceParticipant(bound.participant.id);
       await this.joinLate(bound.participant.id, session.id, now);
       // Committed: the teacher's roster shows the student (new or back on this device) within a
       // second, as waiting until their socket connects or the presence grace runs out.
@@ -208,7 +214,12 @@ export class StudentService {
               where: { id: existing.id },
               data: { lastSeenAt: new Date(now) },
             });
-            return { participant: pick(existing), raw: cookie, hash: existing.tokenHash };
+            return {
+              participant: pick(existing),
+              raw: cookie,
+              hash: existing.tokenHash,
+              replaced: false,
+            };
           }
           // Another device, while the teacher allows it: the old token stops working.
           if (existing.rejoinAllowedUntil && existing.rejoinAllowedUntil.getTime() > now) {
@@ -222,8 +233,12 @@ export class StudentService {
                 ...device,
               },
             });
-            // TODO(step 2.7+): disconnect the old device's sockets with participant:replaced.
-            return { participant: pick(existing), raw: token.raw, hash: token.hash };
+            return {
+              participant: pick(existing),
+              raw: token.raw,
+              hash: token.hash,
+              replaced: true,
+            };
           }
           throw new AppError('NAME_TAKEN');
         }
@@ -237,7 +252,7 @@ export class StudentService {
           select: { id: true, name: true },
         });
         // A late joiner of a running live exam gets their attempt once this commits (joinLate).
-        return { participant: created, raw: token.raw, hash: token.hash };
+        return { participant: created, raw: token.raw, hash: token.hash, replaced: false };
       });
     } catch (error) {
       // The lock makes this unlikely; the unique index is the last word on names.

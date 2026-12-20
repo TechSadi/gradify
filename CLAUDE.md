@@ -56,6 +56,9 @@ Gradify is an online exam platform for teachers. Students have no accounts.
 3. Write the tests first, then the code.
 4. Run: pnpm lint, pnpm typecheck, and the relevant tests. Fix failures.
    Never skip, weaken or delete a failing test to make it pass.
+   For e2e, run only the specs the step touches
+   (pnpm --filter @gradify/e2e exec playwright test <spec>), each new test
+   at most twice. The full two-project suite runs once, before the pull request.
 5. Finish with a short summary: what changed, how I can check it by hand,
    and anything left undone. Do not commit; I commit.
 6. Stay inside the step. If you notice something for a later step, mention

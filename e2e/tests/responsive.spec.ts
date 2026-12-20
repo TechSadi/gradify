@@ -43,7 +43,7 @@ test.describe('no sideways scroll', () => {
   // Resizing a desktop browser covers every width; the phone project has its own checks.
   test.beforeEach(({ page: _page }, testInfo) => {
     test.skip(isPhoneProject(testInfo), 'resizes the desktop browser');
-    // Five page loads per test; the dev server compiles each route on its first visit.
+    // Five page loads per test (and, with E2E_WEB=dev, a compile on each first visit).
     test.slow();
   });
 

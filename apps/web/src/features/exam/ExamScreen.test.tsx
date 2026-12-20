@@ -452,6 +452,50 @@ describe('ExamScreen', () => {
       expect(screen.queryByRole('button', { name: 'Start exam' })).toBeNull();
     });
 
+    describe('the late-join notice', () => {
+      const LATE =
+        'You joined late, so you have less time. The exam ends at the same time for everyone.';
+      const timeWindow = (
+        startedAt: number,
+        deadlineAt: number | null,
+      ): Partial<StudentAttempt> => ({
+        attempt: { id: ATTEMPT_ID, status: 'in_progress', startedAt, deadlineAt, questionCount: 3 },
+        session: { state: 'running', pausedAt: null },
+      });
+
+      it('tells a late joiner they have less time', async () => {
+        const now = Date.now();
+        // 10 of the 15 minutes: joined 5 minutes after the start.
+        const { container } = await openExam(timeWindow(now, now + 600_000), LIVE_INFO);
+        const notice = screen.getByText(LATE);
+        expect(notice.closest('[role="status"]')).not.toBeNull();
+        await expectAccessible(container);
+      });
+
+      it('says nothing to a student with the full time', async () => {
+        const now = Date.now();
+        await openExam(timeWindow(now, now + 900_000), LIVE_INFO);
+        expect(screen.queryByText(LATE)).toBeNull();
+      });
+
+      it('says nothing for a few seconds less (joining as the exam starts)', async () => {
+        const now = Date.now();
+        await openExam(timeWindow(now, now + 897_000), LIVE_INFO);
+        expect(screen.queryByText(LATE)).toBeNull();
+      });
+
+      it('says nothing for a scheduled exam that closes early', async () => {
+        const now = Date.now();
+        await openExam(timeWindow(now, now + 600_000));
+        expect(screen.queryByText(LATE)).toBeNull();
+      });
+
+      it('says nothing without a deadline', async () => {
+        await openExam(timeWindow(Date.now(), null), LIVE_INFO);
+        expect(screen.queryByText(LATE)).toBeNull();
+      });
+    });
+
     it('shows the exam of a live session that has started', async () => {
       await openExam({ session: { state: 'running', pausedAt: null } }, LIVE_INFO);
       expect(mocks.replace).not.toHaveBeenCalled();

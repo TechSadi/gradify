@@ -42,6 +42,19 @@ export class SocketHub {
     return this.to(sessionStudentsRoom(sessionId));
   }
 
+  /**
+   * The student continued on another device (docs/SOCKET-EVENTS.md, participant:replaced): the
+   * old device's sockets get the event, then the server closes them. Their token no longer
+   * matches, so reconnecting is refused with PARTICIPANT_REPLACED.
+   */
+  replaceParticipant(participantId: string): void {
+    const io = this.io;
+    if (!io) return;
+    const room = participantRoom(participantId);
+    io.to(room).emit('participant:replaced', {});
+    io.in(room).disconnectSockets(true);
+  }
+
   private to(room: string): RoomEmitter {
     const io = this.io;
     if (!io) return NOWHERE;

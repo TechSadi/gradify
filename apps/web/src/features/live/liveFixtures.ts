@@ -54,6 +54,7 @@ export function rosterRow(index: number, changes: Partial<RosterRow> = {}): Rost
     answered: 0,
     total: 15,
     score: null,
+    submittedAt: null,
     flagCount: 0,
     lastFlag: null,
     ...changes,

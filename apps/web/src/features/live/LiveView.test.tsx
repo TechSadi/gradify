@@ -8,7 +8,11 @@ import { expectAccessible } from '@/test/axe';
 import { counts, LIVE_SESSION, rosterRow, SESSION_ID } from './liveFixtures';
 import { LiveView } from './LiveView';
 
-const mocks = vi.hoisted(() => ({ createSocket: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  createSocket: vi.fn(),
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
+vi.mock('sonner', () => ({ toast: mocks.toast }));
 vi.mock('@/lib/socket', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/socket')>()),
   createSocket: mocks.createSocket,
@@ -439,5 +443,97 @@ describe('LiveView: running the exam', () => {
     for (const event of ['session:started', 'session:paused', 'session:resumed', 'session:ended']) {
       expect(listeners(event)).toBe(0);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Step 3.3: Let them continue on another device
+// ---------------------------------------------------------------------------
+
+describe('LiveView: continuing on another device', () => {
+  beforeEach(() => {
+    mocks.createSocket.mockReset();
+    mocks.toast.success.mockReset();
+    mocks.toast.error.mockReset();
+  });
+
+  const MOUSSA = rosterRow(2).participantId;
+  const ITEM = 'Let them continue on another device';
+
+  async function allowRejoin(name: string) {
+    const ue = userEvent.setup();
+    await ue.click(screen.getByRole('button', { name: `Actions for ${name}` }));
+    await ue.click(await screen.findByRole('menuitem', { name: ITEM }));
+  }
+
+  it('sends participant:allow-rejoin and says until when', async () => {
+    const until = new Date(2026, 11, 12, 14, 17).getTime();
+    const { emitWithAck } = await renderLive(
+      () => runningSnapshot(),
+      (event) =>
+        event === 'participant:allow-rejoin'
+          ? { ok: true, data: { until } }
+          : { ok: true, data: {} },
+    );
+    await allowRejoin('Moussa D.');
+    expect(emitWithAck).toHaveBeenCalledWith('participant:allow-rejoin', {
+      sessionId: SESSION_ID,
+      participantId: MOUSSA,
+    });
+    await waitFor(() =>
+      expect(mocks.toast.success).toHaveBeenCalledWith(
+        'Moussa D. can continue on another device until 14:17.',
+      ),
+    );
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+  });
+
+  it('shows the server’s refusal in an error toast', async () => {
+    await renderLive(
+      () => runningSnapshot(),
+      () => ({
+        ok: false,
+        error: { code: 'NOT_FOUND', message: 'We couldn’t find that.' },
+      }),
+    );
+    await allowRejoin('Fatou S.');
+    await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('We couldn’t find that.'));
+    expect(mocks.toast.success).not.toHaveBeenCalled();
+  });
+
+  it('says it didn’t go through when no ack comes in 8 s', async () => {
+    await renderLive(
+      () => runningSnapshot(),
+      async () => {
+        throw new AckTimeoutError('participant:allow-rejoin');
+      },
+    );
+    await allowRejoin('Ibrahima N.');
+    await waitFor(() =>
+      expect(mocks.toast.error).toHaveBeenCalledWith('That didn’t go through. Try again.'),
+    );
+  });
+
+  it('offers it to every student still working, never to one who submitted', async () => {
+    await renderLive(() => runningSnapshot());
+    for (const name of ['Moussa D.', 'Fatou S.', 'Ibrahima N.']) {
+      expect(screen.getByRole('button', { name: `Actions for ${name}` })).toBeTruthy();
+    }
+    expect(screen.queryByRole('button', { name: 'Actions for Aminata K.' })).toBeNull();
+  });
+
+  it('offers it in the lobby too', async () => {
+    await renderLive();
+    expect(screen.getByRole('button', { name: 'Actions for Aminata K.' })).toBeTruthy();
+  });
+
+  it('offers nothing once the exam has ended', async () => {
+    const { send } = await renderLive(() => runningSnapshot());
+    await send('session:ended', {
+      sessionId: SESSION_ID,
+      reason: 'teacher',
+      serverNow: Date.now(),
+    });
+    expect(screen.queryByRole('button', { name: /^Actions for/ })).toBeNull();
   });
 });

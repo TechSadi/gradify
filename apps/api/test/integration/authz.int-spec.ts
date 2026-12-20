@@ -143,6 +143,13 @@ const SOCKET_EVENTS: Record<string, Record<Identity, 'ok' | ErrorCode>> = {
     owner: 'ok',
     otherTeacher: 'NOT_FOUND',
   },
+  // For student X's participant: the owner of an open session may, no one else.
+  'participant:allow-rejoin': {
+    studentX: 'FORBIDDEN',
+    studentY: 'FORBIDDEN',
+    owner: 'ok',
+    otherTeacher: 'NOT_FOUND',
+  },
 };
 
 function nameOf({ method, path }: Route): string {
@@ -310,8 +317,10 @@ describe('authorization matrix', () => {
     /** Student X started; student Y joined the same session and hasn't. */
     const setupStudents = async () => {
       const exam = await createExamSession(db.prisma);
+      const participantIds: string[] = [];
       const sign = async () => {
         const participant = await createParticipant(db.prisma, exam.session.id);
+        participantIds.push(participant.id);
         return tokens.signStudent({
           participantId: participant.id,
           sessionId: exam.session.id,
@@ -387,8 +396,10 @@ describe('authorization matrix', () => {
 
     it.each(Object.entries(SOCKET_EVENTS))('%s as each identity', async (event, expected) => {
       const exam = await createExamSession(db.prisma);
+      const participantIds: string[] = [];
       const sign = async () => {
         const participant = await createParticipant(db.prisma, exam.session.id);
+        participantIds.push(participant.id);
         return tokens.signStudent({
           participantId: participant.id,
           sessionId: exam.session.id,
@@ -425,6 +436,10 @@ describe('authorization matrix', () => {
         'session:pause': { sessionId: exam.session.id },
         'session:resume': { sessionId: exam.session.id },
         'session:end': { sessionId: exam.session.id },
+        'participant:allow-rejoin': {
+          sessionId: exam.session.id,
+          participantId: participantIds[0],
+        },
       };
 
       let seq = 0;

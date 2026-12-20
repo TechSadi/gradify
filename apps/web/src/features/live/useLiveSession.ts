@@ -1,6 +1,6 @@
 'use client';
 
-import type { ServerToClientEvents } from '@gradify/shared';
+import { CLIENT_EVENTS, type ServerToClientEvents } from '@gradify/shared';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { messageOf } from '@/features/auth/formErrors';
 import {
@@ -15,6 +15,9 @@ import { LIVE } from './messages';
 /** The teacher's session commands (docs/SOCKET-EVENTS.md, Events: live classroom). */
 export type LiveCommand = 'start' | 'pause' | 'resume' | 'end';
 
+/** What a "Let them continue on another device" came to. */
+export type AllowRejoinResult = { ok: true; until: number } | { ok: false; error: string };
+
 export interface LiveSessionView extends LiveState {
   /** Asks for the snapshot again, after a failed watch. */
   retry: () => void;
@@ -25,6 +28,11 @@ export interface LiveSessionView extends LiveState {
   send: (command: LiveCommand) => Promise<string | null>;
   /** The command waiting for its ack. */
   pending: LiveCommand | null;
+  /**
+   * Opens a 10-minute window in which this student can continue on another device
+   * (participant:allow-rejoin). Resolves with when it closes, or the message to show.
+   */
+  allowRejoin: (participantId: string) => Promise<AllowRejoinResult>;
   /** The server's clock, for the time left. */
   clock: ServerClock;
 }
@@ -175,6 +183,28 @@ export function useLiveSession(sessionId: string): LiveSessionView {
     [sessionId, clock],
   );
 
+  const allowRejoin = useCallback(
+    async (participantId: string): Promise<AllowRejoinResult> => {
+      const app = appRef.current;
+      if (!app) return { ok: false, error: LIVE.commandTimeout };
+      try {
+        const ack = await app.emitWithAck(CLIENT_EVENTS.PARTICIPANT_ALLOW_REJOIN, {
+          sessionId,
+          participantId,
+        });
+        return ack.ok
+          ? { ok: true, until: ack.data.until }
+          : { ok: false, error: ack.error.message };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof AckTimeoutError ? LIVE.commandTimeout : messageOf(error),
+        };
+      }
+    },
+    [sessionId],
+  );
+
   const retry = useCallback(() => watchRef.current(), []);
-  return { ...state, retry, send, pending, clock };
+  return { ...state, retry, send, pending, allowRejoin, clock };
 }

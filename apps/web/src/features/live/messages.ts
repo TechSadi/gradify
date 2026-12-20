@@ -67,6 +67,17 @@ export const LIVE = {
     showFewer: 'Show fewer',
     noProgress: '—',
     noFlags: 'None',
+    /** Step 3.3: the Joined column shows the submit time once a student has submitted. */
+    submittedAt: (time: string) => `Submitted ${time}`,
+    /** Not in the mockups (step 3.3): the row menu, read only by screen readers in the header. */
+    actions: 'Actions',
+    actionsFor: (name: string) => `Actions for ${name}`,
+  },
+  /** Not in the mockups (step 3.3): the row menu's item and its toasts. */
+  rejoin: {
+    action: 'Let them continue on another device',
+    allowed: (name: string, time: string) =>
+      `${name} can continue on another device until ${time}.`,
   },
   status: {
     waiting: 'Waiting',

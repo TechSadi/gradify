@@ -1,6 +1,7 @@
 import {
   type ClientEventAckData,
   liveDeadline,
+  REJOIN_WINDOW_MIN,
   resumeClock,
   type ServerEventPayloads,
   type SessionEndReason,
@@ -15,6 +16,7 @@ import { Presence } from '../../realtime/presence';
 import { SocketHub } from '../../realtime/socketHub';
 import { AttemptsService, graceSecOf } from '../attempts/attempts.service';
 import { AuditService } from '../audit/audit.service';
+import { stateAt } from '../exams/examStatus';
 import { LiveService } from './live.service';
 
 /** The reasons a teacher command or a timer ends a session with. */
@@ -224,6 +226,43 @@ export class SessionCommandsService implements OnModuleInit {
         return;
       }
       await this.endLocked(sessionId, 'time', null);
+    });
+  }
+
+  /**
+   * participant:allow-rejoin (docs/ARCHITECTURE.md, Other-device resume): any mode, any state
+   * but ended. For REJOIN_WINDOW_MIN minutes, joining with the participant's name from a new
+   * device rebinds them to it (StudentService). A participant of another session is NOT_FOUND.
+   */
+  allowRejoin(
+    userId: string,
+    sessionId: string,
+    participantId: string,
+  ): Promise<ClientEventAckData['participant:allow-rejoin']> {
+    return this.locked(userId, sessionId, async () => {
+      const now = Date.now();
+      const session = await this.prisma.examSession.findUniqueOrThrow({
+        where: { id: sessionId },
+        select: { state: true, opensAt: true, closesAt: true, endsAt: true, createdAt: true },
+      });
+      if (stateAt(session, now) === 'ended') throw new AppError('INVALID_TRANSITION');
+      const until = now + REJOIN_WINDOW_MIN * 60_000;
+      await this.prisma.transaction(async (tx) => {
+        const { count } = await tx.participant.updateMany({
+          where: { id: participantId, sessionId },
+          data: { rejoinAllowedUntil: new Date(until) },
+        });
+        if (count === 0) throw new AppError('NOT_FOUND');
+        await this.audit.record(tx, {
+          actorType: 'teacher',
+          actorId: userId,
+          action: 'participant.rejoin_allowed',
+          targetType: 'participant',
+          targetId: participantId,
+          metadata: { sessionId, participantId, until: new Date(until).toISOString() },
+        });
+      });
+      return { until };
     });
   }
 

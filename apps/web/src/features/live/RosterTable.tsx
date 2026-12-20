@@ -1,10 +1,17 @@
 'use client';
 
 import type { RosterRow } from '@gradify/shared';
-import { Flag } from 'lucide-react';
+import { Ellipsis, Flag, MonitorSmartphone } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Avatar } from '@/components/common/Avatar';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   Table,
   TableBody,
@@ -13,6 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { formatTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { LIVE } from './messages';
 import { RosterStatusPill } from './RosterStatusPill';
@@ -24,12 +32,6 @@ const { roster: copy } = LIVE;
 
 /** DESIGN-NOTES 4.3: phones keep only name, status and monitoring. */
 const DESKTOP_ONLY = 'max-md:hidden';
-
-const TIME = new Intl.DateTimeFormat('en-GB', {
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
 
 /** "Aminata K." → "AK" */
 const initialsOf = (name: string) =>
@@ -70,15 +72,45 @@ function Monitoring({ row }: { row: RosterRow }) {
   );
 }
 
+/** The "⋯" of a row: Let them continue on another device. */
+function RowMenu({ row, onAllowRejoin }: { row: RosterRow; onAllowRejoin: (id: string) => void }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={copy.actionsFor(row.name)}
+          // 44 px at every width: a tap target in a dense table.
+          className="size-11 text-muted-foreground md:size-11"
+        >
+          <Ellipsis aria-hidden="true" className="size-5" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => onAllowRejoin(row.participantId)}>
+          <MonitorSmartphone aria-hidden="true" />
+          {LIVE.rejoin.action}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 interface RosterTableProps {
   /** "Joined so far" in the lobby. */
   title: string;
   /** In join order. */
   rows: RosterRow[];
+  /**
+   * Adds the row menu (step 3.3) to every student who hasn't submitted. Left out once the
+   * session has ended: there is nothing left to continue.
+   */
+  onAllowRejoin?: ((participantId: string) => void) | undefined;
 }
 
 /** The students of a live session: progress and flags only, never their answers. */
-export function RosterTable({ title, rows }: RosterTableProps) {
+export function RosterTable({ title, rows, onAllowRejoin }: RosterTableProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const titleId = useId();
   const bodyId = useId();
@@ -105,6 +137,11 @@ export function RosterTable({ title, rows }: RosterTableProps) {
                   {copy.columns.progress}
                 </TableHead>
                 <TableHead>{copy.columns.monitoring}</TableHead>
+                {onAllowRejoin && (
+                  <TableHead className="w-0 px-0 last:pr-1 md:last:pr-3">
+                    <span className="sr-only">{copy.actions}</span>
+                  </TableHead>
+                )}
               </TableRow>
             </TableHeader>
             <TableBody id={bodyId}>
@@ -133,7 +170,9 @@ export function RosterTable({ title, rows }: RosterTableProps) {
                       DESKTOP_ONLY,
                     )}
                   >
-                    {TIME.format(row.joinedAt)}
+                    {row.submittedAt === null
+                      ? formatTime(row.joinedAt)
+                      : copy.submittedAt(formatTime(row.submittedAt))}
                   </TableCell>
                   <TableCell className="py-[11px]">
                     <RosterStatusPill status={row.status} />
@@ -144,6 +183,13 @@ export function RosterTable({ title, rows }: RosterTableProps) {
                   <TableCell className="py-[11px] whitespace-nowrap">
                     <Monitoring row={row} />
                   </TableCell>
+                  {onAllowRejoin && (
+                    <TableCell className="w-0 px-0 py-0.5 last:pr-1 md:last:pr-3">
+                      {row.status !== 'submitted' && (
+                        <RowMenu row={row} onAllowRejoin={onAllowRejoin} />
+                      )}
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>

@@ -3,12 +3,14 @@
 import type { LiveSession } from '@gradify/shared';
 import { SearchX } from 'lucide-react';
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { ConnectionBanner } from '@/components/common/ConnectionBanner';
 import { EmptyState } from '@/components/common/EmptyState';
 import { LoadError } from '@/components/common/LoadError';
 import { FocusHeader } from '@/components/layout/FocusHeader';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { formatTime } from '@/lib/format';
 import { LiveLobby } from './LiveLobby';
 import { LiveControls, LiveEndedBanner, LiveStats } from './LiveRunning';
 import { LIVE } from './messages';
@@ -45,6 +47,14 @@ export function LiveView({ sessionId }: { sessionId: string }) {
   const start = async () => {
     setCommandError(null);
     setCommandError(await live.send('start'));
+  };
+
+  /** The row menu's "Let them continue on another device". */
+  const allowRejoin = async (participantId: string) => {
+    const name = live.roster.find((row) => row.participantId === participantId)?.name ?? '';
+    const result = await live.allowRejoin(participantId);
+    if (result.ok) toast.success(LIVE.rejoin.allowed(name, formatTime(result.until)));
+    else toast.error(result.error);
   };
 
   return (
@@ -94,6 +104,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
             <RosterTable
               title={JOINABLE.has(session.state) ? LIVE.roster.title : LIVE.roster.runningTitle}
               rows={live.roster}
+              onAllowRejoin={session.state === 'ended' ? undefined : (id) => void allowRejoin(id)}
             />
           </>
         ) : live.status === 'not-found' ? (

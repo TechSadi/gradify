@@ -13,8 +13,9 @@ interface AuditEntry {
     | 'session.paused'
     | 'session.resumed'
     | 'session.ended'
+    | 'participant.rejoin_allowed'
     | 'attempt.submitted';
-  targetType: 'exam' | 'session' | 'attempt';
+  targetType: 'exam' | 'session' | 'attempt' | 'participant';
   targetId: string;
   /** Ids and facts. Never join codes, student names or answers. */
   metadata?: Prisma.InputJsonObject;

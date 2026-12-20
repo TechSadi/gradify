@@ -30,6 +30,9 @@ export function formatDateTime(iso: string, now: Date): string {
   return `${day}, ${TIME.format(date)}`;
 }
 
+/** "14:07": a time today, such as when a student joined. */
+export const formatTime = (ms: number) => TIME.format(ms);
+
 /** A day to come, as short as it can be without doubt: "today", "Fri" within a week, "2 Jan". */
 export function formatUpcomingDay(iso: string, now: Date): string {
   const date = new Date(iso);
