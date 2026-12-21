@@ -46,6 +46,7 @@ describe('event names', () => {
         'participant:replaced',
         'import:progress',
         'import:done',
+        'sessions:changed',
       ].sort(),
     );
   });
@@ -134,6 +135,11 @@ describe('session payloads', () => {
       reason: SessionEndReason;
       serverNow: number;
     }>();
+  });
+
+  it('tells the teacher which session changed, and nothing else', () => {
+    expectTypeOf<ServerEventPayloads['sessions:changed']>().toEqualTypeOf<{ sessionId: string }>();
+    expect(SERVER_EVENTS.SESSIONS_CHANGED).toBe('sessions:changed');
   });
 
   it("gives attempt:watch the session's pause, so a reconnect knows the exam is paused", () => {

@@ -4,6 +4,7 @@ import {
   formatCount,
   formatDateTime,
   formatDay,
+  formatDayLabel,
   formatTime,
   formatUpcomingDay,
 } from './format';
@@ -27,6 +28,15 @@ describe('formatDateTime', () => {
     [at(2026, 12, 11, 9), 'Fri 11 Dec, 09:00'],
     [at(2027, 1, 4, 10, 30), 'Mon 4 Jan 2027, 10:30'],
   ])('writes %s as %s', (iso, expected) => expect(formatDateTime(iso, NOW)).toBe(expected));
+});
+
+describe('formatDayLabel', () => {
+  it.each([
+    [at(2026, 12, 9, 14), 'Today'],
+    [at(2026, 12, 11, 9), 'Fri 11 Dec'],
+    [at(2026, 12, 2, 9), 'Wed 2 Dec'],
+    [at(2027, 1, 4, 10, 30), 'Mon 4 Jan 2027'],
+  ])('writes %s as %s', (iso, expected) => expect(formatDayLabel(iso, NOW)).toBe(expected));
 });
 
 describe('formatUpcomingDay', () => {

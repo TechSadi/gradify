@@ -15,6 +15,8 @@ export const PARTICIPANT_COOKIE_PREFIX = 'gr_pt_';
 export const PARTICIPANT_COOKIE_GRACE_HOURS = 24;
 /** A live session has no closing time, so its participant cookie lasts this long from joining. */
 export const LIVE_PARTICIPANT_COOKIE_HOURS = 48;
+/** GET /api/sessions lists this many ended sessions, the latest first. No paging in v1. */
+export const SESSION_LIST_PAST_LIMIT = 50;
 
 // Teacher accounts
 export const MIN_PASSWORD_LENGTH = 10;
@@ -145,7 +147,7 @@ export const JOIN_ANOMALY = { maxWrongCodes: 200, windowMs: 60_000, flagMs: 15 *
 // REST, per teacher account
 /** verify-email and verify-email/resend together. */
 export const VERIFY_EMAIL_RATE_LIMIT: RateLimit = { max: 10, windowMs: 15 * 60_000 };
-/** POST /api/exams/:id/publish. */
+/** POST /api/exams/:id/publish and POST /api/sessions/:id/duplicate, one bucket. */
 export const PUBLISH_RATE_LIMIT: RateLimit = { max: 30, windowMs: 3_600_000 };
 
 // REST, per participant

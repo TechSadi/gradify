@@ -1,8 +1,9 @@
 import { type Browser, devices, expect, type Page, test } from '@playwright/test';
 import { createTeacher, signIn, WEB_URL } from './accounts';
 import { expectNoA11yViolations } from './a11y';
-import { buildExam, button, choose, publishedCard, readCode } from './exams';
+import { button, choose } from './exams';
 import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
+import { joinFromPhone, type LiveExam, publishLiveExam, spaced } from './live';
 import { resetJoinLimit } from './limits';
 
 // Step 3.1: the live classroom in its Lobby state (DESIGN-NOTES 2.2 row 15 and 4.7) and the
@@ -25,43 +26,6 @@ const COUNT_TIMEOUT = 6_000;
 /** A closed phone turns Disconnected after the 10 s grace (PRESENCE_GRACE_MS). */
 const DISCONNECT_TIMEOUT = 15_000;
 
-/** "482913" as the teacher's screen shows it: "482 913". */
-const spaced = (value: string) => `${value.slice(0, 3)} ${value.slice(3)}`;
-
-interface LiveExam {
-  teacher: Awaited<ReturnType<typeof createTeacher>>;
-  code: string;
-  livePath: string;
-}
-
-/** A teacher publishes a live exam; answers its join code and the path of its live view. */
-async function publishLiveExam(
-  browser: Browser,
-  teacherName: string,
-  title: string,
-): Promise<LiveExam> {
-  const context = await browser.newContext({ baseURL: WEB_URL });
-  const page = await context.newPage();
-  const teacher = await createTeacher(context.request, teacherName);
-  await signIn(page, teacher);
-  await buildExam(page, title, 'Which graph has no cycles?', 'Tree');
-  await page.getByRole('link', { name: 'Publish', exact: true }).click();
-  await choose(page, 'Live in class');
-  await button(page, 'Publish exam').click();
-  await expect(publishedCard(page)).toContainText('Students can join now');
-  const code = await readCode(page);
-
-  // The exam's card links to its live view; the session id is only in that link.
-  await page.goto('/exams');
-  const href = await page
-    .getByRole('link', { name: 'Open live view' })
-    .first()
-    .getAttribute('href');
-  expect(href).toMatch(/^\/sessions\/[^/]+\/live$/);
-  await context.close();
-  return { teacher, code, livePath: href ?? '' };
-}
-
 // Lookups and joins share 10 a minute per IP, and every test runs from this computer.
 test.beforeEach(() => resetJoinLimit());
 
@@ -76,18 +40,6 @@ const emptyRoster = (page: Page) =>
 const joinedCount = (page: Page) =>
   page.locator('p[aria-live]').filter({ hasText: /students? joined/ });
 const waitingCount = (page: Page) => page.getByText(/^\d+ students? waiting$/);
-
-/** A student on their own phone joins with the /j/ link and lands in the waiting room. */
-async function joinFromPhone(browser: Browser, code: string, name: string): Promise<Page> {
-  const context = await browser.newContext({ ...devices['iPhone 14'], baseURL: WEB_URL });
-  const page = await context.newPage();
-  await page.goto(`/j/${code}`);
-  await page.getByRole('textbox', { name: 'Your full name' }).fill(name);
-  await button(page, 'Join exam').click();
-  await expect(page).toHaveURL(new RegExp(`/exam/${code}/lobby$`));
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(`You’re in, ${name}`);
-  return page;
-}
 
 test.describe('the lobby', () => {
   let exam: LiveExam;

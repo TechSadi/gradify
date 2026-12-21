@@ -9,7 +9,9 @@ import {
   createExamSession,
   createParticipant,
   createQuestion,
+  createSession,
   createTeacher,
+  createVersion,
 } from '../support/factories';
 import {
   closeSockets,
@@ -23,7 +25,7 @@ import {
  * The authorization matrix (docs/SECURITY.md, Authorization): every route as each identity.
  * Widen COVERED as other teacher routes are built.
  */
-const COVERED = ['/api/exams', '/api/dashboard'];
+const COVERED = ['/api/exams', '/api/dashboard', '/api/sessions'];
 
 interface Route {
   method: 'get' | 'post' | 'patch' | 'delete';
@@ -38,6 +40,8 @@ const QUESTION = { type: 'true_false', stem: 'Changed', correct: null, points: 1
 
 const ROUTES: Route[] = [
   { method: 'get', path: '/api/dashboard/stats' },
+  { method: 'get', path: '/api/sessions' },
+  { method: 'post', path: '/api/sessions/:id/duplicate' },
   { method: 'get', path: '/api/exams' },
   { method: 'post', path: '/api/exams', body: () => ({ title: 'Mine', timeLimitSec: 900 }) },
   { method: 'get', path: '/api/exams/:id' },
@@ -175,21 +179,36 @@ describe('authorization matrix', () => {
     await db.close();
   });
 
-  /** A teacher with one exam of one question, ready to publish. */
+  /**
+   * A teacher with one exam of one question, ready to publish, and an ended live session of it
+   * (the id that session routes use).
+   */
   const createOwner = async (emailVerifiedAt: Date | null = new Date()) => {
     const teacher = await createTeacher(db.prisma, { emailVerifiedAt });
     const exam = await createExam(db.prisma, teacher.id);
     const question = await createQuestion(db.prisma, exam.id, { correct: { value: true } });
+    const version = await createVersion(db.prisma, exam);
+    await db.prisma.exam.update({ where: { id: exam.id }, data: { currentVersionId: version.id } });
+    const session = await createSession(db.prisma, version, {
+      state: 'ended',
+      endedAt: new Date(),
+    });
     return {
       teacherId: teacher.id,
       examId: exam.id,
       questionId: question.id,
+      sessionId: session.id,
       token: tokens.signAccess(teacher),
     };
   };
 
-  const call = (route: Route, ids: { examId: string; questionId: string }, token?: string) => {
-    const path = route.path.replace(':questionId', ids.questionId).replace(':id', ids.examId);
+  const call = (
+    route: Route,
+    ids: { examId: string; questionId: string; sessionId: string },
+    token?: string,
+  ) => {
+    const id = route.path.startsWith('/api/sessions/') ? ids.sessionId : ids.examId;
+    const path = route.path.replace(':questionId', ids.questionId).replace(':id', id);
     const req = t.http()[route.method](path);
     if (token !== undefined) void req.set('Authorization', `Bearer ${token}`);
     return route.body ? req.send(route.body(ids.questionId)) : req;
@@ -221,7 +240,10 @@ describe('authorization matrix', () => {
       owner,
       owner.token,
     ).expect(201);
-    const [session] = await db.prisma.examSession.findMany({ where: { examId: owner.examId } });
+    // Not the fixture's ended session: the one just published.
+    const [session] = await db.prisma.examSession.findMany({
+      where: { examId: owner.examId, state: { not: 'ended' } },
+    });
     const code = session?.joinCode ?? '';
 
     await t.http().post('/api/student/lookup').send({ code }).expect(200);
@@ -238,7 +260,7 @@ describe('authorization matrix', () => {
     await call(publish, owner, owner.token).expect(201);
     await call(publish, owner, owner.token).expect(201);
     const [a, b] = await db.prisma.examSession.findMany({
-      where: { examId: owner.examId },
+      where: { examId: owner.examId, state: { not: 'ended' } },
       orderBy: { createdAt: 'asc' },
     });
     const student = t.http();
@@ -286,7 +308,7 @@ describe('authorization matrix', () => {
     expect(await examsOf(owner)).toEqual(before);
   });
 
-  it.each(having(':id'))('%s hides another teacher’s exam', async (_name, route) => {
+  it.each(having(':id'))('%s hides another teacher’s exam or session', async (_name, route) => {
     const a = await createOwner();
     const b = await createOwner();
     const before = await examsOf(b);
@@ -304,9 +326,7 @@ describe('authorization matrix', () => {
       const b = await createOwner();
       const before = [await examsOf(a), await examsOf(b)];
 
-      const res = await call(route, { examId: a.examId, questionId: b.questionId }, a.token).expect(
-        404,
-      );
+      const res = await call(route, { ...a, questionId: b.questionId }, a.token).expect(404);
 
       expect(res.body.error.code).toBe('NOT_FOUND');
       expect([await examsOf(a), await examsOf(b)]).toEqual(before);

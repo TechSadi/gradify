@@ -49,6 +49,8 @@ export const SERVER_EVENTS = {
   PARTICIPANT_REPLACED: 'participant:replaced',
   IMPORT_PROGRESS: 'import:progress',
   IMPORT_DONE: 'import:done',
+  /** To `teacher:<userId>`: one of their sessions was created, started, paused, resumed or ended. */
+  SESSIONS_CHANGED: 'sessions:changed',
 } as const;
 export type ServerEventName = (typeof SERVER_EVENTS)[keyof typeof SERVER_EVENTS];
 
@@ -158,6 +160,8 @@ export interface ServerEventPayloads {
     needsAttention?: number;
     error?: string;
   };
+  /** Only the id: the teacher's pages refetch what they show (GET /api/sessions, the dashboard). */
+  'sessions:changed': { sessionId: string };
 }
 
 export type ServerToClientEvents = {

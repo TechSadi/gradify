@@ -1,6 +1,6 @@
 import type { ServerEventName, ServerEventPayloads } from '@gradify/shared';
 import { Global, Injectable, Module } from '@nestjs/common';
-import { participantRoom, sessionStudentsRoom, sessionTeachersRoom } from './rooms';
+import { participantRoom, sessionStudentsRoom, sessionTeachersRoom, teacherRoom } from './rooms';
 import type { AppServer } from './types';
 
 export interface RoomEmitter {
@@ -25,6 +25,11 @@ export class SocketHub {
 
   detach(): void {
     this.io = null;
+  }
+
+  /** Every socket of one teacher (the room joined on connect, socketAuth.ts): all their pages. */
+  toTeacher(userId: string): RoomEmitter {
+    return this.to(teacherRoom(userId));
   }
 
   /** Every socket of one student (the room joined on connect, socketAuth.ts). */

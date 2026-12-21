@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { KeyedLock } from '../lib/keyedLock';
 import type { PrismaService } from '../prisma/prisma.service';
 import { DeadlineScheduler, type Finalizer, type LiveEnder } from './deadlineScheduler';
+import type { SocketHub } from './socketHub';
 
 const SWEEP_MS = 1_000;
 
@@ -144,6 +145,53 @@ describe('DeadlineScheduler', () => {
       const [sql, ...values] = executeRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
       expect(sql.join('?')).toMatch(/window_closed/);
       expect(values).toContain('s');
+    });
+
+    describe('telling the owner', () => {
+      let emit: jest.Mock;
+      let toTeacher: jest.Mock;
+      let findUnique: jest.Mock;
+      let told: DeadlineScheduler;
+
+      beforeEach(() => {
+        emit = jest.fn();
+        toTeacher = jest.fn(() => ({ emit }));
+        findUnique = jest.fn().mockResolvedValue({ ownerId: 't' });
+        const prisma = {
+          $queryRaw: queryRaw,
+          $executeRaw: executeRaw,
+          examSession: { findUnique },
+        } as unknown as PrismaService;
+        const hub = { toTeacher } as unknown as SocketHub;
+        told = new DeadlineScheduler(prisma, new KeyedLock(), { sweepIntervalMs: SWEEP_MS }, hub);
+      });
+      afterEach(() => told.stop());
+
+      it("sends sessions:changed to the owner's teacher room once the window is closed", async () => {
+        told.armWindowClose('s', Date.now() + 1_000);
+
+        await jest.advanceTimersByTimeAsync(1_000);
+
+        expect(findUnique).toHaveBeenCalledWith({ where: { id: 's' }, select: { ownerId: true } });
+        expect(toTeacher).toHaveBeenCalledWith('t');
+        expect(emit).toHaveBeenCalledWith('sessions:changed', { sessionId: 's' });
+      });
+
+      it('sends nothing when the window was already ended', async () => {
+        executeRaw.mockResolvedValue(0);
+
+        expect(await told.closeWindow('s')).toBe(false);
+
+        expect(emit).not.toHaveBeenCalled();
+      });
+
+      it('still reports the close when the owner lookup fails', async () => {
+        findUnique.mockRejectedValue(new Error('down'));
+
+        expect(await told.closeWindow('s')).toBe(true);
+
+        expect(emit).not.toHaveBeenCalled();
+      });
     });
   });
 

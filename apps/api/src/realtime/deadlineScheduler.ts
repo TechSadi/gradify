@@ -17,6 +17,7 @@ import {
 import { KeyedLock } from '../lib/keyedLock';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { SocketHub } from './socketHub';
 
 /** Options, a provider so tests can sweep more often. */
 export const SCHEDULER_OPTIONS = Symbol('SCHEDULER_OPTIONS');
@@ -97,6 +98,8 @@ export class DeadlineScheduler
     private readonly prisma: PrismaService,
     private readonly lock: KeyedLock,
     @Optional() @Inject(SCHEDULER_OPTIONS) options: SchedulerOptions = {},
+    // Global and without dependencies, so no cycle. Missing in unit tests that don't need it.
+    @Optional() private readonly hub?: SocketHub,
   ) {
     this.sweepIntervalMs = options.sweepIntervalMs ?? SWEEP_INTERVAL_MS;
     this.now = options.now ?? (() => Date.now());
@@ -214,15 +217,31 @@ export class DeadlineScheduler
    * Ends a scheduled session whose window has closed. Under the session's lock, and only from a
    * state that can end, so a teacher command at the same moment wins or loses cleanly.
    */
-  closeWindow(sessionId: string): Promise<boolean> {
-    return this.lock.run(`session:${sessionId}`, async () => {
-      const ended = await this.prisma.$executeRaw`
+  async closeWindow(sessionId: string): Promise<boolean> {
+    const ended = await this.lock.run(`session:${sessionId}`, async () => {
+      const changed = await this.prisma.$executeRaw`
         UPDATE exam_sessions
         SET state = 'ended', ended_reason = 'window_closed', ended_at = closes_at
         WHERE id = ${sessionId}::uuid AND mode = 'scheduled'
           AND state IN ('scheduled', 'open') AND closes_at <= ${new Date(this.now())}`;
-      return ended > 0;
+      return changed > 0;
     });
+    if (ended) await this.tellOwner(sessionId);
+    return ended;
+  }
+
+  /** sessions:changed to the owner's pages. The close stands even when this fails. */
+  private async tellOwner(sessionId: string): Promise<void> {
+    if (!this.hub) return;
+    try {
+      const session = await this.prisma.examSession.findUnique({
+        where: { id: sessionId },
+        select: { ownerId: true },
+      });
+      if (session) this.hub.toTeacher(session.ownerId).emit('sessions:changed', { sessionId });
+    } catch (error) {
+      this.logger.error({ err: error, sessionId }, 'Telling the owner about the close failed');
+    }
   }
 
   private async recover(): Promise<void> {

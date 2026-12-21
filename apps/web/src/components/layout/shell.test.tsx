@@ -74,7 +74,9 @@ describe('Sidebar', () => {
 
   it('signs out from the account menu', async () => {
     render(sidebar);
-    await signOutFrom(screen.getByRole('button', { name: 'Account menu, Ms B. Test' }));
+    const account = screen.getByRole('button', { name: 'Account menu, Ms B. Test' });
+    expect(account.hasAttribute('aria-label')).toBe(false);
+    await signOutFrom(account);
   });
 });
 
@@ -100,7 +102,10 @@ describe('TopBar', () => {
     const { container } = render(<TopBar teacher={teacher} onSignOut={onSignOut} />);
     expect(screen.getByRole('link', { name: 'Test Name' }).getAttribute('href')).toBe('/dashboard');
     expect(screen.getByRole('button', { name: /^Switch to/ })).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Account menu, Ms B. Test' }).textContent).toBe('BT');
+    const account = screen.getByRole('button', { name: 'Account menu, Ms B. Test' });
+    // Named by its content, not an aria-label the visible initials don't match (WCAG 2.5.3).
+    expect(account.hasAttribute('aria-label')).toBe(false);
+    expect(within(account).getByText('BT')).toBeDefined();
     await expectAccessible(container);
   });
 

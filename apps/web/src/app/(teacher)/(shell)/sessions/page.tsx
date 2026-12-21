@@ -1,18 +1,14 @@
 import type { Metadata } from 'next';
-import { NotBuiltYet } from '@/components/common/NotBuiltYet';
-import { PageContainer } from '@/components/layout/PageContainer';
-import { PageHeader } from '@/components/layout/PageHeader';
-import { Card } from '@/components/ui/card';
+import { Suspense } from 'react';
+import { SessionsScreen } from '@/features/sessions/SessionsScreen';
 
 export const metadata: Metadata = { title: 'Sessions' };
 
 export default function SessionsPage() {
+  // useSearchParams needs a Suspense boundary.
   return (
-    <PageContainer>
-      <PageHeader title="Live and scheduled sessions" eyebrow="Sessions" />
-      <Card>
-        <NotBuiltYet />
-      </Card>
-    </PageContainer>
+    <Suspense>
+      <SessionsScreen />
+    </Suspense>
   );
 }

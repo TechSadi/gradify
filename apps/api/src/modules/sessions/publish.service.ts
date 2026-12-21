@@ -10,21 +10,19 @@ import {
   type ValidationErrorDetail,
 } from '@gradify/shared';
 import { Inject, Injectable } from '@nestjs/common';
-import { toString as toQrCode } from 'qrcode';
 import { AppError } from '../../common/errors/appError';
 import { refuseIfOver } from '../../common/guards/rateLimit.guard';
 import { ENV, type Env } from '../../config/env';
 import type { Prisma } from '../../generated/prisma/client';
-import { createJoinCode } from '../../lib/ids';
 import { RATE_LIMIT_STORE, type RateLimitStore, rateLimitKey } from '../../lib/redis';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
 import { DeadlineScheduler } from '../../realtime/deadlineScheduler';
+import { SocketHub } from '../../realtime/socketHub';
 import { AuditService } from '../audit/audit.service';
 import { createVersionData } from '../exams/examVersion';
 import { QUESTION_SELECT, toQuestionDTO } from '../questions/questions.serializer';
-import { SESSION_SELECT, type SessionRow, toSessionDTO } from './sessions.serializer';
-
-const JOIN_CODE_TRIES = 10;
+import { createSessionRow, toPublishResult } from './sessionFactory';
+import type { SessionRow } from './sessions.serializer';
 
 const DRAFT_SELECT = {
   id: true,
@@ -47,6 +45,7 @@ export class PublishService {
     @Inject(RATE_LIMIT_STORE) private readonly store: RateLimitStore,
     @Inject(ENV) private readonly env: Pick<Env, 'APP_URL'>,
     private readonly scheduler: DeadlineScheduler,
+    private readonly hub: SocketHub,
   ) {}
 
   async publish(ownerId: string, examId: string, input: PublishExamInput): Promise<PublishResult> {
@@ -77,12 +76,8 @@ export class PublishService {
     if (session.mode === 'scheduled' && session.closesAt) {
       this.scheduler.armWindowClose(session.id, session.closesAt.getTime());
     }
-    const joinUrl = new URL(`/j/${session.joinCode}`, this.env.APP_URL).href;
-    return {
-      session: toSessionDTO(session, now.getTime()),
-      joinUrl,
-      qrSvg: await toQrCode(joinUrl, { type: 'svg', color: { dark: '#253041', light: '#ffffff' } }),
-    };
+    this.hub.toTeacher(ownerId).emit('sessions:changed', { sessionId: session.id });
+    return toPublishResult(session, now.getTime(), this.env.APP_URL);
   }
 
   /**
@@ -127,42 +122,30 @@ export class PublishService {
     return id;
   }
 
-  private async createSession(
+  private createSession(
     tx: Tx,
     ownerId: string,
     examId: string,
     versionId: string,
     input: PublishExamInput,
   ): Promise<SessionRow> {
-    const start =
-      input.mode === 'live'
-        ? ({ state: 'lobby' } as const)
-        : ({
-            state: 'scheduled',
-            opensAt: new Date(input.opensAt),
-            closesAt: new Date(input.closesAt),
-          } as const);
-
-    for (let tries = 0; tries < JOIN_CODE_TRIES; tries++) {
-      const [created] = await tx.examSession.createManyAndReturn({
-        data: {
-          examId,
-          versionId,
-          ownerId,
-          mode: input.mode,
-          ...start,
-          joinCode: createJoinCode(),
-          timeLimitSec: input.timeLimitSec,
-          settings: { ...toSessionSettings(input.settings) },
-          maxStudents: MAX_STUDENTS_PER_SESSION,
-        },
-        // Creates nothing when the code is taken. An error would end the transaction.
-        skipDuplicates: true,
-        select: SESSION_SELECT,
-      });
-      if (created) return created;
-    }
-    throw new Error(`No free join code after ${JOIN_CODE_TRIES} tries`);
+    return createSessionRow(tx, {
+      ownerId,
+      examId,
+      versionId,
+      mode: input.mode,
+      start:
+        input.mode === 'live'
+          ? { state: 'lobby' }
+          : {
+              state: 'scheduled',
+              opensAt: new Date(input.opensAt),
+              closesAt: new Date(input.closesAt),
+            },
+      timeLimitSec: input.timeLimitSec,
+      settings: { ...toSessionSettings(input.settings) },
+      maxStudents: MAX_STUDENTS_PER_SESSION,
+    });
   }
 
   private async recordPublish(tx: Tx, ownerId: string, session: SessionRow): Promise<void> {

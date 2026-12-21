@@ -102,7 +102,7 @@ export class SessionCommandsService implements OnModuleInit {
 
       this.attempts.attemptsCreated(target, created, endsAt);
       this.armEnd(sessionId, endsAt, target.settings.graceSec);
-      this.broadcast(sessionId, 'session:started', { sessionId, endsAt, serverNow: now });
+      this.broadcast(userId, sessionId, 'session:started', { sessionId, endsAt, serverNow: now });
       return { endsAt, serverNow: now };
     });
   }
@@ -125,7 +125,11 @@ export class SessionCommandsService implements OnModuleInit {
           targetId: sessionId,
         });
       });
-      this.broadcast(sessionId, 'session:paused', { sessionId, pausedAt: now, serverNow: now });
+      this.broadcast(userId, sessionId, 'session:paused', {
+        sessionId,
+        pausedAt: now,
+        serverNow: now,
+      });
       return {};
     });
   }
@@ -189,7 +193,7 @@ export class SessionCommandsService implements OnModuleInit {
         this.scheduler.armAttempt(id, deadline_at.getTime() + graceMs);
       }
       this.scheduler.armSessionEnd(sessionId, clock.endsAt + graceMs);
-      this.broadcast(sessionId, 'session:resumed', {
+      this.broadcast(userId, sessionId, 'session:resumed', {
         sessionId,
         endsAt: clock.endsAt,
         serverNow: now,
@@ -204,7 +208,9 @@ export class SessionCommandsService implements OnModuleInit {
    * submitted exactly once even when they submit at the same moment.
    */
   end(userId: string, sessionId: string): Promise<ClientEventAckData['session:end']> {
-    return this.locked(userId, sessionId, () => this.endLocked(sessionId, 'teacher', userId));
+    return this.locked(userId, sessionId, () =>
+      this.endLocked(sessionId, 'teacher', userId, userId),
+    );
   }
 
   /**
@@ -216,7 +222,14 @@ export class SessionCommandsService implements OnModuleInit {
     return this.lock.run(`session:${sessionId}`, async () => {
       const session = await this.prisma.examSession.findUnique({
         where: { id: sessionId },
-        select: { mode: true, state: true, endsAt: true, pausedAt: true, settings: true },
+        select: {
+          ownerId: true,
+          mode: true,
+          state: true,
+          endsAt: true,
+          pausedAt: true,
+          settings: true,
+        },
       });
       if (!session || session.mode !== 'live' || session.state !== 'running') return;
       if (session.pausedAt || !session.endsAt) return;
@@ -225,7 +238,7 @@ export class SessionCommandsService implements OnModuleInit {
         this.scheduler.armSessionEnd(sessionId, dueAt);
         return;
       }
-      await this.endLocked(sessionId, 'time', null);
+      await this.endLocked(sessionId, 'time', null, session.ownerId);
     });
   }
 
@@ -270,6 +283,7 @@ export class SessionCommandsService implements OnModuleInit {
     sessionId: string,
     reason: EndReason,
     userId: string | null,
+    ownerId: string,
   ): Promise<ClientEventAckData['session:end']> {
     const session = await this.prisma.examSession.findUniqueOrThrow({
       where: { id: sessionId },
@@ -301,7 +315,7 @@ export class SessionCommandsService implements OnModuleInit {
     submitted += await this.submitOpen(sessionId, reason);
 
     this.scheduler.sessionEnded(sessionId);
-    this.broadcast(sessionId, 'session:ended', { sessionId, reason, serverNow: now });
+    this.broadcast(ownerId, sessionId, 'session:ended', { sessionId, reason, serverNow: now });
     return { submitted };
   }
 
@@ -334,13 +348,18 @@ export class SessionCommandsService implements OnModuleInit {
     this.scheduler.armSessionEnd(sessionId, endsAt + graceSec * 1_000);
   }
 
-  /** To the session's students and its watching teacher. */
+  /**
+   * To the session's students and its watching teacher; and sessions:changed to every page of
+   * the owner (the sessions list and the dashboard).
+   */
   private broadcast<E extends SessionEvent>(
+    ownerId: string,
     sessionId: string,
     event: E,
     payload: ServerEventPayloads[E],
   ): void {
     this.hub.toSessionStudents(sessionId).emit(event, payload);
     this.hub.toSessionTeachers(sessionId).emit(event, payload);
+    this.hub.toTeacher(ownerId).emit('sessions:changed', { sessionId });
   }
 }

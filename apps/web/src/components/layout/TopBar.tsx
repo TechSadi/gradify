@@ -22,11 +22,9 @@ export function TopBar({ teacher, onSignOut }: TopBarProps) {
       <div className="flex items-center gap-2">
         <ThemeToggle variant="onNavy" />
         <AccountMenu teacher={teacher} onSignOut={onSignOut}>
-          <button
-            type="button"
-            aria-label={`Account menu, ${teacher.name}`}
-            className="flex size-11 items-center justify-center rounded-full"
-          >
+          <button type="button" className="flex size-11 items-center justify-center rounded-full">
+            {/* Named by its content: an aria-label must hold the visible initials (WCAG 2.5.3). */}
+            <span className="sr-only">Account menu, {teacher.name}</span>
             <Avatar {...teacher} isDecorative className="size-[34px]" />
           </button>
         </AccountMenu>

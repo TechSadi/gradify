@@ -13,7 +13,7 @@ export const MCQ = 'Which structure is first in, first out?';
 export const BLANK = 'Binary search runs in O(_____) time.';
 
 /** "2026-12-19T09:05" in this computer's time zone, which the browser shares. */
-function localDateTime(date: Date): string {
+export function localDateTime(date: Date): string {
   const two = (value: number) => String(value).padStart(2, '0');
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(
     date.getHours(),
