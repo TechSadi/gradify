@@ -1,4 +1,4 @@
-import { devices, expect, type Page, test } from '@playwright/test';
+import { devices, expect, type Page } from '@playwright/test';
 import { uniqueEmail, WEB_URL } from './accounts';
 import { expectNoA11yViolations } from './a11y';
 import { button } from './exams';
@@ -16,6 +16,7 @@ import {
   MCQ,
   TRUE_FALSE,
 } from './student';
+import { test } from './test';
 
 // Step 2.10: Phase 2 end to end (docs/ARCHITECTURE.md, Testing - End-to-end). A teacher signs
 // up and publishes a scheduled exam; a student on a 390 px phone takes it, loses the network,

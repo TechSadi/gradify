@@ -1,9 +1,10 @@
-import { expect, type Locator, test } from '@playwright/test';
+import { expect, type Locator } from '@playwright/test';
 import { signIn } from './accounts';
 import { button } from './exams';
 import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
 import { resetJoinLimit } from './limits';
 import { publishLiveExam } from './live';
+import { test } from './test';
 
 // Every screen built so far, at every width in CLAUDE.md's UI rules.
 const PUBLIC_ROUTES = [

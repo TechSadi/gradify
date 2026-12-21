@@ -1,6 +1,7 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { createTeacher, signIn } from './accounts';
 import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
+import { test } from './test';
 
 // Step 2.3: My exams, Create a new exam and the dashboard's exams. Runs on both projects.
 

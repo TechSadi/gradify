@@ -1,4 +1,4 @@
-import { type Browser, devices, expect, type Locator, type Page, test } from '@playwright/test';
+import { type Browser, devices, expect, type Locator, type Page } from '@playwright/test';
 import { expectNoA11yViolations } from './a11y';
 import { createTeacher, signIn, WEB_URL } from './accounts';
 import { button, choose } from './exams';
@@ -6,6 +6,7 @@ import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
 import { resetJoinLimit } from './limits';
 import { spaced } from './live';
 import { buildAndPublishScheduledExam, EXAM, type ExamWindow, join } from './student';
+import { test } from './test';
 
 // Step 3.5: a scheduled exam opens and closes on its own at the set times, and the teacher can
 // end it early (docs/ARCHITECTURE.md, Scheduled exams and The clock). Every open page follows

@@ -1,7 +1,8 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { createTeacher, signIn } from './accounts';
 import { buildExam, button, choose, publishedCard, readCode } from './exams';
 import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
+import { test } from './test';
 
 // Step 2.5: preview and publish. Runs on both projects.
 

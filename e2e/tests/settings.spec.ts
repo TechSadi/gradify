@@ -1,7 +1,8 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { accountButton, createTeacher, FROM_WEB, signIn } from './accounts';
 import { resetSignInLimit } from './limits';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
+import { test } from './test';
 
 // Step 1.7: the dashboard and Settings > Profile and sign-in.
 

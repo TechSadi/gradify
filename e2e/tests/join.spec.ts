@@ -1,8 +1,9 @@
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { type APIRequestContext, expect, type Page } from '@playwright/test';
 import { createTeacher, FROM_WEB, signIn, WEB_URL } from './accounts';
 import { buildExam, button, choose, publishedCard, readCode } from './exams';
 import { expectNoSidewaysScroll } from './helpers';
 import { resetJoinLimit } from './limits';
+import { test } from './test';
 
 // Step 2.6: student join, no accounts. Runs on both projects; the student pages are built
 // for the 390 px phone first. Copy from apps/web/src/features/join/messages.ts.

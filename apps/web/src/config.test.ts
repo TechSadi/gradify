@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { parseApiOrigin, parseConfig, parseProxySecret } from './config';
 
 const valid = {
@@ -101,5 +102,18 @@ describe('parseApiOrigin', () => {
     expect(() => parseApiOrigin({ NODE_ENV: 'production', API_ORIGIN: 'http://api.test' })).toThrow(
       /API_ORIGIN: must start with https:\/\//,
     );
+  });
+});
+
+describe('zod in the browser', () => {
+  it('never compiles code, which the production CSP blocks', () => {
+    const compile = vi.fn();
+    vi.stubGlobal('Function', compile);
+    try {
+      expect(z.object({ name: z.string() }).parse({ name: 'Awa' })).toEqual({ name: 'Awa' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(compile).not.toHaveBeenCalled();
   });
 });

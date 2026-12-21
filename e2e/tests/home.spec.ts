@@ -1,5 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
+import { test } from './test';
 
 test.describe('exam code field', () => {
   test.beforeEach(async ({ page }) => {

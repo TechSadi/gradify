@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { createTeacher, signIn } from './accounts';
 import { expectNoA11yViolations } from './a11y';
 import { button, choose, publishedCard, readCode } from './exams';
@@ -6,6 +6,7 @@ import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
 import { joinFromPhone, publishLiveExam, spaced } from './live';
 import { resetJoinLimit } from './limits';
 import { buildAndPublishScheduledExam, EXAM as SCHEDULED_EXAM, localDateTime } from './student';
+import { test } from './test';
 
 // Step 3.4: /sessions with its Live now / Upcoming / Past tabs, the LIVE NOW banners, the
 // sessions table and Run again (DESIGN-NOTES 2.2 row 14), and the dashboard's LIVE NOW banner

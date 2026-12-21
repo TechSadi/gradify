@@ -1,11 +1,4 @@
-import {
-  type APIRequestContext,
-  type Browser,
-  devices,
-  expect,
-  type Page,
-  test,
-} from '@playwright/test';
+import { type APIRequestContext, type Browser, devices, expect, type Page } from '@playwright/test';
 import { signIn, WEB_URL } from './accounts';
 import { expectNoA11yViolations } from './a11y';
 import { button, choose } from './exams';
@@ -22,6 +15,7 @@ import {
   publishScheduledExam,
   TRUE_FALSE,
 } from './student';
+import { test } from './test';
 
 // Step 3.7: never lose an answer (docs/ARCHITECTURE.md, Autosave - Offline queue and Submit). A
 // student on a 390 px phone loses the network during the exam. What the server has is read from

@@ -1,6 +1,11 @@
 // zod/mini keeps the student pages small; it runs in the browser too.
 import * as z from 'zod/mini';
 
+// zod tests whether it may compile code with `new Function` as soon as an object schema is made.
+// The production CSP blocks that and reports it as a violation, so it must not try. Set here
+// because instrumentation-client.ts loads this file before any page's schemas.
+z.config({ jitless: true });
+
 // The only file that reads process.env (enforced by ESLint).
 
 /** Shown publicly: the Contact link in the footer. */

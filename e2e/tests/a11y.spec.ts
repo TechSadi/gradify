@@ -1,9 +1,10 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { expectNoA11yViolations } from './a11y';
 import { button } from './exams';
 import { expectNoSidewaysScroll } from './helpers';
 import { resetJoinLimit } from './limits';
 import { EXAM, publishScheduledExam } from './student';
+import { test } from './test';
 
 // Step 2.10: axe on every student page, WCAG 2.2 A and AA (CLAUDE.md, UI rules). Runs on both
 // projects, so the 390 px phone layout is checked too, along with its sideways scroll.

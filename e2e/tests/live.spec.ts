@@ -1,10 +1,11 @@
-import { type Browser, devices, expect, type Page, test } from '@playwright/test';
+import { type Browser, devices, expect, type Page } from '@playwright/test';
 import { createTeacher, signIn, WEB_URL } from './accounts';
 import { expectNoA11yViolations } from './a11y';
 import { button, choose } from './exams';
 import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
 import { joinFromPhone, type LiveExam, publishLiveExam, spaced } from './live';
 import { resetJoinLimit } from './limits';
+import { test } from './test';
 
 // Step 3.1: the live classroom in its Lobby state (DESIGN-NOTES 2.2 row 15 and 4.7) and the
 // student waiting room (docs/SOCKET-EVENTS.md, live:watch, roster:update and lobby:count).

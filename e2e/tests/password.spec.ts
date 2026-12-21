@@ -1,8 +1,9 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { accountButton, FROM_WEB, uniqueEmail } from './accounts';
 import { resetSignInLimit, resetSignUpLimit } from './limits';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 import { resetLink, verificationCode } from './mailpit';
+import { test } from './test';
 
 // Step 1.5: forgot password → email → set a new password → every other session ends.
 

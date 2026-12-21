@@ -1,9 +1,10 @@
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { type APIRequestContext, expect, type Page } from '@playwright/test';
 import { createTeacher, FROM_WEB, signIn } from './accounts';
 import { button, choose } from './exams';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 import { resetJoinLimit, resetSignInLimit } from './limits';
 import { joinFromPhone } from './live';
+import { test } from './test';
 
 // Step 3.6: each student gets their own question and option order, a refresh keeps it, and the
 // same answers get the same score (docs/ARCHITECTURE.md, Randomization). Two real phones in one

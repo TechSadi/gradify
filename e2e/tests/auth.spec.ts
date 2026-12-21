@@ -1,8 +1,9 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { accountButton, E2E_TEACHER, FROM_WEB, uniqueEmail } from './accounts';
 import { resetSignInLimit, resetSignUpLimit } from './limits';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 import { verificationCode } from './mailpit';
+import { test } from './test';
 
 // Steps 1.3, 1.4 and 1.6: sign up, verify the email, sign in (also with Google), stay signed
 // in, sign out.
