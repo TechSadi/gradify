@@ -188,14 +188,17 @@ export function examSnapshot(overrides: Partial<ExamSnapshot> = {}): ExamSnapsho
   });
 }
 
-/** A teacher's published exam (examSnapshot) with one session: scheduled and open by default. */
+/**
+ * A teacher's published exam (examSnapshot unless given) with one session: scheduled and open
+ * by default.
+ */
 export async function createExamSession(
   db: Tx,
   data: Partial<Prisma.ExamSessionUncheckedCreateInput> = {},
+  snapshot: ExamSnapshot = examSnapshot(),
 ) {
   const teacher = await createTeacher(db, { emailVerifiedAt: new Date() });
   const exam = await createExam(db, teacher.id);
-  const snapshot = examSnapshot();
   const version = await createVersion(db, exam, {
     snapshot,
     totalPoints: snapshot.questions.reduce((total, { points }) => total + points, 0),

@@ -361,7 +361,9 @@ scheduled:  scheduled ──(now ≥ opensAt)──▶ open ──(now ≥ close
 
 ### Randomization
 
-`buildAttemptOrder(version, settings, seed)` (pure, `packages/shared/src/exam/shuffle.ts`): Fisher–Yates with a seeded PRNG (`seed = attemptId`), so the order is reproducible in tests. Question order shuffles when `shuffleQuestions`; option order shuffles per MCQ when `shuffleOptions`. Stored on the attempt (`questionOrder`, `optionOrders`) at creation, never recomputed.
+`buildAttemptOrder(version, settings, seed)` (pure, `packages/shared/src/exam/shuffle.ts`): Fisher–Yates with a seeded PRNG (`seed = attemptId`), so the order is reproducible in tests. Question order shuffles when `shuffleQuestions`; option order shuffles per MCQ when `shuffleOptions`. Stored on the attempt (`questionOrder`, `optionOrders`) at creation, never recomputed: a refresh, another device or a later change to the session's settings shows the same order.
+
+Every attempt is created by `AttemptsService.createAttempts` (scheduled start, live Start, late join), so all three shuffle the same way. Answers are saved and graded by question id and option id, never by position, so shuffling can't change a score; the A, B, C letters are display only.
 
 ### What the student receives
 
@@ -672,7 +674,7 @@ Web (`apps/web`, Vercel): `API_ORIGIN` (server-only, used by `rewrites()`), `PRO
 | Unit (shared + api) | Grading and normalization, shuffle reproducibility, `validateExam`, `effectiveState`, deadline maths incl. pause/resume, limits, serializers (no answer-key fields), name normalization | Vitest (shared), Jest (NestJS) |
 | Integration (api) | Every REST route against real Postgres (Testcontainers) with ownership checks (teacher A can't touch teacher B's anything, student X can't read student Y), publish → join → save → submit → results, idempotent submit races (20 parallel submits → one result), grading against the frozen version, stale `clientSeq`, saves after deadline, pause/resume deadlines, auto-submit with no browser (deadline timer), boot recovery auto-submit, a restart that loses nothing (`restart.int-spec.ts`), the scheduled window close, the sweeper stopping when nothing is open | Jest + Testcontainers + supertest + socket.io-client. One Postgres per run; each test file gets its own migrated database (`createTestDatabase()`) |
 | Import accuracy | 50+ real papers (start with the lecturers' own) with expected drafts; accuracy tracked per run | pytest golden files |
-| End-to-end | Teacher sign-up → build → publish; student join on a 390 px viewport → answer → refresh mid-exam → go offline and back → auto-submit at zero (`student-flow.spec.ts`, WebKit 390 px, a real 2-minute limit); live start/pause/end; import review (live and import specs arrive with their phases). CI retries a failed test once | Playwright (Chromium + WebKit mobile) |
+| End-to-end | Teacher sign-up → build → publish; student join on a 390 px viewport → answer → refresh mid-exam → go offline and back → auto-submit at zero (`student-flow.spec.ts`, WebKit 390 px, a real 2-minute limit); two phones with different question and option orders, the same after a refresh, and equal scores for equal answers (`shuffle.spec.ts`, WebKit 390 px); live start/pause/end; import review (live and import specs arrive with their phases). CI retries a failed test once | Playwright (Chromium + WebKit mobile) |
 | Load | 150 students joining one live session within 60 s, autosave bursts every 2 s, all submitting at once; must hold p95 ack < 1 s inside 512 MB | k6 (websocket + http) against a staging Render service |
 | Security | Authorization matrix per endpoint, Semgrep, `pnpm audit`, OWASP ZAP baseline on staging | See SECURITY.md |
 | Accessibility | axe-core on student pages and main teacher pages, keyboard-only exam run | @axe-core/playwright |
