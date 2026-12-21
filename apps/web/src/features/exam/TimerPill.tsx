@@ -7,7 +7,7 @@ import { playOneMinute } from '@/lib/sound';
 import { cn } from '@/lib/utils';
 import { formatClock } from './clock';
 import { STUDENT_EXAM } from './messages';
-import { type ServerClock, serverClock, useTimeLeft } from './useServerClock';
+import { type ServerClock, secondsLeft, serverClock, useTimeLeft } from './useServerClock';
 
 const WARNING_SEC = ONE_MINUTE_WARNING_MS / 1_000;
 
@@ -62,18 +62,30 @@ export function StaticTimerPill({ seconds }: { seconds: number }) {
 interface TimerPillProps {
   /** The server's deadline, in epoch ms. */
   deadlineAt: number;
-  /** Once, when the time left reaches 0. */
+  /** When the time is up: once, and again if that submit was called off (`submitting` is false). */
   onExpire: () => void;
+  /** Set while the teacher has paused the session: the time stops at what was left then. */
+  pausedAt?: number | null;
+  /** A submit is under way: reaching 0 changes nothing. */
+  submitting?: boolean;
   clock?: ServerClock;
 }
 
 /**
  * The live countdown. The only part of the exam that re-renders every second. At one minute it
  * turns warning-coloured, chimes once (unless muted) and shows a toast; screen readers hear it
- * only at 5 minutes, 1 minute and 0 (docs/ARCHITECTURE.md, The clock).
+ * only at 5 minutes, 1 minute and 0 (docs/ARCHITECTURE.md, The clock). While paused it stands
+ * still and never expires.
  */
-export function TimerPill({ deadlineAt, onExpire, clock = serverClock }: TimerPillProps) {
-  const seconds = useTimeLeft(deadlineAt, clock) ?? 0;
+export function TimerPill({
+  deadlineAt,
+  onExpire,
+  pausedAt = null,
+  submitting = false,
+  clock = serverClock,
+}: TimerPillProps) {
+  const ticking = useTimeLeft(pausedAt === null ? deadlineAt : null, clock);
+  const seconds = pausedAt === null ? (ticking ?? 0) : secondsLeft(deadlineAt, pausedAt);
   // What the page loaded with, to tell a crossed threshold from one already past.
   const [loadedWith] = useState(seconds);
   const announcement = announcementOf(seconds, loadedWith);
@@ -93,11 +105,15 @@ export function TimerPill({ deadlineAt, onExpire, clock = serverClock }: TimerPi
       if (before !== null) playOneMinute();
       toast(STUDENT_EXAM.oneMinuteToast);
     }
-    if (seconds === 0 && !expired.current) {
-      expired.current = true;
-      latestOnExpire.current();
-    }
   }, [seconds]);
+
+  // Not only on the step to 0: a submit called off by a pause must come again even when the resume
+  // leaves no time.
+  const isTimeUp = seconds === 0 && pausedAt === null && !submitting;
+  useEffect(() => {
+    if (isTimeUp && !expired.current) latestOnExpire.current();
+    expired.current = isTimeUp;
+  }, [isTimeUp]);
 
   return (
     <>

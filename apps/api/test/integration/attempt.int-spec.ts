@@ -1,6 +1,7 @@
 import { type StudentAttempt, studentAttemptSchema } from '@gradify/shared';
 import type { Prisma } from '../../src/generated/prisma/client';
 import { TokensService } from '../../src/modules/auth/tokens';
+import { PrismaService } from '../../src/prisma/prisma.service';
 import { createTestApp, type TestApp } from '../support/app';
 import { createTestDatabase, type TestDatabase } from '../support/database';
 import {
@@ -108,6 +109,21 @@ describe('student attempt (REST)', () => {
       expect(studentAttemptSchema.parse(res.body).attempt.deadlineAt).toBe(closesAt.getTime());
     });
 
+    it('gives 5 minutes to a student who starts 5 minutes before the window closes', async () => {
+      const { token } = await setup({
+        timeLimitSec: 15 * 60,
+        closesAt: new Date(Date.now() + 5 * MINUTE_MS),
+      });
+
+      const { attempt, serverNow } = studentAttemptSchema.parse(
+        (await start(token).expect(201)).body,
+      );
+
+      const left = (attempt.deadlineAt ?? 0) - serverNow;
+      expect(left).toBeLessThanOrEqual(5 * MINUTE_MS);
+      expect(left).toBeGreaterThan(5 * MINUTE_MS - 10_000);
+    });
+
     it('stores the order it shows, from a shuffle seeded by the attempt id', async () => {
       const { token, participant } = await setup();
 
@@ -191,6 +207,38 @@ describe('student attempt (REST)', () => {
       expect(await db.prisma.attempt.count({ where: { participantId: participant.id } })).toBe(0);
     });
 
+    it('refuses once the teacher ended the exam early', async () => {
+      const { token, participant } = await setup({ state: 'ended', endedAt: new Date() });
+
+      const res = await start(token).expect(409);
+
+      expect(res.body.error.code).toBe('EXAM_CLOSED');
+      expect(await db.prisma.attempt.count({ where: { participantId: participant.id } })).toBe(0);
+    });
+
+    it('creates nothing when the exam ends while Start is running', async () => {
+      const { token, participant, session, teacher } = await setup();
+      const prisma = t.app.get(PrismaService);
+      const transaction = prisma.transaction.bind(prisma);
+      // The end commits after Start read the open session and before its transaction.
+      const spy = jest.spyOn(prisma, 'transaction').mockImplementationOnce(async (run) => {
+        await db.prisma.examSession.update({
+          where: { id: session.id },
+          data: { state: 'ended', endedAt: new Date(), endedReason: 'teacher' },
+        });
+        return transaction(run);
+      });
+
+      const res = await start(token);
+      expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('EXAM_CLOSED');
+      expect(await db.prisma.attempt.count({ where: { participantId: participant.id } })).toBe(0);
+      expect(await usageOf(teacher.id)).toEqual([]);
+    });
+
     it('refuses a live session: its attempts start with the teacher', async () => {
       const { token, participant } = await setup({
         mode: 'live',
@@ -270,6 +318,59 @@ describe('student attempt (REST)', () => {
       const res = await read(token).expect(404);
 
       expect(res.body.error.code).toBe('NOT_FOUND');
+    });
+
+    it.each([
+      ['a scheduled exam whose window closed', { closesAt: new Date(Date.now() - MINUTE_MS) }],
+      ['a scheduled exam the teacher ended', { state: 'ended', endedAt: new Date() }],
+      [
+        'a live exam that ended',
+        { mode: 'live', state: 'ended', opensAt: null, closesAt: null, endedAt: new Date() },
+      ],
+      [
+        'a live exam whose time is up',
+        {
+          mode: 'live',
+          state: 'running',
+          opensAt: null,
+          closesAt: null,
+          endsAt: new Date(Date.now() - 1_000),
+        },
+      ],
+    ] satisfies [string, Partial<Prisma.ExamSessionUncheckedCreateInput>][])(
+      'says %s is closed to a student who never started',
+      async (_name, data) => {
+        const { token, participant } = await setup(data);
+
+        const res = await read(token).expect(409);
+
+        expect(res.body.error.code).toBe('EXAM_CLOSED');
+        expect(await db.prisma.attempt.count({ where: { participantId: participant.id } })).toBe(0);
+      },
+    );
+
+    it('is 404 in a live lobby', async () => {
+      const { token } = await setup({
+        mode: 'live',
+        state: 'lobby',
+        opensAt: null,
+        closesAt: null,
+      });
+
+      expect((await read(token).expect(404)).body.error.code).toBe('NOT_FOUND');
+    });
+
+    it('still returns an attempt once the session has ended', async () => {
+      const { token, session } = await setup();
+      const { attempt } = studentAttemptSchema.parse((await start(token).expect(201)).body);
+      await db.prisma.examSession.update({
+        where: { id: session.id },
+        data: { state: 'ended', endedAt: new Date() },
+      });
+
+      const body = studentAttemptSchema.parse((await read(token).expect(200)).body);
+
+      expect(body.attempt.id).toBe(attempt.id);
     });
 
     it('shows student X only their own attempt, never student Y’s', async () => {

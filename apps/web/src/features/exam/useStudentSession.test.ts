@@ -97,13 +97,16 @@ describe('useStudentSession', () => {
     await waitFor(() => expect(result.current.state.status).toBe('ready'));
   });
 
-  it('sends a live session to its waiting room', async () => {
+  it('lets a live session through: its attempt decides between the exam and the lobby', async () => {
     stubApi({});
-    saveSessionInfo(CODE, { ...INFO, mode: 'live', state: 'lobby' });
+    // Stored at join, while the session was still in its lobby.
+    const live: StudentSessionInfo = { ...INFO, mode: 'live', state: 'lobby' };
+    saveSessionInfo(CODE, live);
     sessionStorage.setItem(`gr_st_${INFO.sessionId}`, 'student-jwt');
 
     const { result } = renderHook(() => useStudentSession(CODE));
-    await waitFor(() => expect(replace).toHaveBeenCalledWith(`/exam/${CODE}/lobby`));
-    expect(result.current.state.status).toBe('loading');
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+    expect(result.current.state).toEqual({ status: 'ready', info: live, token: 'student-jwt' });
+    expect(replace).not.toHaveBeenCalled();
   });
 });

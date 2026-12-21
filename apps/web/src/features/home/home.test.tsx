@@ -79,6 +79,11 @@ describe('homepage', () => {
     );
   });
 
+  it('says it is free, without limits', () => {
+    render(<HomePage />);
+    expect(screen.getByText('Yes, Test Name is free for teachers.')).toBeDefined();
+  });
+
   it('takes the product name from the config', () => {
     const { container } = render(<HomePage />);
     expect(container.textContent).toContain('Students open Test Name on a phone or laptop');

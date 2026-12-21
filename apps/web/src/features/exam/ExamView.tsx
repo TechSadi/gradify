@@ -29,6 +29,8 @@ interface ExamViewProps {
   locked?: boolean;
   /** Above everything, such as the Preview ribbon. */
   ribbon?: ReactNode;
+  /** Below the header, in the page flow, such as the lost connection. */
+  banner?: ReactNode;
   onNavigate: (index: number) => void;
   onAnswer: (questionId: string, response: AnswerResponse) => void;
   onFlag: (questionId: string, isFlagged: boolean) => void;
@@ -51,6 +53,7 @@ export function ExamView({
   status,
   locked = false,
   ribbon,
+  banner,
   onNavigate,
   onAnswer,
   onFlag,
@@ -98,6 +101,7 @@ export function ExamView({
           style={{ width: `${(answered / questions.length) * 100}%` }}
         />
       </div>
+      {banner}
 
       <main className="mx-auto w-full max-w-[820px] flex-1 px-4 pt-[22px] pb-7 md:px-6 md:pt-11">
         <QuestionCard

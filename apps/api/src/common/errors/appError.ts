@@ -26,6 +26,7 @@ const HTTP_STATUS: Record<ErrorCode, number> = {
   CODE_NOT_FOUND: 404,
   EXAM_NOT_OPEN: 409,
   EXAM_CLOSED: 409,
+  LATE_JOIN_OFF: 409,
   SESSION_FULL: 409,
   NAME_TAKEN: 409,
   // Not 401: the web client would try to refresh the token.
@@ -40,6 +41,7 @@ const HTTP_STATUS: Record<ErrorCode, number> = {
 
   INVALID_TRANSITION: 409,
   NO_STUDENTS: 409,
+  NO_STUDENTS_CONNECTED: 409,
 
   IMPORT_FILE_INVALID: 400,
   IMPORT_FAILED: 422,

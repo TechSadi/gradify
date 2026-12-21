@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { AppError } from '../../common/errors/appError';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
+import { SocketHub } from '../../realtime/socketHub';
 import { toUserDTO } from '../users/users.serializer';
 import { type ActiveUser, UsersService } from '../users/users.service';
 import { BreachedPasswords } from './breached';
@@ -32,6 +33,7 @@ export class AuthService {
     private readonly lockout: LockoutService,
     private readonly verification: EmailVerificationService,
     private readonly credentials: CredentialsService,
+    private readonly hub: SocketHub,
   ) {}
 
   /**
@@ -121,18 +123,23 @@ export class AuthService {
     return this.refreshTokens.revoke(raw);
   }
 
-  /** Ends every session: access tokens with the old version and all refresh tokens stop working. */
+  /**
+   * Ends every session: access tokens with the old version and all refresh tokens stop working,
+   * and open sockets are closed.
+   */
   async signOutAll(userId: string): Promise<void> {
     await this.prisma.transaction(async (tx) => {
       await tx.user.update({ where: { id: userId }, data: { sessionVersion: { increment: 1 } } });
       await this.refreshTokens.revokeAll(tx, userId);
     });
+    this.hub.disconnectTeacher(userId);
   }
 
   /**
    * Signs out every other device: bumps the session version and replaces all refresh tokens
-   * with one new session for this browser, keeping its "Keep me signed in". Wrong current
-   * passwords count towards the sign-in lockout.
+   * with one new session for this browser, keeping its "Keep me signed in". Open sockets are
+   * closed, this browser's too: it connects again with its new token. Wrong current passwords
+   * count towards the sign-in lockout.
    */
   async changePassword(
     userId: string,
@@ -150,7 +157,7 @@ export class AuthService {
 
     const persistent = await this.refreshTokens.isPersistent(currentRefresh, user.id);
     const passwordHash = await this.passwords.hash(input.newPassword);
-    return this.prisma.transaction(async (tx) => {
+    const session = await this.prisma.transaction(async (tx) => {
       await this.updateIfPasswordUnchanged(tx, user, {
         passwordHash,
         passwordChangedAt: new Date(),
@@ -160,6 +167,8 @@ export class AuthService {
       const refreshToken = await this.refreshTokens.issue(tx, user.id, { persistent }, client);
       return this.sessionFor(tx, user.id, refreshToken);
     });
+    this.hub.disconnectTeacher(user.id);
+    return session;
   }
 
   /** Checks the code; returns the teacher, now verified (also when they already were). */

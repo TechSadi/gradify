@@ -96,7 +96,7 @@ export const STUDENT_ATTEMPT_SELECT = {
   questionOrder: true,
   optionOrders: true,
   version: { select: { snapshot: true } },
-  session: { select: { settings: true } },
+  session: { select: { ...ACCESS_SELECT, settings: true, pausedAt: true } },
   answers: { select: { questionId: true, response: true, clientSeq: true } },
 } as const satisfies Prisma.AttemptSelect;
 
@@ -164,6 +164,10 @@ export function toStudentAttempt(row: StudentAttemptRow, now: number): StudentAt
     serverNow: now,
     monitoring: monitoringOf(row.session.settings),
     instructions: snapshot.instructions,
+    session: {
+      state: stateAt(row.session, now),
+      pausedAt: row.session.pausedAt?.getTime() ?? null,
+    },
   };
 }
 

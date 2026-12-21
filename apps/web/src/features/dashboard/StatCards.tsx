@@ -4,15 +4,23 @@ import { type DashboardStatsDTO, PLANS } from '@gradify/shared';
 import type { ComponentProps } from 'react';
 import { StatCard } from '@/components/common/StatCard';
 import { Button } from '@/components/ui/button';
+import { SHOW_PLANS } from '@/lib/features';
 import { formatCount } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import { useDashboardStats } from './api';
 import { DASHBOARD } from './messages';
 
 const formatNumber = (value: number) => value.toLocaleString('en');
 
-/** The four cards at the top of the dashboard. */
+/**
+ * The cards at the top of the dashboard: three, or four with the plan's attempts (SHOW_PLANS).
+ * Three leave no hole on phones: the last one takes the whole second row.
+ */
 export function StatCards() {
   const stats = useDashboardStats();
+  const cards = cardsOf(stats.data).filter(
+    ({ label }) => SHOW_PLANS || label !== DASHBOARD.stats.attempts,
+  );
   return (
     <div aria-busy={stats.isPending}>
       {stats.isPending && (
@@ -20,9 +28,15 @@ export function StatCards() {
           {DASHBOARD.statsLoading}
         </p>
       )}
-      <ul aria-label={DASHBOARD.statsLabel} className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
-        {cardsOf(stats.data).map((card) => (
-          <li key={card.label}>
+      <ul
+        aria-label={DASHBOARD.statsLabel}
+        className={cn('grid grid-cols-2 gap-3.5', SHOW_PLANS ? 'lg:grid-cols-4' : 'lg:grid-cols-3')}
+      >
+        {cards.map((card, index) => (
+          <li
+            key={card.label}
+            className={cn(!SHOW_PLANS && index === cards.length - 1 && 'max-lg:col-span-2')}
+          >
             <StatCard {...card} isLoading={stats.isPending} />
           </li>
         ))}

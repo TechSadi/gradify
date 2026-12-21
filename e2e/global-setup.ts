@@ -30,8 +30,9 @@ export default async function globalSetup() {
     await mailpit.dispose();
   }
 
-  // Compile the routes the tests move between, so their first visit isn't a race: on a busy
-  // machine a first compile can take most of a minute.
+  // With the dev server (E2E_WEB=dev, or `pnpm dev` already running), compile the routes the
+  // tests move between, so their first visit isn't a race: on a busy machine a first compile can
+  // take most of a minute. Against the production build these are quick page loads.
   // The hint cookie gets the teacher routes past middleware.ts (they render a loading state).
   for (const route of [
     '/',
@@ -47,6 +48,7 @@ export default async function globalSetup() {
     '/exams/sample/preview',
     '/exams/sample/publish',
     '/sessions',
+    '/sessions/sample/live',
     '/settings',
     '/join',
     '/j/000000',

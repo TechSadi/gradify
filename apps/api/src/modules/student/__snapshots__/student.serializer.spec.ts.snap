@@ -64,5 +64,9 @@ exports[`toStudentAttempt builds the student payload (pinned: a new field fails 
     },
   ],
   "serverNow": 1796119500000,
+  "session": {
+    "pausedAt": null,
+    "state": "running",
+  },
 }
 `;

@@ -1,18 +1,22 @@
-import {
-  type BrowserContext,
-  devices,
-  expect,
-  type Page,
-  test,
-  type WebSocketRoute,
-} from '@playwright/test';
+import { devices, expect, type Page } from '@playwright/test';
 import { uniqueEmail, WEB_URL } from './accounts';
 import { expectNoA11yViolations } from './a11y';
 import { button } from './exams';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 import { resetJoinLimit, resetSignUpLimit } from './limits';
 import { verificationCode } from './mailpit';
-import { BLANK, buildAndPublishScheduledExam, EXAM, join, MCQ } from './student';
+import { networkSwitch } from './network';
+import {
+  answerCurrent,
+  BLANK,
+  buildAndPublishScheduledExam,
+  EXAM,
+  expectAnswered,
+  join,
+  MCQ,
+  TRUE_FALSE,
+} from './student';
+import { test } from './test';
 
 // Step 2.10: Phase 2 end to end (docs/ARCHITECTURE.md, Testing - End-to-end). A teacher signs
 // up and publishes a scheduled exam; a student on a 390 px phone takes it, loses the network,
@@ -21,79 +25,12 @@ import { BLANK, buildAndPublishScheduledExam, EXAM, join, MCQ } from './student'
 
 const TEACHER = 'Aminata Faye';
 const STUDENT = 'Ibrahima Kane';
-const TRUE_FALSE = 'A tree is a graph.';
 
 const timer = (page: Page) => page.getByRole('timer', { name: 'Time left' });
 const saveStatus = (page: Page) =>
   page.getByRole('status').filter({ hasText: /Saved|Saving…|Offline/ });
 const stemHeading = (page: Page) => page.getByRole('heading', { level: 1 });
 const progress = (page: Page) => page.getByRole('progressbar', { name: 'Questions answered' });
-
-/**
- * Takes the student's network away and gives it back. setOffline alone stops HTTP but leaves
- * an open WebSocket talking, so the exam's socket goes through a route that drops it, and
- * refuses new ones, while offline.
- */
-async function networkSwitch(context: BrowserContext) {
-  let offline = false;
-  const open = new Map<WebSocketRoute, WebSocketRoute>();
-  await context.routeWebSocket(/\/socket\.io\//, (ws) => {
-    if (offline) {
-      // A close sent straight from the handler can get lost before the page's socket is set
-      // up, and then Socket.IO waits out its 20 s connect timeout.
-      setTimeout(() => void ws.close({ code: 1001, reason: 'offline' }), 250);
-      return;
-    }
-    const server = ws.connectToServer();
-    open.set(ws, server);
-    // With onClose handlers, each side's close is passed on by hand.
-    ws.onClose(() => {
-      open.delete(ws);
-      void server.close();
-    });
-    server.onClose(() => {
-      open.delete(ws);
-      void ws.close();
-    });
-  });
-  return {
-    async goOffline() {
-      offline = true;
-      await context.setOffline(true);
-      const sockets = [...open];
-      open.clear();
-      await Promise.all(sockets.flatMap(([ws, server]) => [ws.close(), server.close()]));
-    },
-    async goOnline() {
-      offline = false;
-      await context.setOffline(false);
-    },
-  };
-}
-
-/** Answers the question on screen, whichever it is: the questions are shuffled. */
-async function answerCurrent(page: Page) {
-  const stem = await stemHeading(page).innerText();
-  if (stem.includes('first in, first out')) {
-    await page.locator('label').filter({ hasText: 'Queue' }).click();
-  } else if (stem.includes('tree')) {
-    await page.locator('label').filter({ hasText: 'True' }).click();
-  } else {
-    await page.getByRole('textbox', { name: 'Your answer' }).fill('log n');
-  }
-}
-
-/** The answer on screen is the one answerCurrent gave. */
-async function expectAnswered(page: Page) {
-  const stem = await stemHeading(page).innerText();
-  if (stem.includes('first in, first out')) {
-    await expect(page.getByRole('radio', { name: 'Queue' })).toBeChecked();
-  } else if (stem.includes('tree')) {
-    await expect(page.getByRole('radio', { name: 'True' })).toBeChecked();
-  } else {
-    await expect(page.getByRole('textbox', { name: 'Your answer' })).toHaveValue('log n');
-  }
-}
 
 test('a teacher signs up and publishes; a student answers, goes offline, refreshes and is auto-submitted at zero', async ({
   browser,

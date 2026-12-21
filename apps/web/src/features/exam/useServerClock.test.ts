@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { CLOCK_PING_INTERVAL_MS } from '@gradify/shared';
+import { CLOCK_PING_INTERVAL_MS, MAX_TIMEOUT_MS } from '@gradify/shared';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSocket } from '@/lib/socket';
-import { createServerClock, startClockSync, useTimeLeft } from './useServerClock';
+import { createServerClock, runAtServerTime, startClockSync, useTimeLeft } from './useServerClock';
 
 const START = 1_765_000_000_000;
 
@@ -154,5 +154,51 @@ describe('startClockSync', () => {
     sent[0]?.resolve({ ok: false, error: { code: 'RATE_LIMITED', message: 'Wait' } });
     await vi.advanceTimersByTimeAsync(0);
     expect(clock.offset()).toBe(0);
+  });
+});
+
+describe('runAtServerTime', () => {
+  it('waits for the server clock, then runs once at its time, not the device’s', async () => {
+    const clock = createServerClock();
+    const run = vi.fn();
+    runAtServerTime(START + 10_000, run, clock);
+    // Without a reading of the server's clock, nothing runs.
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(run).not.toHaveBeenCalled();
+
+    clock.sample(Date.now() - 15_000);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(run).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledTimes(1);
+    clock.sample(Date.now());
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('is timed again when a reading moves the clock', async () => {
+    const clock = createServerClock();
+    const run = vi.fn();
+    clock.sample(START);
+    runAtServerTime(START + 60_000, run, clock);
+    clock.sample(START + 50_000);
+    clock.sample(START + 50_000);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits past the longest timeout, and stops', async () => {
+    const clock = createServerClock();
+    clock.sample(START);
+    const run = vi.fn();
+    const stopped = vi.fn();
+    runAtServerTime(START + MAX_TIMEOUT_MS + 5_000, run, clock);
+    const stop = runAtServerTime(START + 1_000, stopped, clock);
+    stop();
+    await vi.advanceTimersByTimeAsync(MAX_TIMEOUT_MS);
+    expect(run).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(stopped).not.toHaveBeenCalled();
   });
 });

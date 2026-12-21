@@ -1,7 +1,8 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { createTeacher, signIn } from './accounts';
 import { buildExam, button, choose, publishedCard, readCode } from './exams';
 import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
+import { test } from './test';
 
 // Step 2.5: preview and publish. Runs on both projects.
 
@@ -57,8 +58,11 @@ test('preview, publish on a schedule, then edit and publish live', async ({ page
   expect(await qr.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await expectNoSidewaysScroll(page);
 
-  // Back later: the notice shows what is already planned.
-  await page.reload();
+  // Back later, from the exam's card: the notice shows what is already planned.
+  await page.goto('/exams');
+  await expectNoSidewaysScroll(page);
+  await page.getByRole('link', { name: /^Publish again/ }).click();
+  await expect(page).toHaveURL(/\/publish$/);
   const spaced = (code: string) => `${code.slice(0, 3)} ${code.slice(3)}`;
   await expect(page.getByRole('note')).toContainText('This exam is already scheduled.');
   await expect(page.getByRole('note')).toContainText(`code ${spaced(firstCode)}`);

@@ -15,6 +15,8 @@ export const PARTICIPANT_COOKIE_PREFIX = 'gr_pt_';
 export const PARTICIPANT_COOKIE_GRACE_HOURS = 24;
 /** A live session has no closing time, so its participant cookie lasts this long from joining. */
 export const LIVE_PARTICIPANT_COOKIE_HOURS = 48;
+/** GET /api/sessions lists this many ended sessions, the latest first. No paging in v1. */
+export const SESSION_LIST_PAST_LIMIT = 50;
 
 // Teacher accounts
 export const MIN_PASSWORD_LENGTH = 10;
@@ -100,12 +102,24 @@ export const TIMER_ANNOUNCE_AT_SEC = [300, 60, 0] as const;
 
 // Sockets
 export const SOCKET_ACK_TIMEOUT_MS = 8_000;
+/** session:end submits every open attempt before its ack, so a large class takes longer. */
+export const SESSION_END_ACK_TIMEOUT_MS = 60_000;
 export const CLOCK_PING_INTERVAL_MS = 60_000;
 export const MAX_SOCKET_PAYLOAD_BYTES = 64 * 1024;
 export const MAX_SOCKETS_PER_TEACHER = 10;
 export const MAX_SOCKETS_PER_STUDENT = 3;
 /** Longest duration a monitoring event may report. */
 export const MAX_INTEGRITY_DURATION_MS = 86_400_000;
+
+// Live classroom (docs/SOCKET-EVENTS.md, Events: live classroom)
+/** roster:update goes to a session's teachers at most once per this. */
+export const ROSTER_BATCH_MS = 1_000;
+/** lobby:count goes to a session's students at most once per this. */
+export const LOBBY_COUNT_INTERVAL_MS = 2_000;
+/** A student with no socket for this long is shown as disconnected. */
+export const PRESENCE_GRACE_MS = 10_000;
+/** How often connected participants' lastSeenAt is written, only while someone is connected. */
+export const PRESENCE_PERSIST_MS = 30_000;
 
 export interface RateLimit {
   max: number;
@@ -135,7 +149,7 @@ export const JOIN_ANOMALY = { maxWrongCodes: 200, windowMs: 60_000, flagMs: 15 *
 // REST, per teacher account
 /** verify-email and verify-email/resend together. */
 export const VERIFY_EMAIL_RATE_LIMIT: RateLimit = { max: 10, windowMs: 15 * 60_000 };
-/** POST /api/exams/:id/publish. */
+/** POST /api/exams/:id/publish and POST /api/sessions/:id/duplicate, one bucket. */
 export const PUBLISH_RATE_LIMIT: RateLimit = { max: 30, windowMs: 3_600_000 };
 
 // REST, per participant

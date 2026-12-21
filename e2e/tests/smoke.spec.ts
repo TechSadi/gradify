@@ -1,5 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
+import { test } from './test';
 
 test('the homepage opens', async ({ page }, testInfo) => {
   const response = await page.goto('/');

@@ -1,8 +1,9 @@
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import { type APIRequestContext, expect, type Page } from '@playwright/test';
 import { createTeacher, FROM_WEB, signIn, WEB_URL } from './accounts';
 import { buildExam, button, choose, publishedCard, readCode } from './exams';
 import { expectNoSidewaysScroll } from './helpers';
 import { resetJoinLimit } from './limits';
+import { test } from './test';
 
 // Step 2.6: student join, no accounts. Runs on both projects; the student pages are built
 // for the 390 px phone first. Copy from apps/web/src/features/join/messages.ts.
@@ -131,5 +132,23 @@ test('a name already in the session is refused', async ({ page, request }) => {
   await expect(nameField(page)).toHaveAttribute('aria-invalid', 'true');
   await expect(nameField(page)).toBeFocused();
   await expect(page).toHaveURL(new RegExp(`/j/${code}$`));
+  await expectNoSidewaysScroll(page);
+});
+
+test('a student who comes too late, with late joining off, is told why', async ({ page }) => {
+  // The API's side is in student.int-spec.ts; this is the card.
+  await page.route('**/api/student/lookup', (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: { code: 'LATE_JOIN_OFF', message: 'This exam has already started.' } },
+    }),
+  );
+  await page.goto(`/j/${code}`);
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'This exam has already started' }),
+  ).toBeFocused();
+  await expect(page.getByText(/Your teacher turned off joining late/)).toBeVisible();
+  await expect(button(page, 'Join a different exam')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Go to homepage' })).toBeVisible();
   await expectNoSidewaysScroll(page);
 });

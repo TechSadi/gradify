@@ -8,6 +8,7 @@ import { PageContainer } from '@/components/layout/PageContainer';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/lib/auth/useAuth';
+import { SHOW_PLANS } from '@/lib/features';
 import { DangerZone } from './DangerZone';
 import { SETTINGS, type SettingsTab } from './messages';
 import { NotificationsTab } from './NotificationsTab';
@@ -15,9 +16,9 @@ import { PlanTab } from './PlanTab';
 import { ProfileCard } from './ProfileCard';
 import { SignInCard } from './SignInCard';
 
-const TAB_IDS = new Set<string>(SETTINGS.tabs.map((tab) => tab.id));
+const shownTabs = () => SETTINGS.tabs.filter((tab) => SHOW_PLANS || tab.id !== 'plan');
 const tabOf = (value: string | null): SettingsTab =>
-  value && TAB_IDS.has(value) ? (value as SettingsTab) : 'profile';
+  shownTabs().find((tab) => tab.id === value)?.id ?? 'profile';
 
 const LINK_RESULTS: Record<GoogleLinkResult, { kind: 'success' | 'error'; text: string }> = {
   linked: { kind: 'success', text: SETTINGS.google.linked },
@@ -31,7 +32,7 @@ export function Settings() {
   return user ? <SettingsScreen user={user} /> : null;
 }
 
-/** Account settings (DESIGN-NOTES 2.2 row 18): `?tab=profile|plan|notifications`. */
+/** Account settings (DESIGN-NOTES 2.2 row 18): `?tab=profile|notifications`, plus `plan` (SHOW_PLANS). */
 export function SettingsScreen({ user }: { user: UserDTO }) {
   const router = useRouter();
   const params = useSearchParams();
@@ -46,7 +47,7 @@ export function SettingsScreen({ user }: { user: UserDTO }) {
         onValueChange={(next) => router.replace(`/settings?tab=${next}`, { scroll: false })}
       >
         <TabsList aria-label={SETTINGS.tabsLabel}>
-          {SETTINGS.tabs.map((item) => (
+          {shownTabs().map((item) => (
             <TabsTrigger key={item.id} value={item.id}>
               {item.label}
             </TabsTrigger>
@@ -57,9 +58,11 @@ export function SettingsScreen({ user }: { user: UserDTO }) {
           <SignInCard user={user} />
           <DangerZone user={user} />
         </TabsContent>
-        <TabsContent value="plan" className="pt-[22px]">
-          <PlanTab />
-        </TabsContent>
+        {SHOW_PLANS && (
+          <TabsContent value="plan" className="pt-[22px]">
+            <PlanTab />
+          </TabsContent>
+        )}
         <TabsContent value="notifications" className="pt-[22px]">
           <NotificationsTab user={user} />
         </TabsContent>

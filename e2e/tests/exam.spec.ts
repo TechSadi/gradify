@@ -1,8 +1,9 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { button, choose } from './exams';
 import { expectNoSidewaysScroll } from './helpers';
 import { resetJoinLimit } from './limits';
 import { BLANK, EXAM, join, MCQ, publishScheduledExam, TEACHER } from './student';
+import { test } from './test';
 
 // Steps 2.8 and 2.9: taking and submitting a scheduled exam at /exam/[code]. Runs on both
 // projects; the student pages are built for the 390 px phone first. Copy from

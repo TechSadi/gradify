@@ -32,11 +32,11 @@
       "cache": false
     },
     "e2e": {
-      "passThroughEnv": ["CI", "PLAYWRIGHT_*", "E2E_WORKERS"],
+      "passThroughEnv": ["CI", "PLAYWRIGHT_*", "E2E_WORKERS", "E2E_WEB"],
       "cache": false
     },
     "e2e:mobile": {
-      "passThroughEnv": ["CI", "PLAYWRIGHT_*", "E2E_WORKERS"],
+      "passThroughEnv": ["CI", "PLAYWRIGHT_*", "E2E_WORKERS", "E2E_WEB"],
       "cache": false
     }
   }

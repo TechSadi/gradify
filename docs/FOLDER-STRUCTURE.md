@@ -92,7 +92,7 @@ gradify/
 │   │       │   ├── student/          #   join, token, attempt read/start/submit/result
 │   │       │   ├── attempts/         #   start, read, watch, saveAnswer, finalize; responseFit.ts (response fits the question)
 │   │       │   ├── grading/
-│   │       │   ├── live/
+│   │       │   ├── live/             #   live.service.ts (ownership, snapshot, rows), live.serializer.ts (RosterRow), rosterStatus.ts, sessionCommands.service.ts + .module.ts (start, pause, resume, end, live end timer)
 │   │       │   ├── integrity/
 │   │       │   ├── results/
 │   │       │   ├── analytics/
@@ -102,17 +102,20 @@ gradify/
 │   │       │   ├── email/            #   EmailService, transports/ (SMTP, Resend), templates/*.tsx
 │   │       │   └── jobs/             #   JobRunner, MaintenanceService
 │   │       ├── realtime/
-│   │       │   ├── realtime.module.ts # RealtimeModule: provides the gateway
+│   │       │   ├── realtime.module.ts # RealtimeModule: provides the gateway (imports LiveModule)
 │   │       │   ├── gateway.ts        # Socket.IO setup on Nest's HTTP server, registers handlers
 │   │       │   ├── types.ts          # SocketIdentity, AppServer, AppSocket
 │   │       │   ├── socketAuth.ts     # handshake JWT check, open-socket cap, private rooms
 │   │       │   ├── handler.ts        # onEvent wrapper: rate limit → zod → handler → ack
 │   │       │   ├── socketRateLimit.ts # per-identity limits, in memory
-│   │       │   ├── presence.ts       # in-memory participant presence
-│   │       │   ├── rosterBatcher.ts  # 1 s batching of roster:update
+│   │       │   ├── rooms.ts          # Socket.IO room names
+│   │       │   ├── presence.ts       # in-memory participant presence (10 s grace)
+│   │       │   ├── presence.module.ts # PresenceModule (global, Prisma only)
+│   │       │   ├── rosterBatcher.ts  # 1 s batching of roster:update, lobby:count every 2 s
+│   │       │   ├── roster.module.ts  # RosterModule (global, imports LiveModule)
 │   │       │   ├── deadlineScheduler.ts # DeadlineScheduler + SchedulerModule (Prisma only): attempt and window timeouts, sweeper, boot recovery
 │   │       │   ├── socketHub.ts      # SocketHub (global): the io server for services that emit, attached by the gateway
-│   │       │   └── handlers/         # attempt.handlers.ts (attempt:watch, answer:save), clock.handlers.ts (clock:ping), live.handlers.ts, integrity.handlers.ts
+│   │       │   └── handlers/         # attempt.handlers.ts (attempt:watch, answer:save), clock.handlers.ts (clock:ping), live.handlers.ts, session.handlers.ts (session:start|pause|resume|end), integrity.handlers.ts
 │   │       └── lib/
 │   │           ├── logger.ts
 │   │           ├── keyedLock.ts      # in-memory mutex per key (attempt:<id>, session:<id>)
@@ -159,11 +162,12 @@ gradify/
 │           │   └── common/           # ThemeProvider, ThemeToggle, SegmentedRadio, Avatar, StatusPill, StatCard, EmptyState, LoadError, ConfirmDialog, MessageCard, UsageMeter, ConnectionBanner, QrCode
 │           ├── features/             # one folder per feature: components, hooks, api, messages.ts
 │           │   ├── home/  auth/  dashboard/  exams/  builder/  import/  publish/  preview/
-│           │   ├── sessions/  live/  results/  submissions/  settings/
-│           │   ├── join/
-│           │   ├── exam/             # ExamView, QuestionCard, QuestionNavigator, useAttempt, useAnswer, useSubmit, SubmitDialog, offlineQueue, useServerClock, TimerPill, monitoring/
+│           │   ├── sessions/  results/  submissions/  settings/
+│           │   ├── live/             # LiveView, LiveLobby, LiveRunning (stats, Pause/Resume, End dialog, Cancel session, Exam ended), RosterTable, RosterStatusPill, useLiveSession, liveReducer, liveFixtures, messages.ts
+│           │   ├── join/             # JoinFlow, JoinCard, Lobby (waiting room with lobby:count)
+│           │   ├── exam/             # ExamView, QuestionCard, QuestionNavigator, useAttempt, useAnswer, useSubmit, SubmitDialog, offlineQueue (IndexedDB), retry (automatic retries of reads), useServerClock, TimerPill, PausedOverlay, monitoring/
 │           │   └── done/             # DoneScreen: Submitting…, Time’s up, Submitted with the score
-│           ├── lib/                  # api.ts, query/ (QueryProvider), socket.ts, auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations)
+│           ├── lib/                  # api.ts, query/ (QueryProvider), socket.ts, useConnection.ts, features.ts (SHOW_PLANS), auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations)
 │           └── hooks/
 ├── scripts/
 │   └── py.mjs                        # runs pytest and ruff with the worker's venv (py:test, py:lint)
@@ -182,7 +186,7 @@ gradify/
 │           └── golden/               # expected drafts per fixture
 └── e2e/                              # @gradify/e2e — Playwright tests (own workspace package)
     ├── playwright.config.ts          # desktop Chromium + mobile WebKit (390 px)
-    ├── tests/                        # smoke, auth, builder, publish, join, exam, done, student-flow, a11y … (*.spec.ts) + shared helpers
+    ├── tests/                        # smoke, auth, builder, publish, join, live, exam, done, scheduled, shuffle, student-flow, offline, a11y … (*.spec.ts) + shared helpers (student.ts, network.ts: networkSwitch …)
     └── load/                         # k6 scripts: live-150.js, autosave-burst.js
 ```
 

@@ -8,12 +8,17 @@ import {
   type StudentTokenResponse,
   toNameKey,
 } from '@gradify/shared';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { z } from 'zod';
 import { AppError } from '../../common/errors/appError';
 import { ENV, type Env } from '../../config/env';
 import { Prisma } from '../../generated/prisma/client';
+import { reportError } from '../../lib/sentry';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
+import { Presence } from '../../realtime/presence';
+import { RosterBatcher } from '../../realtime/rosterBatcher';
+import { SocketHub } from '../../realtime/socketHub';
+import { AttemptsService } from '../attempts/attempts.service';
 import { TokensService } from '../auth/tokens';
 import { stateAt } from '../exams/examStatus';
 import { ACCESS_SELECT, accessExpired } from './access';
@@ -61,24 +66,33 @@ interface Bound {
   participant: { id: string; name: string };
   raw: string;
   hash: string;
+  /** Rebound to this device: the old device's sockets must go (participant:replaced). */
+  replaced: boolean;
 }
 
 /** Joining without accounts (docs/ARCHITECTURE.md, Student access). */
 @Injectable()
 export class StudentService {
+  private readonly logger = new Logger('StudentService');
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly tokens: TokensService,
     private readonly limiter: JoinLimiter,
     @Inject(ENV) private readonly env: Pick<Env, 'IP_HASH_SECRET'>,
     @Inject(JOIN_MIN_RESPONSE_MS) private readonly minResponseMs: number,
+    private readonly presence: Presence,
+    private readonly roster: RosterBatcher,
+    private readonly attempts: AttemptsService,
+    private readonly hub: SocketHub,
   ) {}
 
   /**
    * The "Exam found" step: refuses with the error the join would give, before a name. A browser
    * that already joined (its cookie holds a participant's token) gets its session while that
    * token works, past Closed and Full and until 24 h after it ended, so the score screen opens in
-   * a new tab; a student moving to a new device has no cookie yet and is let in by join.
+   * a new tab. A student moving to a new device has no cookie yet: while the teacher allows anyone
+   * in the session to do that, Closed and Full don't stop lookup, and join checks the name.
    */
   lookup(code: string, client: Pick<JoinClient, 'participantToken'>): Promise<StudentSessionInfo> {
     return withMinDuration(this.minResponseMs, async () => {
@@ -86,8 +100,10 @@ export class StudentService {
       const mine = await this.joinedSession(code, client, now);
       if (mine) return toStudentSessionInfo(mine, now);
       const { session, closedToNewcomers } = await this.findJoinable(code, now);
-      if (closedToNewcomers) throw new AppError('EXAM_CLOSED');
-      if (await this.isFull(this.prisma, session)) throw sessionFull(session);
+      const full = !closedToNewcomers && (await this.isFull(this.prisma, session));
+      if ((closedToNewcomers || full) && !(await this.rejoinOpen(session.id, now))) {
+        throw closedToNewcomers ? new AppError('LATE_JOIN_OFF') : sessionFull(session);
+      }
       return toStudentSessionInfo(session, now);
     });
   }
@@ -98,6 +114,14 @@ export class StudentService {
       const joinable = await this.findJoinable(input.code, now);
       const { session } = joinable;
       const bound = await this.bind(joinable, input.name, client, now);
+      // Committed: the old device's token no longer matches, so its sockets can't come back.
+      if (bound.replaced) this.hub.replaceParticipant(bound.participant.id);
+      await this.joinLate(bound.participant.id, session.id, now);
+      // Committed: the teacher's roster shows the student (new or back on this device) within a
+      // second, as waiting until their socket connects or the presence grace runs out.
+      const identity = { sessionId: session.id, participantId: bound.participant.id };
+      this.presence.seen(identity);
+      this.roster.queue(identity.sessionId, identity.participantId);
       return {
         response: {
           participant: bound.participant,
@@ -191,9 +215,15 @@ export class StudentService {
           if (cookie && sameHash(this.tokens.hashToken(cookie), existing.tokenHash)) {
             await tx.participant.update({
               where: { id: existing.id },
-              data: { lastSeenAt: new Date(now) },
+              // They are back on the device they had, so no other device needs to get in.
+              data: { rejoinAllowedUntil: null, lastSeenAt: new Date(now) },
             });
-            return { participant: pick(existing), raw: cookie, hash: existing.tokenHash };
+            return {
+              participant: pick(existing),
+              raw: cookie,
+              hash: existing.tokenHash,
+              replaced: false,
+            };
           }
           // Another device, while the teacher allows it: the old token stops working.
           if (existing.rejoinAllowedUntil && existing.rejoinAllowedUntil.getTime() > now) {
@@ -207,13 +237,17 @@ export class StudentService {
                 ...device,
               },
             });
-            // TODO(step 2.7+): disconnect the old device's sockets with participant:replaced.
-            return { participant: pick(existing), raw: token.raw, hash: token.hash };
+            return {
+              participant: pick(existing),
+              raw: token.raw,
+              hash: token.hash,
+              replaced: true,
+            };
           }
           throw new AppError('NAME_TAKEN');
         }
 
-        if (closedToNewcomers) throw new AppError('EXAM_CLOSED');
+        if (closedToNewcomers) throw new AppError('LATE_JOIN_OFF');
         if (await this.isFull(tx, session)) throw sessionFull(session);
 
         const token = this.tokens.newSecretToken();
@@ -221,8 +255,8 @@ export class StudentService {
           data: { sessionId: session.id, name, nameKey, tokenHash: token.hash, ...device },
           select: { id: true, name: true },
         });
-        // TODO(step 2.7): a late joiner of a running live exam gets their attempt here.
-        return { participant: created, raw: token.raw, hash: token.hash };
+        // A late joiner of a running live exam gets their attempt once this commits (joinLate).
+        return { participant: created, raw: token.raw, hash: token.hash, replaced: false };
       });
     } catch (error) {
       // The lock makes this unlikely; the unique index is the last word on names.
@@ -233,9 +267,32 @@ export class StudentService {
     }
   }
 
+  /**
+   * Late join (docs/ARCHITECTURE.md, Start): in a live exam that is running or paused, a
+   * participant without an attempt gets one with `deadlineAt = endsAt`. Only participants this
+   * join let in get here: newcomers when allowLateJoin is on, and anyone who joined before Start.
+   * A failure doesn't undo the join, which has committed: reading the attempt tries again.
+   */
+  private async joinLate(participantId: string, sessionId: string, now: number): Promise<void> {
+    try {
+      await this.attempts.ensureLiveAttempt(participantId, sessionId, now);
+    } catch (error) {
+      this.logger.error({ err: error, sessionId }, 'Creating the late attempt failed');
+      reportError(error, { method: 'POST', route: '/api/student/join' });
+    }
+  }
+
   private async isFull(db: Tx, session: StudentSessionRow): Promise<boolean> {
     const count = await db.participant.count({ where: { sessionId: session.id } });
     return count >= session.maxStudents;
+  }
+
+  /** Whether the teacher is letting someone in the session continue on another device now. */
+  private async rejoinOpen(sessionId: string, now: number): Promise<boolean> {
+    const count = await this.prisma.participant.count({
+      where: { sessionId, rejoinAllowedUntil: { gt: new Date(now) } },
+    });
+    return count > 0;
   }
 
   /**

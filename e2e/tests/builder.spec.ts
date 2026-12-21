@@ -1,6 +1,7 @@
-import { expect, type Locator, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { createTeacher, signIn } from './accounts';
 import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
+import { test } from './test';
 
 // Step 2.4: the exam builder. Runs on both projects.
 
@@ -127,11 +128,23 @@ test('reorder, duplicate and delete questions', async ({ page, request }, testIn
     }
   };
 
+  // The announcement comes a moment before dnd-kit has measured the cards, and it ignores an arrow
+  // key until then. Nobody types that fast; Playwright does.
+  const expectPickedUp = async () => {
+    await expect(page.getByText('Picked up question 1.')).toBeAttached();
+    await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve)));
+        }),
+    );
+  };
+
   // With the keyboard, and cancelled first.
   const handle = button(page, 'Reorder question 1');
   await handle.focus();
   await page.keyboard.press('Space');
-  await expect(page.getByText('Picked up question 1.')).toBeAttached();
+  await expectPickedUp();
   await page.keyboard.press('ArrowDown');
   await expect(page.getByText('Now at position 2 of 3.')).toBeAttached();
   await page.keyboard.press('Escape');
@@ -139,7 +152,7 @@ test('reorder, duplicate and delete questions', async ({ page, request }, testIn
   await expectOrder('First', 'Second', 'Third');
 
   await page.keyboard.press('Space');
-  await expect(page.getByText('Picked up question 1.')).toBeAttached();
+  await expectPickedUp();
   await page.keyboard.press('ArrowDown');
   await expect(page.getByText('Now at position 2 of 3.')).toBeAttached();
   await page.keyboard.press('Space');

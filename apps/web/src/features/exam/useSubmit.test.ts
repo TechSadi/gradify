@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearStudentTokens } from '@/features/join/studentApi';
+import type { AppSocket } from '@/lib/socket';
 import { errorResponse, jsonResponse } from '@/test/fixtures';
 import { readResult } from './storage';
-import { useSubmit } from './useSubmit';
+import { SUBMIT_FALLBACK_MS, useSubmit } from './useSubmit';
 
 const replace = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace, push: vi.fn() }) }));
@@ -46,7 +47,23 @@ const offline = () => {
   throw new TypeError('Failed to fetch');
 };
 
+/** Only what useSubmit uses: 'connect' listeners. */
+function fakeSocket() {
+  const listeners = new Set<() => void>();
+  const socket = {
+    on: (_event: string, fn: () => void) => listeners.add(fn),
+    off: (_event: string, fn: () => void) => listeners.delete(fn),
+  };
+  return {
+    app: { socket } as unknown as AppSocket,
+    listeners,
+    connect: () => listeners.forEach((fn) => fn()),
+  };
+}
+
 function mount(log: string[]) {
+  const leave = vi.fn();
+  const socket = fakeSocket();
   const flush = vi.fn(async () => {
     log.push('flush');
   });
@@ -57,10 +74,16 @@ function mount(log: string[]) {
       token: 'student-jwt',
       attemptId: ATTEMPT_ID,
       flush,
+      freeze: vi.fn(),
+      sync: { isInSync: () => true, whenInSync: async () => {}, recheck: vi.fn() },
+      onClock: vi.fn(),
+      onPaused: vi.fn(),
+      leave,
+      socket: socket.app,
       retryDelaysMs: [0, 0, 0],
     }),
   );
-  return { ...hook, flush };
+  return { ...hook, flush, leave, socket };
 }
 
 afterEach(() => {
@@ -102,15 +125,12 @@ describe('useSubmit', () => {
 
   it('keeps the key for a submit that is tried again later', async () => {
     const log: string[] = [];
-    const sent = stubFetch([offline, offline, offline, offline], log);
+    const sent = stubFetch([() => errorResponse(500, 'INTERNAL_ERROR')], log);
     const { result } = mount(log);
 
     await act(() => result.current.submit());
-    // Gave up after 3 retries, and says why.
-    expect(sent).toHaveLength(4);
-    expect(result.current.error).toBe(
-      'We can’t reach the server. Check your connection and try again.',
-    );
+    expect(sent).toHaveLength(1);
+    expect(result.current.error).not.toBeNull();
     expect(replace).not.toHaveBeenCalled();
 
     const again = stubFetch([() => jsonResponse(200, RESULT)], log);
@@ -119,6 +139,111 @@ describe('useSubmit', () => {
       (sent[0]?.body as { submitKey: string }).submitKey,
     );
     expect(replace).toHaveBeenCalledWith(`/exam/${CODE}/done`);
+  });
+
+  describe('with no connection', () => {
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+    /** Submits and uses up the retries. */
+    async function submitOffline() {
+      const log: string[] = [];
+      const answers: (() => Response)[] = [offline, offline, offline, offline];
+      const sent = stubFetch(answers, log);
+      const hook = mount(log);
+      const done = vi.fn();
+      act(() => void hook.result.current.submit().then(done));
+      await wait(10);
+      expect(sent).toHaveLength(4);
+      // Still submitting: no error.
+      expect(hook.result.current.error).toBeNull();
+      expect(done).not.toHaveBeenCalled();
+      return { ...hook, sent, answers, done };
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each(['the socket reconnects', 'the browser is online'])(
+      'sends again with the same key when %s',
+      async (how) => {
+        const { sent, answers, socket, done } = await submitOffline();
+        answers.push(() => jsonResponse(200, RESULT));
+        if (how === 'the socket reconnects') socket.connect();
+        else window.dispatchEvent(new Event('online'));
+        await wait(0);
+        expect(sent).toHaveLength(5);
+        const keys = sent.map(({ body }) => (body as { submitKey: string }).submitKey);
+        expect(new Set(keys).size).toBe(1);
+        expect(done).toHaveBeenCalled();
+        expect(replace).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('tries again slowly when no reconnect is noticed', async () => {
+      const { sent, answers } = await submitOffline();
+      answers.push(offline, () => jsonResponse(200, RESULT));
+      await wait(SUBMIT_FALLBACK_MS - 100);
+      expect(sent).toHaveLength(4);
+      await wait(100);
+      expect(sent).toHaveLength(5);
+      await wait(SUBMIT_FALLBACK_MS);
+      expect(sent).toHaveLength(6);
+      expect(replace).toHaveBeenCalledTimes(1);
+      await wait(SUBMIT_FALLBACK_MS * 2);
+      expect(sent).toHaveLength(6);
+    });
+
+    it('stops once the result came another way', async () => {
+      const { sent, result, socket, done } = await submitOffline();
+      act(() => result.current.showResult());
+      socket.connect();
+      await wait(SUBMIT_FALLBACK_MS * 2);
+      expect(sent).toHaveLength(4);
+      expect(done).toHaveBeenCalled();
+    });
+
+    it('stops when the page is left', async () => {
+      const { sent, unmount, socket } = await submitOffline();
+      unmount();
+      expect(socket.listeners.size).toBe(0);
+      window.dispatchEvent(new Event('online'));
+      await wait(SUBMIT_FALLBACK_MS * 2);
+      expect(sent).toHaveLength(4);
+    });
+
+    it('shows a refusal that comes after the reconnect', async () => {
+      const { answers, result, socket } = await submitOffline();
+      answers.push(() => errorResponse(429, 'RATE_LIMITED'));
+      socket.connect();
+      await wait(0);
+      expect(result.current.error).not.toBeNull();
+    });
+  });
+
+  it('forgets the waiting answers on every way to the result page', async () => {
+    const log: string[] = [];
+    stubFetch([() => jsonResponse(200, RESULT)], log);
+    const { result, leave } = mount(log);
+    act(() => result.current.showResult());
+    expect(leave).toHaveBeenCalledTimes(1);
+
+    const second = mount(log);
+    await act(() => second.result.current.submit());
+    expect(second.leave).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not post when the result came while the answers were being sent', async () => {
+    const log: string[] = [];
+    const sent = stubFetch([], log);
+    const { result, flush } = mount(log);
+    flush.mockImplementation(async () => result.current.showResult());
+    await act(() => result.current.submit());
+    expect(sent).toHaveLength(0);
+    expect(result.current.error).toBeNull();
   });
 
   it('does not retry a refusal, and renews an expired token once', async () => {

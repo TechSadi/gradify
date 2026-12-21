@@ -1,8 +1,7 @@
 'use client';
 
 import { joinCodeSchema, type StudentSessionInfo } from '@gradify/shared';
-import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { messageOf } from '@/features/auth/formErrors';
 import {
   getStudentToken,
@@ -37,16 +36,11 @@ export async function resolveSession(
 }
 
 /**
- * Maps the code in the address to the student's session and token. A live session belongs in
- * its waiting room, so it is sent there.
+ * Maps the code in the address to the student's session and token. A live session is not sent
+ * to its waiting room here: the stored state may be old, so the attempt decides (no attempt
+ * yet: the lobby; ExamScreen's AttemptGate).
  */
 export function useStudentSession(rawCode: string) {
-  const router = useRouter();
-  // Read in the effect without re-running it.
-  const routerRef = useRef(router);
-  useEffect(() => {
-    routerRef.current = router;
-  });
   const [state, setState] = useState<StudentSessionState>({ status: 'loading' });
   const [round, setRound] = useState(0);
 
@@ -58,10 +52,6 @@ export function useStudentSession(rawCode: string) {
     resolveSession(code).then(
       ({ info, token }) => {
         if (cancelled) return;
-        if (info.mode === 'live') {
-          routerRef.current.replace(`/exam/${code}/lobby`);
-          return;
-        }
         setState({ status: 'ready', info, token });
       },
       (error: unknown) => {

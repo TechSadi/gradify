@@ -7,6 +7,8 @@ interface FocusHeaderProps {
   title: string;
   /** The section the page belongs to. Makes a breadcrumb; the page then has its own h1. */
   parent?: { label: string; href: string };
+  /** A line under the h1, such as the exam's question count and time. Not with `parent`. */
+  subtitle?: string | undefined;
   /** Next to the title, such as whether the draft is saved. */
   status?: ReactNode;
   /** The page's actions. */
@@ -14,7 +16,7 @@ interface FocusHeaderProps {
 }
 
 /** For the full-width teacher screens, which have no sidebar or tab bar. */
-export function FocusHeader({ title, parent, status, children }: FocusHeaderProps) {
+export function FocusHeader({ title, parent, subtitle, status, children }: FocusHeaderProps) {
   return (
     <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b bg-card px-4 py-3 md:px-7">
       <div className="flex min-w-0 items-center gap-3.5">
@@ -40,6 +42,11 @@ export function FocusHeader({ title, parent, status, children }: FocusHeaderProp
               {title}
             </span>
           </nav>
+        ) : subtitle ? (
+          <div className="min-w-0">
+            <h1 className="truncate text-card-title">{title}</h1>
+            <p className="text-[13px] break-words text-muted-foreground">{subtitle}</p>
+          </div>
         ) : (
           <h1 className="truncate text-card-title">{title}</h1>
         )}

@@ -39,6 +39,7 @@ describe('constants', () => {
       MAX_GRACE_SEC: 30,
       REJOIN_WINDOW_MIN: 10,
       SOCKET_ACK_TIMEOUT_MS: 8_000,
+      SESSION_END_ACK_TIMEOUT_MS: 60_000,
       CLOCK_PING_INTERVAL_MS: 60_000,
       MAX_SOCKET_PAYLOAD_BYTES: 65_536,
       MAX_SOCKETS_PER_TEACHER: 10,
@@ -100,6 +101,13 @@ describe('constants', () => {
     expect(constants.SWEEP_INTERVAL_MS).toBe(15_000);
     // The longest delay setTimeout takes; longer ones fire at once.
     expect(constants.MAX_TIMEOUT_MS).toBe(2_147_483_647);
+  });
+
+  it('match the live classroom timings in SOCKET-EVENTS.md and ARCHITECTURE.md', () => {
+    expect(constants.ROSTER_BATCH_MS).toBe(1_000);
+    expect(constants.LOBBY_COUNT_INTERVAL_MS).toBe(2_000);
+    expect(constants.PRESENCE_GRACE_MS).toBe(10_000);
+    expect(constants.PRESENCE_PERSIST_MS).toBe(30_000);
   });
 
   it('lets Sentry collect no request, user or variable data', () => {

@@ -8,6 +8,7 @@ type AckCallback = (err: Error | null, response?: unknown) => void;
 
 class FakeSocket {
   active = false;
+  connected = false;
   listeners = new Map<string, Listener[]>();
   connect = vi.fn(() => {
     this.active = true;
@@ -34,6 +35,16 @@ class FakeSocket {
   refuse(code: string) {
     this.active = false;
     this.fire('connect_error', Object.assign(new Error(code), { data: { code, message: code } }));
+  }
+  accept() {
+    this.connected = true;
+    this.fire('connect');
+  }
+  /** The server closed this socket: socket.io-client doesn't reconnect after that by itself. */
+  closedByServer() {
+    this.active = false;
+    this.connected = false;
+    this.fire('disconnect', 'io server disconnect');
   }
 }
 
@@ -64,7 +75,13 @@ vi.mock('@/features/join/studentApi', () => ({
   refreshStudentToken: mocks.refreshStudentToken,
 }));
 
-const { createSocket, AckTimeoutError, SOCKET_RETRY_DELAY_MS } = await import('./socket');
+const {
+  createSocket,
+  AckTimeoutError,
+  RECONNECT_NOW_GAP_MS,
+  SERVER_CLOSE_WAIT_MS,
+  SOCKET_RETRY_DELAY_MS,
+} = await import('./socket');
 
 let fake: FakeSocket;
 const optionsOf = () => mocks.io.mock.calls[0]?.[1] as IoOptions;
@@ -319,6 +336,251 @@ describe('too many sockets', () => {
 
     expect(fake.connect).toHaveBeenCalledTimes(1);
     expect(fake.disconnect).toHaveBeenCalled();
+  });
+});
+
+describe('reconnectNow', () => {
+  it('starts a new attempt at once, without stopping the socket for good', async () => {
+    const onFatal = vi.fn();
+    const app = createSocket({ kind: 'teacher' }, { onFatal });
+    fake.fire('connect_error', new Error('websocket error'));
+
+    app.reconnectNow();
+    // disconnect() first: connect() alone is ignored while Socket.IO waits out its backoff.
+    expect(fake.disconnect).toHaveBeenCalledTimes(1);
+    expect(fake.connect).toHaveBeenCalledTimes(2);
+    expect(fake.disconnect.mock.invocationCallOrder[0]).toBeLessThan(
+      fake.connect.mock.invocationCallOrder[1]!,
+    );
+    expect(onFatal).not.toHaveBeenCalled();
+
+    // Still alive: a later refusal is retried as usual.
+    fake.refuse('RATE_LIMITED');
+    await vi.advanceTimersByTimeAsync(SOCKET_RETRY_DELAY_MS);
+    expect(fake.connect).toHaveBeenCalledTimes(3);
+  });
+
+  it('replaces the retry that was waiting', async () => {
+    const app = createSocket({ kind: 'teacher' });
+    fake.refuse('RATE_LIMITED');
+    app.reconnectNow();
+    expect(fake.connect).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(SOCKET_RETRY_DELAY_MS * 2);
+    expect(fake.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it('does nothing while connected', () => {
+    const app = createSocket({ kind: 'teacher' });
+    fake.connected = true;
+    app.reconnectNow();
+    expect(fake.connect).toHaveBeenCalledTimes(1);
+    expect(fake.disconnect).not.toHaveBeenCalled();
+  });
+
+  it.each(['closed', 'refused for good'])('does nothing once %s', (how) => {
+    const app = createSocket({ kind: 'student', sessionId: SESSION_ID });
+    if (how === 'closed') app.close();
+    else fake.refuse('PARTICIPANT_REPLACED');
+    app.reconnectNow();
+    expect(fake.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets an attempt run for 2 s before another call drops it', async () => {
+    const app = createSocket({ kind: 'teacher' });
+    app.reconnectNow();
+    app.reconnectNow();
+    expect(fake.connect).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(RECONNECT_NOW_GAP_MS);
+    app.reconnectNow();
+    expect(fake.connect).toHaveBeenCalledTimes(3);
+  });
+
+  it('waits for a token refresh under way instead of using the old token', async () => {
+    let done: (token: string) => void = () => {};
+    mocks.refreshStudentToken.mockReturnValue(new Promise((resolve) => (done = resolve)));
+    const onFatal = vi.fn();
+    const app = createSocket({ kind: 'student', sessionId: SESSION_ID }, { onFatal });
+    fake.refuse('TOKEN_EXPIRED');
+    app.reconnectNow();
+    expect(fake.connect).toHaveBeenCalledTimes(1);
+    done('student-2');
+    await settle();
+    expect(fake.connect).toHaveBeenCalledTimes(2);
+    expect(onFatal).not.toHaveBeenCalled();
+  });
+
+  it('retries soon, not after 10 s, when that refresh could not reach the API', async () => {
+    let fail: (error: Error) => void = () => {};
+    mocks.refreshStudentToken.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    const app = createSocket({ kind: 'student', sessionId: SESSION_ID });
+    fake.refuse('TOKEN_EXPIRED');
+    app.reconnectNow();
+    fail(new NetworkError());
+    await settle();
+    await vi.advanceTimersByTimeAsync(RECONNECT_NOW_GAP_MS);
+    expect(fake.connect).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('closed by the server', () => {
+  /** The longest wait before the socket does something about it: the wait and its jitter. */
+  const LONGEST_WAIT_MS = SERVER_CLOSE_WAIT_MS * 2;
+  const teacherToken = (accessToken: string | null) =>
+    mocks.getSession.mockReturnValue({ accessToken, user: null, signedOutTo: null });
+
+  function connected(target: Parameters<typeof createSocket>[0] = { kind: 'teacher' }) {
+    const onFatal = vi.fn();
+    const app = createSocket(target, { onFatal });
+    fake.accept();
+    return { app, onFatal };
+  }
+
+  it('waits, then refreshes the teacher once and connects: another tab of the browser', async () => {
+    mocks.refreshSession.mockResolvedValue('signedIn');
+    const { onFatal } = connected();
+
+    fake.closedByServer();
+    await vi.advanceTimersByTimeAsync(SERVER_CLOSE_WAIT_MS - 1);
+    expect(mocks.refreshSession).not.toHaveBeenCalled();
+    expect(fake.connect).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS);
+    expect(mocks.refreshSession).toHaveBeenCalledTimes(1);
+    expect(fake.connect).toHaveBeenCalledTimes(2);
+
+    fake.accept();
+    await vi.advanceTimersByTimeAsync(SOCKET_RETRY_DELAY_MS * 3);
+    expect(mocks.refreshSession).toHaveBeenCalledTimes(1);
+    expect(fake.connect).toHaveBeenCalledTimes(2);
+    expect(onFatal).not.toHaveBeenCalled();
+  });
+
+  it('keeps the tab that changed the password signed in, with the token it got', async () => {
+    const { onFatal } = connected();
+
+    fake.closedByServer();
+    // The answer to the password change arrives after the socket was closed.
+    teacherToken('teacher-2');
+    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS);
+
+    expect(mocks.refreshSession).not.toHaveBeenCalled();
+    expect(fake.connect).toHaveBeenCalledTimes(2);
+    expect(tokenSent()).toBe('teacher-2');
+    expect(onFatal).not.toHaveBeenCalled();
+    expect(mocks.clearSession).not.toHaveBeenCalled();
+  });
+
+  it('signs the teacher out when the refresh is refused: every other device', async () => {
+    mocks.refreshSession.mockResolvedValue('signedOut');
+    const { onFatal } = connected();
+
+    fake.closedByServer();
+    await vi.advanceTimersByTimeAsync(SOCKET_RETRY_DELAY_MS * 3);
+
+    expect(mocks.refreshSession).toHaveBeenCalledTimes(1);
+    expect(fake.connect).toHaveBeenCalledTimes(1);
+    expect(mocks.clearSession).toHaveBeenCalled();
+    expect(onFatal).toHaveBeenCalledExactlyOnceWith('UNAUTHENTICATED');
+  });
+
+  it('stops without a request when this tab has already signed out', async () => {
+    const { onFatal } = connected();
+    fake.closedByServer();
+    teacherToken(null);
+    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS);
+
+    expect(mocks.refreshSession).not.toHaveBeenCalled();
+    expect(fake.connect).toHaveBeenCalledTimes(1);
+    expect(onFatal).toHaveBeenCalledExactlyOnceWith('UNAUTHENTICATED');
+  });
+
+  it('refreshes again later, never sending the ended token, when the API is unreachable', async () => {
+    mocks.refreshSession
+      .mockRejectedValueOnce(new NetworkError())
+      .mockResolvedValueOnce('signedIn');
+    const { onFatal } = connected();
+
+    fake.closedByServer();
+    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS);
+    expect(mocks.refreshSession).toHaveBeenCalledTimes(1);
+    expect(fake.connect).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(SOCKET_RETRY_DELAY_MS);
+    expect(mocks.refreshSession).toHaveBeenCalledTimes(2);
+    expect(fake.connect).toHaveBeenCalledTimes(2);
+    expect(onFatal).not.toHaveBeenCalled();
+  });
+
+  it('reconnectNow neither cuts the wait short nor sends the ended token', async () => {
+    mocks.refreshSession
+      .mockRejectedValueOnce(new NetworkError())
+      .mockResolvedValueOnce('signedIn');
+    const { app } = connected();
+
+    fake.closedByServer();
+    app.reconnectNow();
+    await settle();
+    expect(mocks.refreshSession).not.toHaveBeenCalled();
+    expect(fake.connect).toHaveBeenCalledTimes(1);
+
+    // After the failed refresh it does skip the long wait, with a refresh first.
+    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS);
+    app.reconnectNow();
+    await settle();
+    expect(mocks.refreshSession).toHaveBeenCalledTimes(2);
+    expect(fake.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it('slows down when the server closes it again soon after', async () => {
+    mocks.refreshSession.mockResolvedValue('signedIn');
+    connected();
+    fake.closedByServer();
+    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS);
+    fake.accept();
+
+    fake.closedByServer();
+    await vi.advanceTimersByTimeAsync(SOCKET_RETRY_DELAY_MS - 1);
+    expect(mocks.refreshSession).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.refreshSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('does nothing more once the page has left', async () => {
+    const { app } = connected();
+    fake.closedByServer();
+    app.close();
+    await vi.advanceTimersByTimeAsync(SOCKET_RETRY_DELAY_MS * 2);
+    expect(mocks.refreshSession).not.toHaveBeenCalled();
+    expect(fake.connect).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('leaves a dropped connection, such as a deploy, to the automatic reconnection', async () => {
+    connected();
+    fake.connected = false;
+    fake.fire('disconnect', 'transport close');
+    await vi.advanceTimersByTimeAsync(SOCKET_RETRY_DELAY_MS * 2);
+    expect(mocks.refreshSession).not.toHaveBeenCalled();
+    expect(fake.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('connects a student again, without a refresh', async () => {
+    const { onFatal } = connected({ kind: 'student', sessionId: SESSION_ID });
+    fake.closedByServer();
+    await vi.advanceTimersByTimeAsync(LONGEST_WAIT_MS);
+    expect(fake.connect).toHaveBeenCalledTimes(2);
+    expect(mocks.refreshStudentToken).not.toHaveBeenCalled();
+    expect(onFatal).not.toHaveBeenCalled();
+  });
+
+  it('stays closed for a student who continued on another device', async () => {
+    const { app, onFatal } = connected({ kind: 'student', sessionId: SESSION_ID });
+    fake.fire('participant:replaced', {});
+    fake.closedByServer();
+    app.reconnectNow();
+    await vi.advanceTimersByTimeAsync(SOCKET_RETRY_DELAY_MS * 3);
+    expect(fake.connect).toHaveBeenCalledTimes(1);
+    expect(onFatal).toHaveBeenCalledExactlyOnceWith('PARTICIPANT_REPLACED');
   });
 });
 

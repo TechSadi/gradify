@@ -1,7 +1,10 @@
-import { expect, test } from '@playwright/test';
+import { expect, type Locator } from '@playwright/test';
 import { signIn } from './accounts';
+import { button } from './exams';
 import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
 import { resetJoinLimit } from './limits';
+import { publishLiveExam } from './live';
+import { test } from './test';
 
 // Every screen built so far, at every width in CLAUDE.md's UI rules.
 const PUBLIC_ROUTES = [
@@ -31,7 +34,6 @@ const TEACHER_ROUTES = [
   '/sessions/sample/submissions',
   '/analytics',
   '/settings',
-  '/settings?tab=plan',
   '/settings?tab=notifications',
   '/exams/sample/edit',
   '/exams/sample/preview',
@@ -43,7 +45,7 @@ test.describe('no sideways scroll', () => {
   // Resizing a desktop browser covers every width; the phone project has its own checks.
   test.beforeEach(({ page: _page }, testInfo) => {
     test.skip(isPhoneProject(testInfo), 'resizes the desktop browser');
-    // Five page loads per test; the dev server compiles each route on its first visit.
+    // Five page loads per test (and, with E2E_WEB=dev, a compile on each first visit).
     test.slow();
   });
 
@@ -91,6 +93,52 @@ test.describe('no sideways scroll', () => {
       }
     }
   });
+});
+
+/** Fits inside the window; on phones it is also at least 44 px in both directions. */
+async function expectFits(target: Locator, width: number) {
+  const box = await target.boundingBox();
+  if (!box) throw new Error('not on screen');
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+  if (width >= 768) return;
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  expect(box.width).toBeGreaterThanOrEqual(44);
+}
+
+// Needs a real session, unlike the pages above. Runs on both projects: the phone project
+// resizes too, for WebKit's fonts.
+test('the live lobby with Cancel session and its dialog', async ({ page, browser }) => {
+  test.setTimeout(300_000);
+  // A long title: the header has to share its row with two buttons.
+  const exam = await publishLiveExam(
+    browser,
+    'Ndeye Seck',
+    'Introduction to data structures and algorithms, second midterm',
+  );
+  await signIn(page, exam.teacher);
+  await page.goto(exam.livePath);
+  const cancel = button(page, 'Cancel session');
+  const dialog = page.getByRole('dialog', { name: 'Cancel this session?' });
+  for (const width of WIDTHS) {
+    await test.step(`${width} px`, async () => {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(cancel).toBeVisible();
+      await expectNoSidewaysScroll(page);
+      await expectFits(cancel, width);
+      await expectFits(button(page, 'Start exam'), width);
+
+      await cancel.click();
+      await expect(dialog).toBeVisible();
+      await expectNoSidewaysScroll(page);
+      await expectFits(dialog, width);
+      await expectFits(dialog.getByRole('button', { name: 'Cancel session', exact: true }), width);
+      const keep = dialog.getByRole('button', { name: 'Cancel', exact: true });
+      await expectFits(keep, width);
+      await keep.click();
+      await expect(dialog).toBeHidden();
+    });
+  }
 });
 
 test.describe('app shell', () => {

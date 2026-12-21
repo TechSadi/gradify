@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { AppError } from '../../../common/errors/appError';
 import { Prisma } from '../../../generated/prisma/client';
 import { PrismaService, type Tx } from '../../../prisma/prisma.service';
+import { SocketHub } from '../../../realtime/socketHub';
 import { type ActiveUser, UsersService } from '../../users/users.service';
 import { type AuthSession, AuthService } from '../auth.service';
 import { type ClientInfo, RefreshTokenService } from '../refresh';
@@ -51,6 +52,7 @@ export class GoogleAuthService {
     private readonly refreshTokens: RefreshTokenService,
     private readonly auth: AuthService,
     private readonly users: UsersService,
+    private readonly hub: SocketHub,
   ) {}
 
   get configured(): boolean {
@@ -126,16 +128,20 @@ export class GoogleAuthService {
         await this.link(state.linkUserId, identity, refreshCookie);
         return { kind: 'linked' };
       }
-      const session = await this.prisma.transaction(async (tx) => {
-        const userId = await this.applyLink(tx, identity);
+      const { session, endedSessionsOf } = await this.prisma.transaction(async (tx) => {
+        const { userId, sessionsEnded } = await this.applyLink(tx, identity);
         const refreshToken = await this.refreshTokens.issue(
           tx,
           userId,
           { persistent: state.keep },
           client,
         );
-        return this.auth.sessionFor(tx, userId, refreshToken);
+        return {
+          session: await this.auth.sessionFor(tx, userId, refreshToken),
+          endedSessionsOf: sessionsEnded ? userId : null,
+        };
       });
+      if (endedSessionsOf !== null) this.hub.disconnectTeacher(endedSessionsOf);
       // Checked again: the cookie is the browser's to change.
       return { kind: 'signedIn', session, next: safeNextPath(state.next) };
     } catch (error) {
@@ -185,8 +191,14 @@ export class GoogleAuthService {
     });
   }
 
-  /** Applies the linking rules (google.linking.ts); returns the account to sign in. */
-  private async applyLink(tx: Tx, identity: GoogleIdentity): Promise<string> {
+  /**
+   * Applies the linking rules (google.linking.ts); returns the account to sign in, and whether
+   * its earlier sessions were ended.
+   */
+  private async applyLink(
+    tx: Tx,
+    identity: GoogleIdentity,
+  ): Promise<{ userId: string; sessionsEnded: boolean }> {
     const providerKey = { provider: 'google', providerUserId: identity.sub } as const;
     // One after the other: a transaction has a single connection.
     const account = await tx.oauthAccount.findUnique({
@@ -214,7 +226,7 @@ export class GoogleAuthService {
           data: { email: identity.email },
         });
         await tx.user.update({ where: { id: decision.userId }, data: { lastLoginAt: now } });
-        return decision.userId;
+        return { userId: decision.userId, sessionsEnded: false };
 
       case 'link':
         await tx.oauthAccount.create({
@@ -238,7 +250,7 @@ export class GoogleAuthService {
           await this.refreshTokens.revokeAll(tx, decision.userId);
           await tx.emailCode.deleteMany({ where: { userId: decision.userId } });
         }
-        return decision.userId;
+        return { userId: decision.userId, sessionsEnded: decision.resetPassword };
 
       case 'create': {
         const { id } = await tx.user.create({
@@ -253,7 +265,7 @@ export class GoogleAuthService {
           },
           select: { id: true },
         });
-        return id;
+        return { userId: id, sessionsEnded: false };
       }
     }
   }

@@ -149,6 +149,14 @@ export const studentAttemptSchema = z.strictObject({
   serverNow: epochMsSchema,
   monitoring: z.enum(MONITORING_LEVELS),
   instructions: z.string().nullable(),
+  /**
+   * The session's state and pause, so a reload or the lobby's resync knows a live exam is
+   * paused. `pausedAt` is null while the clock runs.
+   */
+  session: z.strictObject({
+    state: z.enum(SESSION_STATES),
+    pausedAt: epochMsSchema.nullable(),
+  }),
 });
 export type StudentAttempt = z.infer<typeof studentAttemptSchema>;
 

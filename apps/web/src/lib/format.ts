@@ -22,13 +22,19 @@ export function formatDay(iso: string, now: Date): string {
   return (date.getFullYear() === now.getFullYear() ? DAY_MONTH : DAY_MONTH_YEAR).format(date);
 }
 
+/** "Today" or "Fri 12 Dec". */
+export function formatDayLabel(iso: string, now: Date): string {
+  const date = new Date(iso);
+  return daysUntil(date, now) === 0 ? 'Today' : `${WEEKDAY.format(date)} ${formatDay(iso, now)}`;
+}
+
 /** "Today, 14:00" or "Fri 12 Dec, 09:00". */
 export function formatDateTime(iso: string, now: Date): string {
-  const date = new Date(iso);
-  const day =
-    daysUntil(date, now) === 0 ? 'Today' : `${WEEKDAY.format(date)} ${formatDay(iso, now)}`;
-  return `${day}, ${TIME.format(date)}`;
+  return `${formatDayLabel(iso, now)}, ${TIME.format(new Date(iso))}`;
 }
+
+/** "14:07": a time today, such as when a student joined. */
+export const formatTime = (ms: number) => TIME.format(ms);
 
 /** A day to come, as short as it can be without doubt: "today", "Fri" within a week, "2 Jan". */
 export function formatUpcomingDay(iso: string, now: Date): string {

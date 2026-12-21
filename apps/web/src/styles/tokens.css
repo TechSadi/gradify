@@ -56,6 +56,7 @@
 
   --danger: #dc2626;
   --danger-solid: #dc2626;
+  --danger-solid-hover: #b91c1c;
   --danger-soft: #fdecec;
   --danger-text: #b42318;
 
@@ -131,6 +132,7 @@
 
   --danger: #f87171;
   --danger-solid: #dc2626;
+  --danger-solid-hover: #b91c1c;
   --danger-soft: #3a1d1d;
   --danger-text: #fca5a5;
 
@@ -161,6 +163,10 @@
   --radius-input: 12px;
   --radius-panel: 20px;
   --radius-segment: 9px;
+
+  /* QR codes are dark on white in both themes, so cameras read them (DESIGN-NOTES section 6). */
+  --qr-module: #253041;
+  --qr-ground: #ffffff;
 
   /* Behind dialogs. */
   --overlay: rgb(17 23 34 / 0.6);

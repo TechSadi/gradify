@@ -55,7 +55,7 @@ describe('an exam on its card', () => {
 describe('actionOf', () => {
   it.each([
     ['draft', draft, 'Continue editing', `/exams/${EXAM.id}/edit`],
-    ['scheduled', scheduled, 'Edit schedule', `/exams/${EXAM.id}/publish`],
+    ['scheduled', scheduled, 'Publish again', `/exams/${EXAM.id}/publish`],
     ['live', live, 'Open live view', '/sessions/s1/live'],
     ['closed', closed, 'View results', '/sessions/s2/results'],
     ['closed without a session', cleaned, 'Continue editing', `/exams/${EXAM.id}/edit`],

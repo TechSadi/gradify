@@ -156,7 +156,15 @@ const attemptRow = {
   questionOrder: [Q_BLANK, Q_MCQ, Q_TF],
   optionOrders: { [Q_MCQ]: ['o3', 'o1', 'o2'] },
   version: { snapshot },
-  session: { settings: { monitoring: 'strict', shuffleOptions: true } },
+  session: {
+    settings: { monitoring: 'strict', shuffleOptions: true },
+    state: 'running',
+    opensAt: null,
+    closesAt: null,
+    endsAt: new Date('2026-12-01T10:30:00Z'),
+    createdAt: new Date('2026-12-01T09:00:00Z'),
+    pausedAt: null,
+  },
   answers: [
     { questionId: Q_MCQ, response: { optionId: 'o2' }, clientSeq: 4 },
     { questionId: Q_BLANK, response: { text: '' }, clientSeq: 2 },
@@ -257,6 +265,25 @@ describe('toStudentAttempt', () => {
     expect(payload.monitoring).toBe('strict');
     expect(payload.instructions).toBe('Answer every question. No notes.');
     expect(payload.flags).toEqual([]);
+  });
+
+  it("sends the session's state and pause, so a reload knows the exam is paused", () => {
+    expect(toStudentAttempt(attemptRow, NOW).session).toEqual({ state: 'running', pausedAt: null });
+
+    const pausedAt = new Date('2026-12-01T10:04:00Z');
+    const paused = {
+      ...attemptRow,
+      session: { ...attemptRow.session, state: 'paused', pausedAt },
+    } as StudentAttemptRow;
+    expect(toStudentAttempt(paused, NOW).session).toEqual({
+      state: 'paused',
+      pausedAt: pausedAt.getTime(),
+    });
+  });
+
+  it('sends the state at now: a live exam past endsAt reads as ended', () => {
+    const late = Date.parse('2026-12-01T10:31:00Z');
+    expect(toStudentAttempt(attemptRow, late).session.state).toBe('ended');
   });
 
   it('sends the saved answers by question id with their clientSeq', () => {

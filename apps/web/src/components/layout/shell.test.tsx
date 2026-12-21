@@ -12,6 +12,17 @@ import { TopBar } from './TopBar';
 const usePathname = vi.hoisted(() => vi.fn<() => string>());
 vi.mock('next/navigation', () => ({ usePathname }));
 
+// The real flag, unless a test turns the plans on.
+const plans = vi.hoisted(() => ({ shown: undefined as boolean | undefined }));
+vi.mock('@/lib/features', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/features')>();
+  return {
+    get SHOW_PLANS() {
+      return plans.shown ?? actual.SHOW_PLANS;
+    },
+  };
+});
+
 const teacher = {
   name: 'Ms B. Test',
   title: 'Teacher',
@@ -24,6 +35,7 @@ const HREFS = ['/dashboard', '/exams', '/sessions', '/analytics', '/settings'];
 beforeEach(() => {
   usePathname.mockReturnValue('/exams/new');
   onSignOut.mockReset();
+  plans.shown = undefined;
 });
 
 /** Opens the account menu from its trigger and signs out. */
@@ -61,7 +73,20 @@ describe('Sidebar', () => {
     expect(current()).toEqual(['Exams']);
   });
 
-  it('shows the plan usage and the teacher', async () => {
+  it('shows the teacher at the bottom, and nothing about a plan', async () => {
+    const { container } = render(sidebar);
+    expect(screen.getByText('Ms B. Test')).toBeDefined();
+    expect(screen.getByText('Teacher')).toBeDefined();
+    expect(screen.queryByRole('meter')).toBeNull();
+    expect(container.textContent).not.toMatch(/plan|attempts/i);
+    // Pinned to the bottom at every width: nothing above it takes the free space.
+    const account = screen.getByRole('button', { name: 'Account menu, Ms B. Test' });
+    expect(account.parentElement?.className.split(' ')).toContain('mt-auto');
+    await expectAccessible(container);
+  });
+
+  it('shows the plan usage and the teacher when plans are on', async () => {
+    plans.shown = true;
     const { container } = render(sidebar);
     expect(screen.getByRole('complementary', { name: 'Sidebar' })).toBeDefined();
     expect(screen.getByText('Free plan')).toBeDefined();
@@ -74,7 +99,9 @@ describe('Sidebar', () => {
 
   it('signs out from the account menu', async () => {
     render(sidebar);
-    await signOutFrom(screen.getByRole('button', { name: 'Account menu, Ms B. Test' }));
+    const account = screen.getByRole('button', { name: 'Account menu, Ms B. Test' });
+    expect(account.hasAttribute('aria-label')).toBe(false);
+    await signOutFrom(account);
   });
 });
 
@@ -100,7 +127,10 @@ describe('TopBar', () => {
     const { container } = render(<TopBar teacher={teacher} onSignOut={onSignOut} />);
     expect(screen.getByRole('link', { name: 'Test Name' }).getAttribute('href')).toBe('/dashboard');
     expect(screen.getByRole('button', { name: /^Switch to/ })).toBeDefined();
-    expect(screen.getByRole('button', { name: 'Account menu, Ms B. Test' }).textContent).toBe('BT');
+    const account = screen.getByRole('button', { name: 'Account menu, Ms B. Test' });
+    // Named by its content, not an aria-label the visible initials don't match (WCAG 2.5.3).
+    expect(account.hasAttribute('aria-label')).toBe(false);
+    expect(within(account).getByText('BT')).toBeDefined();
     await expectAccessible(container);
   });
 
@@ -131,6 +161,15 @@ describe('FocusHeader', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Exam builder' })).toBeDefined();
     const back = screen.getByRole('link', { name: 'Back to overview' });
     expect(back.getAttribute('href')).toBe('/dashboard');
+    await expectAccessible(container);
+  });
+
+  it('shows a subtitle under the heading', async () => {
+    const { container } = render(
+      <FocusHeader title="Quiz 3" subtitle="15 questions · 15 min · Live classroom" />,
+    );
+    const heading = screen.getByRole('heading', { level: 1, name: 'Quiz 3' });
+    expect(heading.nextElementSibling?.textContent).toBe('15 questions · 15 min · Live classroom');
     await expectAccessible(container);
   });
 

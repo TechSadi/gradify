@@ -9,6 +9,7 @@ import { AppError } from '../../common/errors/appError';
 import { refuseIfOver } from '../../common/guards/rateLimit.guard';
 import { RATE_LIMIT_STORE, type RateLimitStore, rateLimitKey } from '../../lib/redis';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SocketHub } from '../../realtime/socketHub';
 import { EmailService } from '../email/email.service';
 import { BreachedPasswords } from './breached';
 import { LockoutService } from './lockout';
@@ -36,6 +37,7 @@ export class PasswordResetService {
     private readonly email: EmailService,
     @Inject(RATE_LIMIT_STORE) private readonly store: RateLimitStore,
     private readonly logger: PinoLogger,
+    private readonly hub: SocketHub,
   ) {
     this.logger.setContext(PasswordResetService.name);
   }
@@ -54,7 +56,7 @@ export class PasswordResetService {
     });
   }
 
-  /** Sets the new password and ends every session. Throws RESET_TOKEN_INVALID for a bad link. */
+  /** Sets the new password, ends every session and closes open sockets. Throws RESET_TOKEN_INVALID for a bad link. */
   async reset(raw: string, password: string): Promise<void> {
     if (!RAW_TOKEN.test(raw)) throw new AppError('RESET_TOKEN_INVALID');
     this.breached.assertNotBreached(password);
@@ -89,6 +91,7 @@ export class PasswordResetService {
       await tx.passwordReset.deleteMany({ where: { userId: user.id, id: { not: found.id } } });
       return updated.email;
     });
+    this.hub.disconnectTeacher(found.userId);
 
     // They proved they own the email: a sign-in lock has done its job.
     await this.lockout.clear(email);

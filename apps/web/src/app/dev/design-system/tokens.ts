@@ -69,6 +69,7 @@ export const TOKEN_GROUPS = [
       '--warning-border',
       '--danger',
       '--danger-solid',
+      '--danger-solid-hover',
       '--danger-soft',
       '--danger-text',
       '--info-soft',
@@ -93,5 +94,10 @@ export const TOKEN_GROUPS = [
       '--sidebar-sub',
       '--sidebar-track',
     ],
+  },
+  {
+    /** The same in both themes: dark modules on white. */
+    title: 'QR code',
+    tokens: ['--qr-module', '--qr-ground'],
   },
 ];

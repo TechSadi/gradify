@@ -90,6 +90,7 @@ describe.each([
     ['--muted-foreground', '--input'],
     ['--primary-foreground', '--primary'],
     ['--primary-foreground', '--danger-solid'],
+    ['--primary-foreground', '--danger-solid-hover'],
     ['--sky-text', '--background'],
     ['--sky-text', '--card'],
     ['--sky-text', '--sky-soft'],

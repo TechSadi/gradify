@@ -3,6 +3,7 @@ import { AUTOSAVE_DEBOUNCE_MS, type StudentAttempt } from '@gradify/shared';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AckTimeoutError, type AppSocket } from '@/lib/socket';
+import type { QueuedAnswer } from './offlineQueue';
 import { useAnswer } from './useAnswer';
 import { createServerClock } from './useServerClock';
 
@@ -60,9 +61,16 @@ function fakeSocket(connected = true) {
   };
 }
 
-const watchAck = (status = 'in_progress') => ({
+const watchAck = (status = 'in_progress', changes: Record<string, unknown> = {}) => ({
   ok: true,
-  data: { status, deadlineAt: START + 600_000, serverNow: START, sessionState: 'open' },
+  data: {
+    status,
+    deadlineAt: START + 600_000,
+    serverNow: START,
+    sessionState: 'open',
+    pausedAt: null,
+    ...changes,
+  },
 });
 const saveAck = (clientSeq: number, stale = false) => ({
   ok: true,
@@ -369,7 +377,7 @@ describe('useAnswer', () => {
     expect(result.current.status).toBe('saved');
   });
 
-  it.each(['DEADLINE_PASSED', 'ATTEMPT_SUBMITTED', 'SESSION_PAUSED'])(
+  it.each(['DEADLINE_PASSED', 'ATTEMPT_SUBMITTED'])(
     'locks the answers and shows an error toast on %s',
     async (code) => {
       const { result, saves } = await mountWatched();
@@ -421,22 +429,6 @@ describe('useAnswer', () => {
     expect(flushed).toBe(false);
     saves()[0]?.resolve(saveAck(1));
     await settle();
-    expect(flushed).toBe(true);
-  });
-
-  it('flush gives up waiting after the timeout', async () => {
-    const { result, saves } = await mountWatched();
-    act(() => result.current.save(Q1, { optionId: 'o1' }));
-    let flushed = false;
-    act(() => {
-      void result.current.flush(3_000).then(() => {
-        flushed = true;
-      });
-    });
-    await wait(2_999);
-    expect(saves()).toHaveLength(1);
-    expect(flushed).toBe(false);
-    await wait(1);
     expect(flushed).toBe(true);
   });
 
@@ -511,5 +503,428 @@ describe('useAnswer', () => {
     fake.saves()[0]?.resolve({ ok: false, error: { code: 'SESSION_PAUSED', message: 'Paused.' } });
     await settle();
     expect(onFinalized).not.toHaveBeenCalled();
+  });
+
+  describe('while the teacher has paused the session', () => {
+    function mountPausable(fake = fakeSocket(true)) {
+      const onPaused = vi.fn();
+      const onWatch = vi.fn();
+      const hook = renderHook(
+        ({ paused }) =>
+          useAnswer({
+            attemptId: ATTEMPT_ID,
+            serverAnswers: {},
+            socket: fake.app,
+            currentQuestionId: Q1,
+            paused,
+            onPaused,
+            onWatch,
+            clock: createServerClock(),
+          }),
+        { initialProps: { paused: false } },
+      );
+      return { ...fake, ...hook, onPaused, onWatch };
+    }
+
+    it('keeps an answer refused with SESSION_PAUSED and sends it again on resume', async () => {
+      const { result, saves, sent, rerender, onPaused } = mountPausable();
+      sent[0]?.resolve(watchAck());
+      await settle();
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      await wait(AUTOSAVE_DEBOUNCE_MS);
+      saves()[0]?.resolve({ ok: false, error: { code: 'SESSION_PAUSED', message: 'Paused.' } });
+      await settle();
+
+      // Not lost and not a permanent lock: paused, with the answer still waiting.
+      expect(onPaused).toHaveBeenCalledTimes(1);
+      expect(result.current.locked).toBe(true);
+      expect(result.current.answers[Q1]).toEqual({ optionId: 'o1' });
+      expect(result.current.status).not.toBe('saved');
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(JSON.parse(sessionStorage.getItem(`gr_pa_${ATTEMPT_ID}`) ?? '{}')).toHaveProperty(Q1);
+
+      rerender({ paused: true });
+      await wait(5_000);
+      expect(saves()).toHaveLength(1);
+
+      rerender({ paused: false });
+      await settle();
+      expect(result.current.locked).toBe(false);
+      await wait(100);
+      expect(saves()).toHaveLength(2);
+      expect(saves()[1]?.payload).toMatchObject({
+        questionId: Q1,
+        response: { optionId: 'o1' },
+        clientSeq: 1,
+      });
+      saves()[1]?.resolve(saveAck(1));
+      await settle();
+      expect(result.current.status).toBe('saved');
+    });
+
+    it('takes no changes and sends nothing while paused, then takes them again', async () => {
+      const { result, saves, sent, rerender } = mountPausable();
+      sent[0]?.resolve(watchAck());
+      await settle();
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      rerender({ paused: true });
+      expect(result.current.locked).toBe(true);
+      await wait(AUTOSAVE_DEBOUNCE_MS * 2);
+      // The waiting answer stays waiting; a new one is not taken.
+      expect(saves()).toHaveLength(0);
+      act(() => result.current.save(Q2, { value: true }));
+      expect(result.current.answers[Q2]).toBeUndefined();
+
+      rerender({ paused: false });
+      await wait(100);
+      expect(saves().map(({ payload }) => payload.questionId)).toEqual([Q1]);
+      act(() => result.current.save(Q2, { value: true }));
+      expect(result.current.answers[Q2]).toEqual({ value: true });
+    });
+
+    it('reports what attempt:watch says, and replays nothing while the session is paused', async () => {
+      const fake = fakeSocket(false);
+      const { result, sent, saves, onWatch, fire, socket } = mountPausable(fake);
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      await wait(AUTOSAVE_DEBOUNCE_MS);
+      expect(saves()).toHaveLength(0);
+
+      socket.connected = true;
+      fire('connect');
+      sent[0]?.resolve(
+        watchAck('in_progress', { sessionState: 'paused', pausedAt: START - 1_000 }),
+      );
+      await settle();
+      expect(onWatch).toHaveBeenCalledWith(
+        expect.objectContaining({ pausedAt: START - 1_000, deadlineAt: START + 600_000 }),
+      );
+      await wait(1_000);
+      expect(saves()).toHaveLength(0);
+    });
+  });
+
+  interface Options {
+    queued?: Record<string, QueuedAnswer>;
+    serverAnswers?: StudentAttempt['answers'];
+    deadlineAt?: number | null;
+    paused?: boolean;
+    restarting?: boolean;
+  }
+
+  /** Mounts with any options and answers attempt:watch, which leaves the deadline as it is. */
+  async function mountWith(initialProps: Options = {}, fake = fakeSocket(true)) {
+    const clock = createServerClock();
+    clock.sample(START);
+    const hook = renderHook(
+      ({ serverAnswers = {}, ...options }: Options) =>
+        useAnswer({
+          attemptId: ATTEMPT_ID,
+          serverAnswers,
+          socket: fake.app,
+          currentQuestionId: Q1,
+          clock,
+          ...options,
+        }),
+      { initialProps },
+    );
+    fake.sent[0]?.resolve(watchAck('in_progress', { deadlineAt: null }));
+    await settle();
+    return { ...fake, ...hook, clock };
+  }
+  const queuedEntry = (optionId: string, clientSeq: number): QueuedAnswer => ({
+    response: { optionId },
+    clientSeq,
+    savedAt: START,
+  });
+  const dropConnection = (fake: ReturnType<typeof fakeSocket>) => {
+    fake.socket.connected = false;
+    fake.fire('disconnect');
+  };
+  const connect = async (fake: ReturnType<typeof fakeSocket>) => {
+    fake.socket.connected = true;
+    fake.fire('connect');
+    fake.sent.at(-1)?.resolve(watchAck('in_progress', { deadlineAt: null }));
+    await settle();
+  };
+  /** Starts flush() and tells whether it has resolved. */
+  const startFlush = (flush: () => Promise<void>) => {
+    const flushed = vi.fn();
+    act(() => void flush().then(flushed));
+    return flushed;
+  };
+
+  describe('answers from the offline queue', () => {
+    it('shows and sends queued answers, and counts on from their clientSeq', async () => {
+      const { result, saves } = await mountWith({
+        queued: { [Q1]: queuedEntry('o3', 12), [Q2]: queuedEntry('o1', 4) },
+        serverAnswers: {
+          [Q1]: { response: { optionId: 'o1' }, clientSeq: 2 },
+          // Already saved: only its ack was lost.
+          [Q2]: { response: { optionId: 'o1' }, clientSeq: 4 },
+        },
+      });
+      expect(result.current.answers[Q1]).toEqual({ optionId: 'o3' });
+      expect(result.current.status).toBe('saving');
+      expect(saves().map(({ payload }) => [payload.questionId, payload.clientSeq])).toEqual([
+        [Q1, 12],
+      ]);
+      act(() => result.current.save(Q3, { text: 'x' }));
+      await wait(AUTOSAVE_DEBOUNCE_MS);
+      expect(saves()[1]?.payload.clientSeq).toBe(13);
+    });
+
+    it('takes the higher clientSeq of the queue and the tab', async () => {
+      sessionStorage.setItem(
+        `gr_pa_${ATTEMPT_ID}`,
+        JSON.stringify({ [Q1]: queuedEntry('o1', 5), [Q2]: queuedEntry('o1', 6) }),
+      );
+      const { result } = await mountWith({
+        queued: { [Q1]: queuedEntry('o2', 7), [Q2]: queuedEntry('o2', 3) },
+      });
+      expect(result.current.answers).toMatchObject({
+        [Q1]: { optionId: 'o2' },
+        [Q2]: { optionId: 'o1' },
+      });
+    });
+
+    it('gives way to a newer save from another tab, but the next edit here wins', async () => {
+      const { result, saves } = await mountWith({ queued: { [Q1]: queuedEntry('o3', 5) } });
+      saves()[0]?.resolve(saveAck(8, true));
+      await settle();
+      await wait(5_000);
+      expect(saves()).toHaveLength(1);
+      expect(result.current.status).toBe('saved');
+      act(() => result.current.save(Q1, { optionId: 'o4' }));
+      await wait(AUTOSAVE_DEBOUNCE_MS);
+      expect(saves()[1]?.payload.clientSeq).toBe(9);
+    });
+  });
+
+  describe('pacing', () => {
+    it('sends 30 waiting answers in clientSeq order, at most 10 a second and 20 in 5 s', async () => {
+      const questionId = (n: number) => `0193b3c4-5d6e-7f80-8a9b-${String(n).padStart(12, '0')}`;
+      const queued = Object.fromEntries(
+        Array.from({ length: 30 }, (_, i) => [questionId(100 - i), queuedEntry('o1', i + 1)]),
+      );
+      const { result, saves } = await mountWith({ queued });
+      // Submitting must not let them out any faster.
+      act(() => result.current.freeze());
+      const times: number[] = [];
+      for (let ms = 0; ms <= 8_000; ms += 10) {
+        for (const save of saves().slice(times.length)) {
+          times.push(ms);
+          save.resolve(saveAck(save.payload.clientSeq ?? 0));
+        }
+        await wait(10);
+      }
+
+      expect(saves().map(({ payload }) => payload.clientSeq)).toEqual(
+        Array.from({ length: 30 }, (_, i) => i + 1),
+      );
+      for (const from of times) {
+        const within = (ms: number) => times.filter((t) => t >= from && t < from + ms).length;
+        expect(within(1_000)).toBeLessThanOrEqual(10);
+        expect(within(5_000)).toBeLessThanOrEqual(20);
+      }
+      expect(result.current.status).toBe('saved');
+    });
+
+    it('sends nothing twice while its ack is on the way', async () => {
+      const { result, saves } = await mountWith();
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      await wait(AUTOSAVE_DEBOUNCE_MS);
+      act(() => result.current.freeze());
+      await wait(3_000);
+      expect(saves()).toHaveLength(1);
+    });
+  });
+
+  describe('lost acks while still connected', () => {
+    it('sends the answer again by itself, with the time of both tries', async () => {
+      const { result, saves } = await mountWith();
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      await wait(AUTOSAVE_DEBOUNCE_MS);
+      expect(saves()[0]?.payload.timeSpentMs).toBe(AUTOSAVE_DEBOUNCE_MS);
+      saves()[0]?.reject(new AckTimeoutError('answer:save'));
+      await settle();
+      await wait(1_999);
+      expect(saves()).toHaveLength(1);
+      await wait(1);
+      expect(saves()).toHaveLength(2);
+      expect(saves()[1]?.payload).toMatchObject({
+        clientSeq: 1,
+        timeSpentMs: AUTOSAVE_DEBOUNCE_MS + 2_000,
+      });
+      saves()[1]?.resolve(saveAck(1));
+      await settle();
+      expect(result.current.status).toBe('saved');
+    });
+
+    it('asks attempt:watch again before it replays anything', async () => {
+      const fake = fakeSocket(false);
+      const { result } = await mountWith({ queued: { [Q1]: queuedEntry('o1', 1) } }, fake);
+      fake.socket.connected = true;
+      fake.fire('connect');
+      fake.sent[0]?.reject(new AckTimeoutError('attempt:watch'));
+      await settle();
+      expect(result.current.status).toBe('offline');
+      await wait(2_000);
+      expect(fake.sent.map(({ event }) => event)).toEqual(['attempt:watch', 'attempt:watch']);
+      fake.sent[1]?.resolve(watchAck());
+      await settle();
+      expect(fake.saves()).toHaveLength(1);
+      expect(result.current.status).toBe('saving');
+    });
+
+    it('replays when attempt:watch is refused', async () => {
+      const fake = fakeSocket(false);
+      await mountWith({ queued: { [Q1]: queuedEntry('o1', 1) } }, fake);
+      fake.socket.connected = true;
+      fake.fire('connect');
+      fake.sent[0]?.resolve({ ok: false, error: { code: 'RATE_LIMITED', message: 'Slow down.' } });
+      await settle();
+      expect(fake.saves()).toHaveLength(1);
+    });
+  });
+
+  describe('status', () => {
+    it('is Saved before the first connection, then Offline on a drop with nothing waiting', async () => {
+      const fake = fakeSocket(false);
+      const { result } = await mountWith({}, fake);
+      expect(result.current.status).toBe('saved');
+      await connect(fake);
+      expect(result.current.status).toBe('saved');
+      dropConnection(fake);
+      expect(result.current.status).toBe('offline');
+      await connect(fake);
+      expect(result.current.status).toBe('saved');
+    });
+
+    it('is never Offline while the server restarts', async () => {
+      const fake = fakeSocket(true);
+      const { result, rerender } = await mountWith({}, fake);
+      rerender({ restarting: true });
+      dropConnection(fake);
+      expect(result.current.status).toBe('saved');
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      expect(result.current.status).toBe('saving');
+      rerender({ restarting: false });
+      expect(result.current.status).toBe('offline');
+    });
+  });
+
+  describe('flush', () => {
+    it('waits past 3 s while there is time left, until the answers are saved', async () => {
+      const fake = fakeSocket(true);
+      const { result, saves } = await mountWith({ deadlineAt: START + 600_000 }, fake);
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      dropConnection(fake);
+      const flushed = startFlush(result.current.flush);
+      await wait(60_000);
+      expect(flushed).not.toHaveBeenCalled();
+      await connect(fake);
+      expect(saves()).toHaveLength(1);
+      saves()[0]?.resolve(saveAck(1));
+      await settle();
+      expect(flushed).toHaveBeenCalled();
+    });
+
+    it('waits without a limit when there is no deadline', async () => {
+      const { result } = await mountWith();
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      const flushed = startFlush(result.current.flush);
+      await wait(600_000);
+      expect(flushed).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['at zero', 10_000, 3_000],
+      ['before the deadline', 9_000, 4_000],
+      ['after the deadline', 12_000, 3_000],
+    ])('called %s, gives up 3 s after it at the earliest', async (_name, calledAt, waits) => {
+      const { result } = await mountWith({ deadlineAt: START + 10_000 });
+      await wait(calledAt - 500);
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      await wait(500);
+      const flushed = startFlush(result.current.flush);
+      await wait(waits - 1);
+      expect(flushed).not.toHaveBeenCalled();
+      await wait(1);
+      expect(flushed).toHaveBeenCalled();
+    });
+
+    it('goes by the server clock, not the device clock', async () => {
+      const { result, clock } = await mountWith({ deadlineAt: START + 10_000 });
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      const flushed = startFlush(result.current.flush);
+      // The device runs 5 s behind the server.
+      act(() => {
+        for (let i = 0; i < 3; i += 1) clock.sample(Date.now() + 5_000);
+      });
+      await wait(7_999);
+      expect(flushed).not.toHaveBeenCalled();
+      await wait(1);
+      expect(flushed).toHaveBeenCalled();
+    });
+
+    it('is held by a pause, and a resume gives it the new deadline', async () => {
+      const { result, rerender, saves } = await mountWith({ deadlineAt: START + 10_000 });
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      const flushed = startFlush(result.current.flush);
+      saves()[0]?.resolve({ ok: false, error: { code: 'SESSION_PAUSED', message: 'Paused.' } });
+      await settle();
+      rerender({ deadlineAt: START + 10_000, paused: true });
+      await wait(60_000);
+      expect(flushed).not.toHaveBeenCalled();
+      expect(saves()).toHaveLength(1);
+
+      // 10 s were left when it paused.
+      rerender({ deadlineAt: START + 70_000, paused: false });
+      expect(saves()).toHaveLength(2);
+      await wait(12_999);
+      expect(flushed).not.toHaveBeenCalled();
+      await wait(1);
+      expect(flushed).toHaveBeenCalled();
+    });
+
+    it('resolves on a final refusal', async () => {
+      const { result, saves } = await mountWith({ deadlineAt: START + 600_000 });
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      const flushed = startFlush(result.current.flush);
+      saves()[0]?.resolve({ ok: false, error: { code: 'DEADLINE_PASSED', message: 'Late.' } });
+      await settle();
+      expect(flushed).toHaveBeenCalled();
+    });
+  });
+
+  describe('leave', () => {
+    it('marks waiting answers as dropped, forgets them and sends nothing more', async () => {
+      const fake = fakeSocket(true);
+      const { result, saves } = await mountWith({}, fake);
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      act(() => result.current.leave());
+      act(() => result.current.leave());
+      expect(sessionStorage.getItem(`gr_dr_${ATTEMPT_ID}`)).toBe('true');
+      expect(sessionStorage.getItem(`gr_pa_${ATTEMPT_ID}`)).toBe('{}');
+      dropConnection(fake);
+      await connect(fake);
+      await wait(5_000);
+      expect(saves()).toHaveLength(0);
+    });
+
+    it('marks nothing when every answer was saved', async () => {
+      const { result } = await mountWith();
+      act(() => result.current.leave());
+      expect(sessionStorage.getItem(`gr_dr_${ATTEMPT_ID}`)).toBeNull();
+    });
+
+    it('does not let a waiting submit go ahead', async () => {
+      const { result } = await mountWith({ deadlineAt: START + 1_000 });
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      const flushed = startFlush(result.current.flush);
+      act(() => result.current.leave());
+      await wait(10_000);
+      expect(flushed).not.toHaveBeenCalled();
+    });
   });
 });

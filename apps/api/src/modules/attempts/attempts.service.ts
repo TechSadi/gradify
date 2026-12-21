@@ -14,6 +14,7 @@ import {
   type RateLimit,
   RESULT_RATE_LIMIT,
   scheduledDeadline,
+  type SessionSettings,
   sessionSettingsSchema,
   type StudentAttempt,
   SUBMIT_RATE_LIMIT,
@@ -30,6 +31,7 @@ import { KeyedLock } from '../../lib/keyedLock';
 import { RATE_LIMIT_STORE, type RateLimitStore, rateLimitKey } from '../../lib/redis';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
 import { DeadlineScheduler } from '../../realtime/deadlineScheduler';
+import { RosterBatcher } from '../../realtime/rosterBatcher';
 import { SocketHub } from '../../realtime/socketHub';
 import { AuditService } from '../audit/audit.service';
 import { stateAt } from '../exams/examStatus';
@@ -50,6 +52,11 @@ const graceSchema = z
   .object({ graceSec: z.int().min(0).max(MAX_GRACE_SEC).catch(GRACE_SEC) })
   .catch({ graceSec: GRACE_SEC });
 
+/** The session's grace in seconds; anything unreadable is the default. */
+export function graceSecOf(settings: Prisma.JsonValue): number {
+  return graceSchema.parse(settings).graceSec;
+}
+
 const START_SESSION_SELECT = {
   ...ACCESS_SELECT,
   id: true,
@@ -59,6 +66,39 @@ const START_SESSION_SELECT = {
   settings: true,
   version: { select: { id: true, snapshot: true, totalPoints: true } },
 } as const;
+
+/** What creating attempts for a session reads. */
+const ATTEMPT_SESSION_SELECT = {
+  id: true,
+  ownerId: true,
+  settings: true,
+  version: { select: { id: true, totalPoints: true } },
+} as const satisfies Prisma.ExamSessionSelect;
+type AttemptSessionRow = Prisma.ExamSessionGetPayload<{ select: typeof ATTEMPT_SESSION_SELECT }>;
+
+/** A session ready to create attempts in: its frozen version and settings, parsed. */
+export interface AttemptSession {
+  id: string;
+  ownerId: string;
+  versionId: string;
+  maxScore: AttemptSessionRow['version']['totalPoints'];
+  snapshot: ExamSnapshot;
+  settings: SessionSettings;
+}
+
+/** A created attempt and whose it is. */
+export interface CreatedAttempt {
+  id: string;
+  participantId: string;
+}
+
+const LIVE_ATTEMPT_SESSION_SELECT = {
+  ...ATTEMPT_SESSION_SELECT,
+  mode: true,
+  state: true,
+  endsAt: true,
+  pausedAt: true,
+} as const satisfies Prisma.ExamSessionSelect;
 
 export interface StartResult {
   /** False when the participant had already started: the same attempt comes back. */
@@ -83,6 +123,7 @@ const FINALIZE_SELECT = {
   participantId: true,
   sessionId: true,
   startedAt: true,
+  pausedMs: true,
 } as const satisfies Prisma.AttemptSelect;
 type FinalizeRow = Prisma.AttemptGetPayload<{ select: typeof FINALIZE_SELECT }>;
 
@@ -104,7 +145,8 @@ export interface FinalizeOutcome {
   transitioned: boolean;
 }
 
-type Locked = (FinalizeOutcome & { participantId?: string }) | { notDue: number | null };
+type Locked =
+  (FinalizeOutcome & { participantId?: string; sessionId?: string }) | { notDue: number | null };
 
 /**
  * Starting, reading, autosaving and submitting an attempt (docs/ARCHITECTURE.md, Taking an exam,
@@ -120,6 +162,7 @@ export class AttemptsService implements OnModuleInit {
     private readonly scheduler: DeadlineScheduler,
     private readonly lock: KeyedLock,
     private readonly hub: SocketHub,
+    private readonly roster: RosterBatcher,
     @Inject(RATE_LIMIT_STORE) private readonly store: RateLimitStore,
   ) {}
 
@@ -141,7 +184,7 @@ export class AttemptsService implements OnModuleInit {
       select: START_SESSION_SELECT,
     });
     if (!session) throw new AppError('NOT_FOUND');
-    // Live attempts are created when the teacher presses Start (a later step).
+    // Live attempts are created by Start (SessionCommandsService) or a late join.
     const closesAt = session.closesAt?.getTime();
     if (session.mode !== 'scheduled' || closesAt === undefined) {
       throw new AppError('INVALID_TRANSITION');
@@ -154,53 +197,165 @@ export class AttemptsService implements OnModuleInit {
       });
     }
 
-    const snapshot = examSnapshotSchema.parse(session.version.snapshot);
-    const settings = sessionSettingsSchema.parse(session.settings);
-    // The id is the shuffle seed, so it is made before the insert.
-    const id = uuidv7(now);
-    const order = buildAttemptOrder(snapshot, settings, id);
-    const period = new Date(now).toISOString().slice(0, 7);
-
+    const target: AttemptSession = {
+      id: session.id,
+      ownerId: session.ownerId,
+      versionId: session.version.id,
+      maxScore: session.version.totalPoints,
+      snapshot: examSnapshotSchema.parse(session.version.snapshot),
+      settings: sessionSettingsSchema.parse(session.settings),
+    };
     const deadlineAt = scheduledDeadline(now, session.timeLimitSec, closesAt);
+    // Two starts at once: the second creates nothing and returns the first one's attempt.
     const created = await this.prisma.transaction(async (tx) => {
-      // TODO(phase 6): refuse past the plan's attempts per month (LIMIT_REACHED: attempts).
-      const { count } = await tx.attempt.createMany({
-        data: {
-          id,
-          participantId: participant.id,
-          sessionId: session.id,
-          versionId: session.version.id,
-          questionOrder: order.questionOrder,
-          optionOrders: order.optionOrders,
-          status: 'in_progress',
-          startedAt: new Date(now),
-          deadlineAt: new Date(deadlineAt),
-          maxScore: session.version.totalPoints,
-        },
-        // Two starts at once: the second creates nothing and returns the first one's attempt.
-        skipDuplicates: true,
-      });
-      if (count === 0) return false;
-      await tx.usageCounter.upsert({
-        where: { userId_period: { userId: session.ownerId, period } },
-        create: { userId: session.ownerId, period, attempts: 1 },
-        update: { attempts: { increment: 1 } },
-      });
-      return true;
+      // The teacher may have ended the exam since the read above. With the row locked, End either
+      // waits for this commit (its last pass then submits this attempt) or shows here as ended.
+      const [current] = await tx.$queryRaw<{ state: string }[]>`
+        SELECT state::text AS state FROM exam_sessions WHERE id = ${session.id}::uuid FOR SHARE`;
+      if (!current || current.state === 'ended') throw new AppError('EXAM_CLOSED');
+      return this.createAttempts(tx, target, [participant.id], { now, deadlineAt });
     });
-    if (created) {
-      // Submits even when the browser is gone (docs/ARCHITECTURE.md, The clock).
-      this.scheduler.attemptOpened();
-      this.scheduler.armAttempt(id, deadlineAt + settings.graceSec * 1_000);
-    }
-    return { created, attempt: await this.read(participant, now) };
+    this.attemptsCreated(target, created, deadlineAt);
+    return { created: created.length > 0, attempt: await this.read(participant, now) };
   }
 
-  /** GET /api/student/attempt: the participant's own attempt, or NOT_FOUND. */
+  /** A session's frozen version and settings, for createAttempts. Null if it is gone. */
+  async attemptSessionOf(sessionId: string): Promise<AttemptSession | null> {
+    const row = await this.prisma.examSession.findUnique({
+      where: { id: sessionId },
+      select: ATTEMPT_SESSION_SELECT,
+    });
+    return row ? this.toAttemptSession(row) : null;
+  }
+
+  /**
+   * Creates an in-progress attempt for each participant who has none, in the caller's
+   * transaction, and counts them toward the teacher's month. Each id is a UUIDv7 made before the
+   * insert, because it is the shuffle seed. Returns the attempts it created: a participant who
+   * already has one is skipped.
+   */
+  async createAttempts(
+    tx: Tx,
+    session: AttemptSession,
+    participantIds: readonly string[],
+    { now, deadlineAt }: { now: number; deadlineAt: number },
+  ): Promise<CreatedAttempt[]> {
+    if (participantIds.length === 0) return [];
+    // TODO(phase 6): refuse past the plan's attempts per month (LIMIT_REACHED: attempts).
+    const data = participantIds.map((participantId) => {
+      const id = uuidv7(now);
+      const order = buildAttemptOrder(session.snapshot, session.settings, id);
+      return {
+        id,
+        participantId,
+        sessionId: session.id,
+        versionId: session.versionId,
+        questionOrder: order.questionOrder,
+        optionOrders: order.optionOrders,
+        status: 'in_progress' as const,
+        startedAt: new Date(now),
+        deadlineAt: new Date(deadlineAt),
+        maxScore: session.maxScore,
+      };
+    });
+    const created = await tx.attempt.createManyAndReturn({
+      data,
+      // One attempt per participant (unique): an existing one wins and nothing else is created.
+      skipDuplicates: true,
+      select: { id: true, participantId: true },
+    });
+    if (created.length > 0) {
+      const period = new Date(now).toISOString().slice(0, 7);
+      await tx.usageCounter.upsert({
+        where: { userId_period: { userId: session.ownerId, period } },
+        create: { userId: session.ownerId, period, attempts: created.length },
+        update: { attempts: { increment: created.length } },
+      });
+    }
+    return created;
+  }
+
+  /**
+   * After the commit of createAttempts: arms a timer per attempt, so it is submitted even when
+   * the browser is gone (docs/ARCHITECTURE.md, The clock), and queues the roster rows. Pass
+   * `armed: false` while the session is paused: its resume arms them.
+   */
+  attemptsCreated(
+    session: Pick<AttemptSession, 'id' | 'settings'>,
+    created: readonly CreatedAttempt[],
+    deadlineAt: number,
+    { armed = true }: { armed?: boolean } = {},
+  ): void {
+    if (created.length === 0) return;
+    this.scheduler.attemptsOpened(created.length);
+    for (const { id, participantId } of created) {
+      if (armed) this.scheduler.armAttempt(id, deadlineAt + session.settings.graceSec * 1_000);
+      this.roster.queue(session.id, participantId);
+    }
+  }
+
+  /**
+   * Late join (docs/ARCHITECTURE.md, Start): a participant of a live exam that is running or
+   * paused who has no attempt gets one now, with `deadlineAt = endsAt`. Students who joined after
+   * Start (allowLateJoin) and lobby students who were away at Start both land here. Under the
+   * session's lock, so it can't interleave with Start, Resume or End. Returns whether it created
+   * one.
+   */
+  async ensureLiveAttempt(
+    participantId: string,
+    sessionId: string,
+    now = Date.now(),
+  ): Promise<boolean> {
+    return this.lock.run(`session:${sessionId}`, async () => {
+      const session = await this.prisma.examSession.findUnique({
+        where: { id: sessionId },
+        select: LIVE_ATTEMPT_SESSION_SELECT,
+      });
+      if (!session || session.mode !== 'live' || !session.endsAt) return false;
+      const paused = session.state === 'paused';
+      const endsAt = session.endsAt.getTime();
+      // A running exam past its end is over; the end timer is about to say so.
+      if (!paused && (session.state !== 'running' || now >= endsAt)) return false;
+      const target = await this.toAttemptSession(session);
+      const created = await this.prisma.transaction((tx) =>
+        this.createAttempts(tx, target, [participantId], { now, deadlineAt: endsAt }),
+      );
+      this.attemptsCreated(target, created, endsAt, { armed: !paused });
+      return created.length > 0;
+    });
+  }
+
+  private async toAttemptSession(row: AttemptSessionRow): Promise<AttemptSession> {
+    return {
+      id: row.id,
+      ownerId: row.ownerId,
+      versionId: row.version.id,
+      maxScore: row.version.totalPoints,
+      // Cached: versions are immutable.
+      snapshot: await this.snapshotOf(row.version.id),
+      settings: sessionSettingsSchema.parse(row.settings),
+    };
+  }
+
+  /**
+   * GET /api/student/attempt: the participant's own attempt. Without one: EXAM_CLOSED once the
+   * session has ended (there is nothing left to wait for), NOT_FOUND before.
+   */
   async read(participant: AuthenticatedParticipant, now = Date.now()): Promise<StudentAttempt> {
     const where = { participantId: participant.id, sessionId: participant.sessionId };
-    const row = await this.prisma.attempt.findFirst({ where, select: STUDENT_ATTEMPT_SELECT });
-    if (!row) throw new AppError('NOT_FOUND');
+    let row = await this.prisma.attempt.findFirst({ where, select: STUDENT_ATTEMPT_SELECT });
+    // A lobby student who was away at Start: the live exam is running, so they join it late.
+    if (!row && (await this.ensureLiveAttempt(participant.id, participant.sessionId, now))) {
+      row = await this.prisma.attempt.findFirst({ where, select: STUDENT_ATTEMPT_SELECT });
+    }
+    if (!row) {
+      const session = await this.prisma.examSession.findUnique({
+        where: { id: participant.sessionId },
+        select: ACCESS_SELECT,
+      });
+      const ended = session !== null && stateAt(session, now) === 'ended';
+      throw new AppError(ended ? 'EXAM_CLOSED' : 'NOT_FOUND');
+    }
     if (row.status === 'in_progress' && (await this.enforceDeadline(row.id, now))) {
       // Lazy enforcement: the time was up, so it is answered as submitted.
       const submitted = await this.prisma.attempt.findFirstOrThrow({
@@ -220,7 +375,11 @@ export class AttemptsService implements OnModuleInit {
   ): Promise<ClientEventAckData['attempt:watch']> {
     const attempt = await this.prisma.attempt.findFirst({
       where: { id: attemptId, participantId },
-      select: { status: true, deadlineAt: true, session: { select: ACCESS_SELECT } },
+      select: {
+        status: true,
+        deadlineAt: true,
+        session: { select: { ...ACCESS_SELECT, pausedAt: true } },
+      },
     });
     if (!attempt) throw new AppError('NOT_FOUND');
     // Lazy enforcement, so a client back after its deadline learns it was submitted.
@@ -231,6 +390,7 @@ export class AttemptsService implements OnModuleInit {
       deadlineAt: attempt.deadlineAt?.getTime() ?? null,
       serverNow: now,
       sessionState: stateAt(attempt.session, now),
+      pausedAt: attempt.session.pausedAt?.getTime() ?? null,
     };
   }
 
@@ -247,7 +407,7 @@ export class AttemptsService implements OnModuleInit {
   ): Promise<ClientEventAckData['answer:save']> {
     const attempt = await this.prisma.attempt.findFirst({
       where: { id: payload.attemptId, participantId },
-      select: { ...DEADLINE_SELECT, versionId: true },
+      select: { ...DEADLINE_SELECT, versionId: true, sessionId: true },
     });
     if (!attempt) throw new AppError('NOT_FOUND');
     if (attempt.status !== 'in_progress') throw new AppError('ATTEMPT_SUBMITTED');
@@ -264,15 +424,18 @@ export class AttemptsService implements OnModuleInit {
     if (!responseFits(question, payload.response)) throw new AppError('RESPONSE_INVALID');
 
     const saved = await this.upsertAnswer(payload, now);
-    // TODO(live step): queue a batched roster:update with the new answered count.
-    if (saved)
+    if (saved) {
+      // The answered count may have changed: the teacher's row follows in the next batch.
+      this.roster.queue(attempt.sessionId, participantId);
       return { savedAt: saved.saved_at.getTime(), clientSeq: saved.client_seq, stale: false };
+    }
     return this.staleOrSubmitted(payload);
   }
 
   /**
    * POST /api/student/attempt/submit. Idempotent: a repeat, with this key or another, returns
    * the stored result. The reason is the server's: `time_up` once the deadline has passed.
+   * SESSION_PAUSED while the teacher has paused the exam, unless it was already submitted.
    */
   async submit(participant: AuthenticatedParticipant, submitKey: string): Promise<AttemptResult> {
     await this.countCall('submit', participant.id, SUBMIT_RATE_LIMIT);
@@ -351,6 +514,8 @@ export class AttemptsService implements OnModuleInit {
           return { result: toAttemptResult(row), transitioned: false };
         }
         if (row.status !== 'in_progress' || !snapshot) throw new AppError('INVALID_TRANSITION');
+        // Only the student waits for the resume: the teacher may end a paused exam.
+        if (reason === 'student' && row.session.pausedAt) throw new AppError('SESSION_PAUSED');
         const now = Date.now();
         if (onlyIfOverdue && !isOverdue(row, now)) return { notDue: dueAt(row) };
 
@@ -367,6 +532,7 @@ export class AttemptsService implements OnModuleInit {
           }),
           transitioned: true,
           participantId: row.participantId,
+          sessionId: row.sessionId,
         };
       });
     });
@@ -375,7 +541,9 @@ export class AttemptsService implements OnModuleInit {
       this.scheduler.attemptClosed(attemptId);
       // Every tab of the student, the one that submitted too (docs/SOCKET-EVENTS.md).
       this.hub.toParticipant(outcome.participantId).emit('attempt:submitted', outcome.result);
-      // TODO(live step): batched roster:update to the teacher.
+      if (outcome.sessionId !== undefined) {
+        this.roster.queue(outcome.sessionId, outcome.participantId);
+      }
     }
     return outcome;
   }
@@ -415,8 +583,6 @@ export class AttemptsService implements OnModuleInit {
         WHERE a.attempt_id = ${row.id}::uuid AND a.question_id = g.question_id`;
     }
 
-    const deadlineAt = row.deadlineAt?.getTime() ?? write.now;
-    const startedAt = row.startedAt?.getTime();
     // A key another attempt already holds (only a client bug) is not stored, so it can't fail.
     const keyTaken =
       write.submitKey !== undefined &&
@@ -429,10 +595,7 @@ export class AttemptsService implements OnModuleInit {
         submitReason: write.reason,
         submitKey: keyTaken ? null : (write.submitKey ?? null),
         score: grade.score,
-        durationSec:
-          startedAt === undefined
-            ? null
-            : Math.max(0, Math.round((Math.min(write.now, deadlineAt) - startedAt) / 1_000)),
+        durationSec: durationSecOf(row, write.now),
       },
       select: ATTEMPT_RESULT_SELECT,
     });
@@ -555,15 +718,29 @@ export class AttemptsService implements OnModuleInit {
   }
 }
 
+/**
+ * How long the student had the exam open to answer: up to the submit, the deadline or the pause
+ * it ended in, without the pauses before that (`pausedMs`, added up by each resume).
+ */
+function durationSecOf(row: FinalizeRow, now: number): number | null {
+  if (!row.startedAt) return null;
+  const end = Math.min(
+    now,
+    row.session.pausedAt?.getTime() ?? now,
+    row.deadlineAt?.getTime() ?? now,
+  );
+  return Math.max(0, Math.round((end - row.startedAt.getTime() - row.pausedMs) / 1_000));
+}
+
 /** Past deadline + grace, in a session that isn't paused (its clock stands still). */
 function isOverdue(row: Pick<DeadlineRow, 'deadlineAt' | 'session'>, now: number): boolean {
   if (!row.deadlineAt || row.session.pausedAt) return false;
-  const { graceSec } = graceSchema.parse(row.session.settings);
+  const graceSec = graceSecOf(row.session.settings);
   return isPastDeadline({ deadlineAt: row.deadlineAt.getTime(), pausedAt: null }, graceSec, now);
 }
 
 /** When a timer should look again, or null when only a resume can move the deadline. */
 function dueAt(row: Pick<DeadlineRow, 'deadlineAt' | 'session'>): number | null {
   if (!row.deadlineAt || row.session.pausedAt) return null;
-  return row.deadlineAt.getTime() + graceSchema.parse(row.session.settings).graceSec * 1_000;
+  return row.deadlineAt.getTime() + graceSecOf(row.session.settings) * 1_000;
 }

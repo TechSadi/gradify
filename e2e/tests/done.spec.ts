@@ -1,7 +1,8 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
 import { resetJoinLimit } from './limits';
 import { join, publishScheduledExam } from './student';
+import { test } from './test';
 
 // Step 2.9: /exam/[code]/done (mockup StyleCSubmitted; DESIGN-NOTES 2.3 row 20). The real
 // submit, reload and redirect are in exam.spec.ts. Here the student joins for real, and only the

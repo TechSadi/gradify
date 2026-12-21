@@ -1,4 +1,4 @@
-import { CLIENT_EVENTS, CLOCK_PING_INTERVAL_MS } from '@gradify/shared';
+import { CLIENT_EVENTS, CLOCK_PING_INTERVAL_MS, MAX_TIMEOUT_MS } from '@gradify/shared';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { AppSocket } from '@/lib/socket';
 
@@ -18,6 +18,10 @@ export interface ServerClock {
    * halfway through the round trip; without it (REST and ack payloads), on arrival.
    */
   sample(serverNow: number, sentAt?: number, receivedAt?: number): void;
+  /** Whether the server's time has been read at least once. */
+  isSynced(): boolean;
+  /** Calls `listener` after every reading. Returns the way to stop. */
+  onSample(listener: () => void): () => void;
   /**
    * Calls `listener` each time the whole seconds left before `deadlineAt` change, and when the
    * offset changes. Returns the way to stop.
@@ -35,6 +39,7 @@ export function createServerClock(): ServerClock {
   const offsets: number[] = [];
   let offset = 0;
   const listeners = new Set<() => void>();
+  const sampleListeners = new Set<() => void>();
 
   const now = () => Date.now() + offset;
 
@@ -46,9 +51,18 @@ export function createServerClock(): ServerClock {
       offsets.push(serverNow - readAt);
       if (offsets.length > SAMPLES) offsets.shift();
       const next = median(offsets);
-      if (next === offset) return;
-      offset = next;
-      for (const listener of listeners) listener();
+      if (next !== offset) {
+        offset = next;
+        for (const listener of listeners) listener();
+      }
+      for (const listener of sampleListeners) listener();
+    },
+    isSynced: () => offsets.length > 0,
+    onSample(listener) {
+      sampleListeners.add(listener);
+      return () => {
+        sampleListeners.delete(listener);
+      };
     },
     subscribeTicks(deadlineAt, listener) {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -78,6 +92,33 @@ export function createServerClock(): ServerClock {
 
 /** The page's clock. */
 export const serverClock = createServerClock();
+
+/**
+ * Runs `run` once when the server's clock reaches `at`. Waits for a first reading, so a device
+ * with a wrong clock never runs it early, and is timed again after each one. Returns the way to
+ * stop.
+ */
+export function runAtServerTime(at: number, run: () => void, clock: ServerClock = serverClock) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    clearTimeout(timer);
+    stopListening();
+  };
+  const arm = () => {
+    clearTimeout(timer);
+    if (!clock.isSynced()) return;
+    const delay = Math.min(Math.max(0, at - clock.now()), MAX_TIMEOUT_MS);
+    timer = setTimeout(() => {
+      // Capped, or fired a moment early: wait for the rest.
+      if (clock.now() < at) return arm();
+      stop();
+      run();
+    }, delay);
+  };
+  const stopListening = clock.onSample(arm);
+  arm();
+  return stop;
+}
 
 /** Whole seconds left before a server deadline, never below 0. */
 export const secondsLeft = (deadlineAt: number, serverNow: number) =>

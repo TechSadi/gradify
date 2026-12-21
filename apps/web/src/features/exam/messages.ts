@@ -41,6 +41,12 @@ export const STUDENT_EXAM = {
     /** Shown instead of `offline` on phones; screen readers still hear the long one. */
     offlineShort: 'Offline',
   },
+  /**
+   * Under "Connection lost, reconnecting…" (mockup StyleCErrors, Offline). The title and
+   * "Retry now" are the same for the teacher: see ConnectionBanner.
+   */
+  connectionLost:
+    'Don’t worry, your answers are saved and your timer is kept on the server. Stay on this page.',
   /** After Submit exam or at zero, while the answers are sent and the exam submitted. */
   submitting: 'Submitting your answers…',
   loading: 'Loading your exam…',
@@ -77,6 +83,13 @@ export const STUDENT_EXAM = {
   replaced: {
     title: 'This tab is closed',
     body: 'You continued on another device. This tab is closed.',
+  },
+  /** Not in the mockups (step 3.3): above the exam when a live student joined after the start. */
+  lateJoin: 'You joined late, so you have less time. The exam ends at the same time for everyone.',
+  /** Not in the mockups (step 3.2): over the exam while the teacher has paused it. */
+  paused: {
+    title: 'Paused by your teacher',
+    body: 'Your timer is stopped. The exam continues when your teacher resumes it.',
   },
 } as const;
 

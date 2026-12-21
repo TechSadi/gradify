@@ -3,9 +3,14 @@ import { WEB_URL } from './tests/accounts';
 
 const isCI = Boolean(process.env['CI']);
 
-// Locally the dev servers, Docker and two browsers share one machine; more workers starve
-// Postgres and Redis of memory and requests time out, so the default is 1. Try more with
-// E2E_WORKERS=2 on a machine with room to spare. CI runners have room for Playwright's default.
+// The web app runs as a production build (next build + next start): every page is compiled
+// before the first test, so no test waits for a compile. E2E_WEB=dev uses the dev server
+// instead, which is handier while writing one test (no build, picks up edits).
+const useDevServer = process.env['E2E_WEB'] === 'dev';
+
+// Locally the servers, Docker and two browsers share one machine; too many workers starve
+// Postgres and Redis of memory and requests time out. Override with E2E_WORKERS=n.
+// CI runners have room for Playwright's default.
 const requestedWorkers = Number(process.env['E2E_WORKERS']);
 const localWorkers =
   Number.isInteger(requestedWorkers) && requestedWorkers >= 1 ? requestedWorkers : 1;
@@ -14,9 +19,10 @@ export default defineConfig({
   testDir: 'tests',
   fullyParallel: true,
   ...(isCI ? {} : { workers: localWorkers }),
-  // The dev server compiles each route on its first visit, which can take several seconds.
   timeout: 60_000,
-  expect: { timeout: 30_000 },
+  // Short, so a broken test fails fast. The dev server's first compile of a route can take
+  // longer, so it keeps the old 30 s.
+  expect: { timeout: useDevServer ? 30_000 : 10_000 },
   forbidOnly: isCI,
   // One retry on CI, where shared runners can stall a dev-server compile; none locally, so a
   // flaky test shows up here first.
@@ -34,20 +40,26 @@ export default defineConfig({
   // Needs Postgres and Redis: `pnpm db:up` and `pnpm db:migrate` first.
   webServer: [
     {
-      command: 'pnpm --filter @gradify/api dev',
+      // Built once and run, like the web app: watch mode can rebuild itself before it listens.
+      command: useDevServer
+        ? 'pnpm --filter @gradify/api dev'
+        : 'pnpm --filter @gradify/api build && pnpm --filter @gradify/api start',
       cwd: '..',
       url: 'http://localhost:4000/api/health',
       reuseExistingServer: !isCI,
       // The first compile of both apps at once is slow on small machines.
-      timeout: 180_000,
+      timeout: 360_000,
     },
     {
-      command: 'pnpm --filter @gradify/web dev',
+      command: useDevServer
+        ? 'pnpm --filter @gradify/web dev'
+        : 'pnpm --filter @gradify/web build && pnpm --filter @gradify/web start',
       cwd: '..',
       url: WEB_URL,
+      // A web app already on port 3000 (such as `pnpm dev`) is used as it is, with no build.
       reuseExistingServer: !isCI,
-      // The first compile of both apps at once is slow on small machines.
-      timeout: 180_000,
+      // A production build takes a few minutes on small machines.
+      timeout: 360_000,
     },
   ],
   globalSetup: './global-setup.ts',

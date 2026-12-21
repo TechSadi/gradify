@@ -95,6 +95,8 @@ export interface RosterRow {
   total: number;
   /** Null until submitted. */
   score: number | null;
+  /** Epoch ms of the submit; null until submitted. */
+  submittedAt: number | null;
   flagCount: number;
   lastFlag: { type: IntegrityEventType; at: number } | null;
 }

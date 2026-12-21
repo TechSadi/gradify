@@ -1,5 +1,6 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { signIn } from './accounts';
+import { test } from './test';
 
 // Step 1.8: the enforced CSP and the other headers (docs/SECURITY.md, Transport, headers and
 // browser hardening). Runs in Chromium and in WebKit at 390 px.

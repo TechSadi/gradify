@@ -49,6 +49,8 @@ export const SERVER_EVENTS = {
   PARTICIPANT_REPLACED: 'participant:replaced',
   IMPORT_PROGRESS: 'import:progress',
   IMPORT_DONE: 'import:done',
+  /** To `teacher:<userId>`: one of their sessions was created, started, paused, resumed or ended. */
+  SESSIONS_CHANGED: 'sessions:changed',
 } as const;
 export type ServerEventName = (typeof SERVER_EVENTS)[keyof typeof SERVER_EVENTS];
 
@@ -113,6 +115,8 @@ export interface ClientEventAckData {
     deadlineAt: number | null;
     serverNow: number;
     sessionState: SessionState;
+    /** The session's `pausedAt`: set while the teacher has paused a live exam. */
+    pausedAt: number | null;
   };
   /** `stale: true` means a newer save already exists, so the client drops this one. */
   'answer:save': { savedAt: number; clientSeq: number; stale: boolean };
@@ -141,7 +145,7 @@ export interface ServerEventPayloads {
   'session:started': { sessionId: string; endsAt: number; serverNow: number };
   'session:paused': { sessionId: string; pausedAt: number; serverNow: number };
   'session:resumed': { sessionId: string; endsAt: number; serverNow: number };
-  'session:ended': { sessionId: string; reason: SessionEndReason };
+  'session:ended': { sessionId: string; reason: SessionEndReason; serverNow: number };
   'lobby:count': { sessionId: string; waiting: number };
   'server:restarting': Record<string, never>;
   /** `attemptResultSchema`: the score only. */
@@ -156,6 +160,8 @@ export interface ServerEventPayloads {
     needsAttention?: number;
     error?: string;
   };
+  /** Only the id: the teacher's pages refetch what they show (GET /api/sessions, the dashboard). */
+  'sessions:changed': { sessionId: string };
 }
 
 export type ServerToClientEvents = {

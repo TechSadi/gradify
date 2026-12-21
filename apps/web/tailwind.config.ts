@@ -57,6 +57,7 @@ export default {
       danger: {
         DEFAULT: 'var(--danger)',
         solid: 'var(--danger-solid)',
+        'solid-hover': 'var(--danger-solid-hover)',
         soft: 'var(--danger-soft)',
         text: 'var(--danger-text)',
       },
