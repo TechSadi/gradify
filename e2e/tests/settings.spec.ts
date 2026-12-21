@@ -24,9 +24,10 @@ test('the dashboard greets the teacher and has no exams yet', async ({ page }) =
   await expect(stats).toHaveText([
     /Published exams\s*0/,
     /Students active now\s*0/,
-    /Attempts this month\s*0\s*of 1,000/,
     /Average score\s*—/,
   ]);
+  // Plans and usage are hidden while the app is free (step 3.8).
+  await expect(page.getByText(/free plan|attempts this month/i)).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'No exams yet' })).toBeVisible();
   await page.getByRole('tab', { name: 'Drafts' }).click();
   await expect(page.getByRole('heading', { name: 'No exams yet' })).toBeVisible();
@@ -53,14 +54,13 @@ test('Settings fits a phone: tabs, rows and dialogs', async ({ page }, testInfo)
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
 
-  await page.getByRole('tab', { name: 'Plan and usage' }).click();
-  await expect(page).toHaveURL('/settings?tab=plan');
-  await expect(page.getByRole('heading', { name: 'Free plan' })).toBeVisible();
-  await expectNoSidewaysScroll(page);
+  // No plan or usage while the app is free (step 3.8).
+  await expect(page.getByRole('tab')).toHaveText(['Profile and sign-in', 'Notifications']);
 
   await page.getByRole('tab', { name: 'Notifications' }).click();
   await expect(page).toHaveURL('/settings?tab=notifications');
-  await expect(page.getByRole('switch', { name: 'Usage limits' })).toBeDisabled();
+  await expect(page.getByRole('switch', { name: 'Results are ready' })).toBeDisabled();
+  await expect(page.getByRole('switch', { name: 'Usage limits' })).toHaveCount(0);
   await expectNoSidewaysScroll(page);
 });
 

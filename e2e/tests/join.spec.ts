@@ -133,3 +133,21 @@ test('a name already in the session is refused', async ({ page, request }) => {
   await expect(page).toHaveURL(new RegExp(`/j/${code}$`));
   await expectNoSidewaysScroll(page);
 });
+
+test('a student who comes too late, with late joining off, is told why', async ({ page }) => {
+  // The API's side is in student.int-spec.ts; this is the card.
+  await page.route('**/api/student/lookup', (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: { code: 'LATE_JOIN_OFF', message: 'This exam has already started.' } },
+    }),
+  );
+  await page.goto(`/j/${code}`);
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'This exam has already started' }),
+  ).toBeFocused();
+  await expect(page.getByText(/Your teacher turned off joining late/)).toBeVisible();
+  await expect(button(page, 'Join a different exam')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Go to homepage' })).toBeVisible();
+  await expectNoSidewaysScroll(page);
+});

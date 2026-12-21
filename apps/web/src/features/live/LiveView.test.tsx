@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import type { Ack, LiveSession, RosterRow, SessionCounts } from '@gradify/shared';
+import {
+  type Ack,
+  ERROR_MESSAGES,
+  type LiveSession,
+  type RosterRow,
+  SESSION_END_ACK_TIMEOUT_MS,
+  type SessionCounts,
+} from '@gradify/shared';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,7 +37,7 @@ type WatchAck = Ack<Snapshot>;
 type Reply = (event: string, payload: unknown) => unknown;
 
 /** A stand-in for createSocket: the test connects it and sends server events by hand. */
-function fakeSocket(answer: () => WatchAck, reply?: Reply) {
+function fakeSocket(answer: () => WatchAck | Promise<WatchAck>, reply?: Reply) {
   const handlers = new Map<string, Set<(...args: unknown[]) => void>>();
   const socket = {
     connected: false,
@@ -43,7 +50,7 @@ function fakeSocket(answer: () => WatchAck, reply?: Reply) {
       return socket;
     },
   };
-  const emitWithAck = vi.fn(async (event: string, payload: unknown) => {
+  const emitWithAck = vi.fn(async (event: string, payload: unknown, _timeoutMs?: number) => {
     if (event === 'live:watch') return answer();
     if (event === 'clock:ping') return { ok: true, data: { serverNow: Date.now() } };
     return reply ? reply(event, payload) : { ok: true, data: {} };
@@ -92,7 +99,10 @@ const names = () =>
     .slice(1)
     .map((row) => row.querySelector('.truncate')?.textContent);
 
-async function renderLive(answer: () => WatchAck = () => snapshot(), reply?: Reply) {
+async function renderLive(
+  answer: () => WatchAck | Promise<WatchAck> = () => snapshot(),
+  reply?: Reply,
+) {
   const fake = fakeSocket(answer, reply);
   mocks.createSocket.mockReturnValue(fake.app);
   const view = render(<LiveView sessionId={SESSION_ID} />);
@@ -211,6 +221,12 @@ describe('LiveView', () => {
     expect(screen.getByText('No students have joined yet.')).toBeTruthy();
   });
 
+  it.each(['live', 'scheduled'] as const)('says nobody joined an ended %s one', async (mode) => {
+    await renderLive(() => snapshot([], { ...LIVE_SESSION, mode, state: 'ended' }));
+    expect(screen.getByText('No students joined this session.')).toBeTruthy();
+    expect(screen.queryByText('No students have joined yet.')).toBeNull();
+  });
+
   it('says loading until the snapshot arrives', () => {
     const fake = fakeSocket(() => snapshot());
     mocks.createSocket.mockReturnValue(fake.app);
@@ -323,6 +339,17 @@ describe('LiveView: running the exam', () => {
     expect(screen.getByRole('button', { name: 'Start exam' })).toBeTruthy();
   });
 
+  it('says to bring the students back when Start finds none of them connected', async () => {
+    const message = ERROR_MESSAGES.NO_STUDENTS_CONNECTED;
+    await renderLive(undefined, () => ({
+      ok: false,
+      error: { code: 'NO_STUDENTS_CONNECTED', message },
+    }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Start exam' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(message);
+    expect(screen.getByRole('button', { name: 'Start exam' })).toHaveProperty('disabled', false);
+  });
+
   it('says the command didn’t go through when no ack comes in 8 s', async () => {
     await renderLive(undefined, async () => {
       throw new AckTimeoutError('session:start');
@@ -423,7 +450,11 @@ describe('LiveView: running the exam', () => {
     const dialog = await screen.findByRole('dialog', { name: 'End the exam now?' });
     await ue.click(within(dialog).getByRole('button', { name: 'End exam now' }));
 
-    expect(emitWithAck).toHaveBeenCalledWith('session:end', { sessionId: SESSION_ID });
+    expect(emitWithAck).toHaveBeenCalledWith(
+      'session:end',
+      { sessionId: SESSION_ID },
+      SESSION_END_ACK_TIMEOUT_MS,
+    );
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await send('session:ended', {
       sessionId: SESSION_ID,
@@ -702,5 +733,325 @@ describe('LiveView: continuing on another device', () => {
       serverNow: Date.now(),
     });
     expect(screen.queryByRole('button', { name: /^Actions for/ })).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Cancel an unused lobby, a slow end, and a watch that fails
+// ---------------------------------------------------------------------------
+
+const CANCEL = 'Cancel session';
+const CANCEL_TITLE = 'Cancel this session?';
+const ALREADY_CHANGED = {
+  ok: false,
+  error: { code: 'INVALID_TRANSITION', message: ERROR_MESSAGES.INVALID_TRANSITION },
+};
+
+/** An answer the test gives later. */
+function deferred() {
+  let resolve: (value: unknown) => void = () => {};
+  let reject: (error: Error) => void = () => {};
+  const promise = new Promise<unknown>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const endedEvent = () => ({ sessionId: SESSION_ID, reason: 'teacher', serverNow: Date.now() });
+
+describe('LiveView: cancelling the lobby', () => {
+  beforeEach(() => mocks.createSocket.mockReset());
+
+  async function openCancel() {
+    const ue = userEvent.setup();
+    await ue.click(screen.getByRole('button', { name: CANCEL }));
+    return { ue, dialog: await screen.findByRole('dialog', { name: CANCEL_TITLE }) };
+  }
+
+  it('asks first, and Cancel keeps the lobby', async () => {
+    const { emitWithAck } = await renderLive();
+    const { ue, dialog } = await openCancel();
+    expect(
+      within(dialog).getByText(
+        'Students in the waiting room will see that this exam is closed. This can’t be undone.',
+      ),
+    ).toBeTruthy();
+    await expectAccessible(dialog);
+    await ue.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(commandsSent(emitWithAck)).toEqual([]);
+    expect(screen.getByRole('button', { name: 'Start exam' })).toBeTruthy();
+  });
+
+  it('ends the session on confirm, then shows Exam ended', async () => {
+    const { emitWithAck } = await renderLive(undefined, () => ({
+      ok: true,
+      data: { submitted: 0 },
+    }));
+    const { ue, dialog } = await openCancel();
+    await ue.click(within(dialog).getByRole('button', { name: CANCEL }));
+
+    expect(commandsSent(emitWithAck)).toEqual(['session:end']);
+    expect(await screen.findByRole('heading', { name: 'Exam ended' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: CANCEL })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start exam' })).toBeNull();
+    expect(screen.queryByText('482 913')).toBeNull();
+  });
+
+  it('shows a failure in the dialog, which stays open', async () => {
+    await renderLive(undefined, async () => {
+      throw new AckTimeoutError('session:end');
+    });
+    const { ue, dialog } = await openCancel();
+    await ue.click(within(dialog).getByRole('button', { name: CANCEL }));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'That didn’t go through. Try again.',
+    );
+    expect(screen.getByRole('dialog', { name: CANCEL_TITLE })).toBeTruthy();
+  });
+
+  it('leaves no Start error behind on the ended page', async () => {
+    await renderLive(undefined, (event) =>
+      event === 'session:start'
+        ? { ok: false, error: { code: 'NO_STUDENTS', message: ERROR_MESSAGES.NO_STUDENTS } }
+        : { ok: true, data: { submitted: 0 } },
+    );
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Start exam' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    const { ue, dialog } = await openCancel();
+    await ue.click(within(dialog).getByRole('button', { name: CANCEL }));
+    await screen.findByRole('heading', { name: 'Exam ended' });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each<[string, Partial<LiveSession>]>([
+    ['a running exam', { state: 'running', startedAt: 1, endsAt: Date.now() + FIFTEEN_MIN }],
+    ['an ended one', { state: 'ended' }],
+    ['a scheduled one', { mode: 'scheduled', state: 'scheduled' }],
+  ])('is not offered for %s', async (_name, changes) => {
+    await renderLive(() => snapshot([], { ...LIVE_SESSION, ...changes }));
+    expect(screen.queryByRole('button', { name: CANCEL })).toBeNull();
+  });
+
+  it('closes its dialog when the exam starts from another tab', async () => {
+    const { send, emitWithAck } = await renderLive();
+    await openCancel();
+    await send('session:started', {
+      sessionId: SESSION_ID,
+      endsAt: Date.now() + FIFTEEN_MIN,
+      serverNow: Date.now(),
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(commandsSent(emitWithAck)).toEqual([]);
+  });
+});
+
+describe('LiveView: an end that takes long', () => {
+  beforeEach(() => {
+    mocks.createSocket.mockReset();
+    vi.useFakeTimers();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const click = (element: HTMLElement) => act(async () => element.click());
+  const confirmButton = () =>
+    within(screen.getByRole('dialog')).getByRole('button', {
+      name: 'End exam now',
+    }) as HTMLButtonElement;
+
+  async function confirmEnd() {
+    const answer = deferred();
+    const view = await renderLive(
+      () => runningSnapshot(),
+      () => answer.promise,
+    );
+    await click(screen.getByRole('button', { name: 'End exam now' }));
+    await click(confirmButton());
+    return { ...view, answer };
+  }
+
+  it('keeps the dialog busy until an ack that comes after 20 s', async () => {
+    const { answer } = await confirmEnd();
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(confirmButton().disabled).toBe(true);
+    expect(confirmButton().getAttribute('aria-busy')).toBe('true');
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    await act(async () => answer.resolve({ ok: true, data: { submitted: 300 } }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Exam ended' })).toBeTruthy();
+  });
+
+  it.each<[string, (answer: ReturnType<typeof deferred>) => void]>([
+    ['refused as already ended', (answer) => answer.resolve(ALREADY_CHANGED)],
+    ['never answered', (answer) => answer.reject(new AckTimeoutError('session:end'))],
+  ])('moves on at session:ended, with no error when the command is %s', async (_name, finish) => {
+    const { answer, send } = await confirmEnd();
+    await send('session:ended', endedEvent());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Exam ended' })).toBeTruthy();
+    await act(async () => finish(answer));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('shows no error when the session had already ended, and asks for its state', async () => {
+    let session = runningSession();
+    const { emitWithAck } = await renderLive(
+      () => runningSnapshot(session),
+      () => {
+        session = { ...session, state: 'ended' };
+        return ALREADY_CHANGED;
+      },
+    );
+    await click(screen.getByRole('button', { name: 'End exam now' }));
+    await click(confirmButton());
+    expect(emitWithAck.mock.calls.filter(([event]) => event === 'live:watch')).toHaveLength(2);
+    expect(screen.getByRole('heading', { name: 'Exam ended' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('opens the dialog again with the error when it was closed meanwhile', async () => {
+    const { answer } = await confirmEnd();
+    await click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await act(async () => answer.reject(new AckTimeoutError('session:end')));
+    expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toBe(
+      'That didn’t go through. Try again.',
+    );
+  });
+});
+
+describe('LiveView: a watch that fails', () => {
+  beforeEach(() => {
+    mocks.createSocket.mockReset();
+    vi.useFakeTimers();
+    // No jitter, so the waits are exact.
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const RECONNECTING = 'Reconnecting…';
+  const refusal = (code: 'RATE_LIMITED' | 'INTERNAL_ERROR' | 'NOT_FOUND'): WatchAck => ({
+    ok: false,
+    error: { code, message: ERROR_MESSAGES[code] },
+  });
+  const watches = (emit: ReturnType<typeof vi.fn>) =>
+    emit.mock.calls.filter(([event]) => event === 'live:watch').length;
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  /** A view with its snapshot, whose watch after a reconnect gets `answers.next`. */
+  async function reconnected(next: () => WatchAck | Promise<WatchAck>) {
+    const answers = { next: (): WatchAck | Promise<WatchAck> => snapshot() };
+    const view = await renderLive(() => answers.next());
+    answers.next = next;
+    await view.disconnect();
+    await view.connect();
+    return { ...view, answers };
+  }
+
+  it.each<[string, () => WatchAck | Promise<WatchAck>]>([
+    ['no ack', () => Promise.reject(new AckTimeoutError('live:watch'))],
+    ['RATE_LIMITED', () => refusal('RATE_LIMITED')],
+    ['INTERNAL_ERROR', () => refusal('INTERNAL_ERROR')],
+  ])('says Reconnecting… and watches again until it works, after %s', async (_name, next) => {
+    const { answers, emitWithAck } = await reconnected(next);
+    expect(watches(emitWithAck)).toBe(2);
+    expect(screen.getByText(RECONNECTING)).toBeTruthy();
+    expect(names()).toEqual(['Aminata K.', 'Moussa D.']);
+
+    answers.next = () => snapshot([rosterRow(4, { name: 'Awa B.' })]);
+    await wait(2_000);
+    expect(watches(emitWithAck)).toBe(3);
+    expect(screen.queryByText(RECONNECTING)).toBeNull();
+    expect(names()).toEqual(['Awa B.']);
+
+    await wait(60_000);
+    expect(watches(emitWithAck)).toBe(3);
+  });
+
+  it('waits 2, 4, 8, then 10 s each time', async () => {
+    const { emitWithAck } = await reconnected(() => refusal('INTERNAL_ERROR'));
+    let expected = 2;
+    for (const delay of [2_000, 4_000, 8_000, 10_000, 10_000]) {
+      await wait(delay - 1);
+      expect(watches(emitWithAck)).toBe(expected);
+      await wait(1);
+      expect(watches(emitWithAck)).toBe(++expected);
+      expect(screen.getByText(RECONNECTING)).toBeTruthy();
+    }
+  });
+
+  it('stops while disconnected: the next connection watches, starting over at 2 s', async () => {
+    const { emitWithAck, disconnect, connect } = await reconnected(() => refusal('INTERNAL_ERROR'));
+    await wait(2_000);
+    expect(watches(emitWithAck)).toBe(3);
+    await disconnect();
+    await wait(60_000);
+    expect(watches(emitWithAck)).toBe(3);
+    // Only the banner of a lost connection.
+    expect(screen.getByText('Connection lost, reconnecting…')).toBeTruthy();
+    expect(screen.queryByText(RECONNECTING)).toBeNull();
+
+    await connect();
+    expect(watches(emitWithAck)).toBe(4);
+    await wait(2_000);
+    expect(watches(emitWithAck)).toBe(5);
+  });
+
+  it('stops when the session is not found any more', async () => {
+    const { answers, emitWithAck } = await reconnected(() => refusal('INTERNAL_ERROR'));
+    answers.next = () => refusal('NOT_FOUND');
+    await wait(60_000);
+    expect(watches(emitWithAck)).toBe(3);
+    expect(screen.getByRole('heading', { name: ERROR_MESSAGES.NOT_FOUND })).toBeTruthy();
+    expect(screen.queryByText(RECONNECTING)).toBeNull();
+  });
+
+  it('stops when the page closes', async () => {
+    const { emitWithAck, unmount } = await reconnected(() => refusal('INTERNAL_ERROR'));
+    unmount();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(watches(emitWithAck)).toBe(2);
+  });
+
+  it('ignores the failure of an older watch', async () => {
+    const older = deferred();
+    const { answers, emitWithAck, disconnect, connect } = await reconnected(
+      () => older.promise as Promise<WatchAck>,
+    );
+    answers.next = () => snapshot();
+    await disconnect();
+    await connect();
+    await act(async () => older.reject(new AckTimeoutError('live:watch')));
+    expect(screen.queryByText(RECONNECTING)).toBeNull();
+    await wait(60_000);
+    expect(watches(emitWithAck)).toBe(3);
+  });
+
+  it('keeps the error card when the first load fails, and recovers by itself', async () => {
+    let answer = refusal('INTERNAL_ERROR');
+    const { emitWithAck } = await renderLive(() => answer);
+    expect(screen.getByText('We couldn’t load the live classroom')).toBeTruthy();
+    expect(screen.queryByText(RECONNECTING)).toBeNull();
+    answer = snapshot();
+    await wait(2_000);
+    expect(watches(emitWithAck)).toBe(2);
+    expect(names()).toEqual(['Aminata K.', 'Moussa D.']);
+  });
+
+  it('Try again on the error card replaces the retry that was waiting', async () => {
+    let answer = refusal('INTERNAL_ERROR');
+    const { emitWithAck } = await renderLive(() => answer);
+    answer = snapshot();
+    await act(async () => screen.getByRole('button', { name: 'Try again' }).click());
+    expect(names()).toEqual(['Aminata K.', 'Moussa D.']);
+    await wait(60_000);
+    expect(watches(emitWithAck)).toBe(2);
   });
 });

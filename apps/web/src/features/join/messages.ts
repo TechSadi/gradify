@@ -62,6 +62,12 @@ export const JOIN_ERRORS = {
     body: 'The exam window has ended, so new answers can’t be submitted. Contact your teacher if you think this is a mistake.',
     action: 'Join a different exam',
   },
+  /** Not in the mockups (step 3.8): a live exam under way with late joining off. */
+  lateJoinOff: {
+    title: 'This exam has already started',
+    body: 'Your teacher turned off joining late, so you can’t join this exam now. Talk to your teacher if you think this is a mistake.',
+    action: 'Join a different exam',
+  },
   full: {
     title: 'This session is full',
     body: (limit: number = MAX_STUDENTS_PER_SESSION) =>

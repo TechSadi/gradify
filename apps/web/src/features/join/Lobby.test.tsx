@@ -2,21 +2,23 @@
 import type { StudentSessionInfo } from '@gradify/shared';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@/lib/api';
 import { expectAccessible } from '@/test/axe';
 import { errorResponse, jsonResponse } from '@/test/fixtures';
 import { stubApi } from '@/test/render';
-import { Lobby } from './Lobby';
+import { Lobby, START_SPREAD_MS } from './Lobby';
 import { clearStudentTokens } from './studentApi';
 
 const mocks = vi.hoisted(() => ({
   createSocket: vi.fn(),
   resolveSession: vi.fn(),
   replace: vi.fn(),
+  push: vi.fn(),
 }));
 vi.mock('@/lib/socket', () => ({ createSocket: mocks.createSocket }));
 vi.mock('@/features/exam/useStudentSession', () => ({ resolveSession: mocks.resolveSession }));
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn(), replace: mocks.replace }),
+  useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
 }));
 
 const GET = 'GET /api/student/attempt';
@@ -106,6 +108,7 @@ describe('Lobby', () => {
     mocks.createSocket.mockReset();
     mocks.resolveSession.mockReset();
     mocks.replace.mockReset();
+    mocks.push.mockReset();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -175,22 +178,177 @@ describe('Lobby', () => {
     expect(mocks.replace).not.toHaveBeenCalled();
   });
 
-  it('moves to the exam on session:started, once the attempt loads', async () => {
-    let started = false;
-    const { api, fire } = await renderLobby(() =>
-      started ? jsonResponse(200, ATTEMPT) : notStarted(),
-    );
-    expect(mocks.replace).not.toHaveBeenCalled();
-
-    started = true;
-    await fire('session:started', {
+  describe('when the exam starts, ends or the server is busy', () => {
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const started = {
       sessionId: SESSION_ID,
       endsAt: 1_765_000_900_000,
       serverNow: 1_765_000_000_000,
+    };
+    const ended = (sessionId = SESSION_ID) => ({ sessionId, reason: 'teacher', serverNow: 1 });
+    const closedCard = () => screen.queryByRole('heading', { name: 'This exam is closed' });
+    const busy = (retryAfterSec?: number) => {
+      const response = errorResponse(429, 'RATE_LIMITED');
+      if (retryAfterSec) response.headers.set('Retry-After', String(retryAfterSec));
+      return response;
+    };
+    const offline = (): Response => {
+      throw new TypeError('Failed to fetch');
+    };
+    const fatal = (code: string) => {
+      const [, options] = mocks.createSocket.mock.calls[0] as [
+        unknown,
+        { onFatal: (code: string) => void },
+      ];
+      act(() => options.onFatal(code));
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
     });
-    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(`/exam/${CODE}`));
-    expect(mocks.replace).toHaveBeenCalledTimes(1);
-    expect(api.sent.at(-1)?.route).toBe(GET);
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('moves to the exam on session:started without asking for the attempt', async () => {
+      const { api, fire } = await renderLobby();
+      const before = gets(api);
+      await fire('session:started', started);
+      await fire('session:started', started);
+      await wait(START_SPREAD_MS);
+      expect(mocks.replace).toHaveBeenCalledExactlyOnceWith(`/exam/${CODE}`);
+      await wait(60_000);
+      expect(gets(api)).toBe(before);
+    });
+
+    it('does not move once the page is left', async () => {
+      const { fire, unmount } = await renderLobby();
+      await fire('session:started', started);
+      unmount();
+      await wait(START_SPREAD_MS);
+      expect(mocks.replace).not.toHaveBeenCalled();
+    });
+
+    it('asks again after a 429, not before Retry-After, then moves', async () => {
+      const answers = [() => busy(20), () => jsonResponse(200, ATTEMPT)];
+      const { api, fire } = await renderLobby(() => answers.shift()!());
+      expect(gets(api)).toBe(1);
+      // A reconnect must not jump the wait, nor start a second chain.
+      await fire('connect');
+      await wait(19_900);
+      expect(gets(api)).toBe(1);
+      expect(mocks.replace).not.toHaveBeenCalled();
+      await wait(2_000);
+      expect(gets(api)).toBe(2);
+      expect(mocks.replace).toHaveBeenCalledExactlyOnceWith(`/exam/${CODE}`);
+    });
+
+    it.each([
+      ['a 5xx', () => errorResponse(503, 'INTERNAL_ERROR')],
+      ['a lost connection', offline],
+    ])('keeps asking after %s, more and more slowly, until there is an answer', async (_, fail) => {
+      let answer: () => Response = fail;
+      const { api } = await renderLobby(() => answer());
+      await wait(15_000);
+      const early = gets(api);
+      expect(early).toBeGreaterThanOrEqual(4);
+      await wait(60_000);
+      expect(gets(api) - early).toBeLessThanOrEqual(5);
+      answer = () => jsonResponse(200, ATTEMPT);
+      await wait(30_000);
+      expect(mocks.replace).toHaveBeenCalledExactlyOnceWith(`/exam/${CODE}`);
+    });
+
+    it('asks at once when the connection is back after a lost one', async () => {
+      const answers = [offline, () => jsonResponse(200, ATTEMPT)];
+      const { fire } = await renderLobby(() => answers.shift()!());
+      await fire('connect');
+      await wait(0);
+      expect(mocks.replace).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not ask again after NOT_FOUND by itself', async () => {
+      const { api } = await renderLobby();
+      await wait(120_000);
+      expect(gets(api)).toBe(1);
+    });
+
+    it('stops asking when the page is left', async () => {
+      const { api, unmount } = await renderLobby(() => busy());
+      unmount();
+      await wait(120_000);
+      expect(gets(api)).toBe(1);
+    });
+
+    it('stops asking when the student continues on another device', async () => {
+      const { api } = await renderLobby(() => busy());
+      fatal('PARTICIPANT_REPLACED');
+      await wait(120_000);
+      expect(gets(api)).toBe(1);
+    });
+
+    it('does not move when the student continues on another device just after the start', async () => {
+      const { fire } = await renderLobby();
+      await fire('session:started', started);
+      fatal('PARTICIPANT_REPLACED');
+      await wait(START_SPREAD_MS);
+      expect(mocks.replace).not.toHaveBeenCalled();
+      expect(screen.getByRole('heading', { name: 'This tab is closed' })).toBeTruthy();
+    });
+
+    it('opens the room once a busy server lets it find the session', async () => {
+      stubApi({ [GET]: notStarted });
+      const fake = fakeSocket();
+      mocks.createSocket.mockReturnValue(fake.app);
+      mocks.resolveSession
+        .mockRejectedValueOnce(new ApiError('RATE_LIMITED', 'msg', 429))
+        .mockResolvedValue({ info: INFO, token: 'token' });
+      render(<Lobby code={CODE} />);
+      await wait(0);
+      expect(mocks.createSocket).not.toHaveBeenCalled();
+      await wait(1_000);
+      expect(mocks.createSocket).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['EXAM_CLOSED', () => errorResponse(409, 'EXAM_CLOSED')],
+      ['NOT_FOUND', notStarted],
+    ])('shows the closed card on session:ended (the attempt: %s)', async (_, answer) => {
+      let current = notStarted;
+      const { fire, close, container } = await renderLobby(() => current());
+      await fire('session:ended', ended('0193b3c4-5d6e-7f80-8a9b-0000000000ff'));
+      await wait(0);
+      expect(closedCard()).toBeNull();
+      current = answer;
+      await fire('session:ended', ended());
+      await wait(0);
+      expect(closedCard()).not.toBeNull();
+      expect(screen.queryByText(/Waiting for your teacher/)).toBeNull();
+      expect(close).toHaveBeenCalled();
+      expect(mocks.replace).not.toHaveBeenCalled();
+      vi.useRealTimers();
+      await expectAccessible(container);
+    });
+
+    it('sends a student who has an attempt to it when the session ends', async () => {
+      let answer = notStarted;
+      const { fire } = await renderLobby(() => answer());
+      answer = () => jsonResponse(200, ATTEMPT);
+      await fire('session:ended', ended());
+      await wait(0);
+      expect(closedCard()).toBeNull();
+      expect(mocks.replace).toHaveBeenCalledExactlyOnceWith(`/exam/${CODE}`);
+    });
+
+    it('shows the closed card when the exam had ended before the page opened', async () => {
+      const { api } = await renderLobby(() => errorResponse(409, 'EXAM_CLOSED'));
+      await wait(0);
+      expect(closedCard()).not.toBeNull();
+      act(() => screen.getByRole('button', { name: 'Join a different exam' }).click());
+      expect(mocks.push).toHaveBeenCalledWith('/join');
+      await wait(120_000);
+      expect(gets(api)).toBe(1);
+    });
   });
 
   it('ignores session:started for another session', async () => {
@@ -243,6 +401,7 @@ describe('Lobby', () => {
     const { unmount, listeners } = await renderLobby();
     unmount();
     expect(listeners('session:started')).toBe(0);
+    expect(listeners('session:ended')).toBe(0);
     expect(listeners('connect')).toBe(0);
   });
 });

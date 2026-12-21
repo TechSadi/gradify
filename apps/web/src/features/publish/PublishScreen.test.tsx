@@ -101,6 +101,8 @@ describe('PublishScreen', () => {
     expect(review()).toContain('Data Structures quiz · 3 questions · 4 points');
     expect(review()).toContain('Every question has a correct answer');
     expect(review()).toContain('Time limit set');
+    expect(screen.getByText('The most students who can join one session')).toBeDefined();
+    expect(container.textContent).not.toContain('Free plan');
     expect(screen.queryByRole('note')).toBeNull();
     await expectAccessible(container);
   });

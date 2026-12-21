@@ -299,6 +299,73 @@ describe('DeadlineScheduler', () => {
       );
     });
 
+    it('tries again after a failed end, until one succeeds', async () => {
+      endLive.mockRejectedValueOnce(new Error('asleep')).mockRejectedValueOnce(new Error('no'));
+      scheduler.armSessionEnd('s', Date.now() + 1_000);
+
+      await jest.advanceTimersByTimeAsync(1_000 + RETRY_MS - 1);
+      expect(endLive).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1 + RETRY_MS);
+      expect(endLive).toHaveBeenCalledTimes(3);
+      await jest.advanceTimersByTimeAsync(RETRY_MS * 3);
+      expect(endLive).toHaveBeenCalledTimes(3);
+    });
+
+    it('drops the retry on stop, even when the end fails after it', async () => {
+      let fail: (error: Error) => void = () => undefined;
+      endLive.mockRejectedValueOnce(new Error('down'));
+      endLive.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+      scheduler.armSessionEnd('waiting', Date.now());
+      await jest.advanceTimersByTimeAsync(0);
+      scheduler.armSessionEnd('running', Date.now());
+      await jest.advanceTimersByTimeAsync(0);
+
+      scheduler.stop();
+      fail(new Error('down'));
+      await jest.advanceTimersByTimeAsync(RETRY_MS * 3);
+
+      expect(endLive.mock.calls).toEqual([['waiting'], ['running']]);
+    });
+
+    it('drops the retry of a session that ended another way', async () => {
+      endLive.mockRejectedValueOnce(new Error('down'));
+      scheduler.armSessionEnd('s', Date.now());
+      await jest.advanceTimersByTimeAsync(0);
+
+      scheduler.sessionEnded('s');
+      await jest.advanceTimersByTimeAsync(RETRY_MS * 3);
+
+      expect(endLive).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not try again when the session ended while the failing try was running', async () => {
+      let fail: (error: Error) => void = () => undefined;
+      endLive.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+      scheduler.armSessionEnd('s', Date.now());
+      await jest.advanceTimersByTimeAsync(0);
+
+      scheduler.sessionEnded('s');
+      fail(new Error('down'));
+      await jest.advanceTimersByTimeAsync(RETRY_MS * 3);
+
+      expect(endLive).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the later time a resume armed while the failing try was running', async () => {
+      let fail: (error: Error) => void = () => undefined;
+      endLive.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+      scheduler.armSessionEnd('s', Date.now());
+      await jest.advanceTimersByTimeAsync(0);
+
+      scheduler.armSessionEnd('s', Date.now() + 60_000);
+      fail(new Error('down'));
+      await jest.advanceTimersByTimeAsync(59_999);
+      expect(endLive).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(endLive).toHaveBeenCalledTimes(2);
+    });
+
     it('fires nothing after stop', async () => {
       scheduler.armSessionEnd('s', Date.now() + 1_000);
 
@@ -337,6 +404,19 @@ describe('DeadlineScheduler', () => {
       expect(endLive.mock.calls).toEqual([['due']]);
       await jest.advanceTimersByTimeAsync(10_000);
       expect(endLive.mock.calls).toEqual([['due'], ['later']]);
+    });
+
+    it('tries again when ending one that was already due fails', async () => {
+      liveSessions = [{ id: 'due', due_at: new Date(Date.now() - 1_000) }];
+      endLive.mockRejectedValueOnce(new Error('database asleep'));
+
+      scheduler.onApplicationBootstrap();
+      await scheduler.whenRecovered();
+      await jest.advanceTimersByTimeAsync(RETRY_MS - 1);
+      expect(endLive).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1 + RETRY_MS * 3);
+
+      expect(endLive.mock.calls).toEqual([['due'], ['due']]);
     });
 
     it('asks only for running live sessions that are not paused (their clock stands still)', async () => {

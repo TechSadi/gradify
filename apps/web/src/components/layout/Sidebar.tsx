@@ -6,6 +6,7 @@ import { Logo } from '@/components/brand/Logo';
 import { Avatar } from '@/components/common/Avatar';
 import { UsageMeter } from '@/components/common/UsageMeter';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { SHOW_PLANS } from '@/lib/features';
 import { cn } from '@/lib/utils';
 import { AccountMenu } from './AccountMenu';
 import { activeItem, NAV_ITEMS } from './navigation';
@@ -13,7 +14,7 @@ import type { ShellTeacher } from './types';
 
 interface SidebarProps {
   teacher: ShellTeacher;
-  /** Attempts this month. */
+  /** Attempts this month, for the plan meter (SHOW_PLANS). */
   attempts: { used: number; limit: number };
   onSignOut: () => void;
 }
@@ -74,16 +75,19 @@ export function Sidebar({ teacher, attempts, onSignOut }: SidebarProps) {
         </ul>
       </nav>
 
-      <div className="mt-auto pt-6 max-lg:hidden">
-        <UsageMeter
-          variant="compact"
-          label="Free plan"
-          used={attempts.used}
-          limit={attempts.limit}
-          unit="attempts this month"
-        />
-      </div>
-      <div className="pt-3.5 max-lg:mt-auto">
+      {SHOW_PLANS && (
+        <div className="mt-auto pt-6 max-lg:hidden">
+          <UsageMeter
+            variant="compact"
+            label="Free plan"
+            used={attempts.used}
+            limit={attempts.limit}
+            unit="attempts this month"
+          />
+        </div>
+      )}
+      {/* The first block with mt-auto sits at the bottom, with the rest under it. */}
+      <div className={cn('pt-3.5', SHOW_PLANS ? 'max-lg:mt-auto' : 'mt-auto')}>
         <AccountMenu teacher={teacher} onSignOut={onSignOut} side="top" align="start">
           <button
             type="button"

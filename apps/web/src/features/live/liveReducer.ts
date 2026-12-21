@@ -13,6 +13,8 @@ export interface LiveState {
   roster: RosterRow[];
   /** Safe to show, when status is 'error'. */
   error: string | null;
+  /** A later watch failed, so what is shown may be old, until the next snapshot. */
+  isStale: boolean;
   /** Why the session ended, when this page saw it end. */
   endedReason: SessionEndReason | null;
 }
@@ -33,6 +35,7 @@ export const INITIAL_LIVE_STATE: LiveState = {
   counts: null,
   roster: [],
   error: null,
+  isStale: false,
   endedReason: null,
 };
 
@@ -72,6 +75,7 @@ export function liveReducer(state: LiveState, action: LiveAction): LiveState {
         counts: action.counts,
         roster: [...action.roster].sort(byJoinTime),
         error: null,
+        isStale: false,
       };
     case 'update':
       // Before the snapshot there is nothing to merge into; the snapshot will have it.
@@ -80,8 +84,8 @@ export function liveReducer(state: LiveState, action: LiveAction): LiveState {
     case 'notFound':
       return { ...INITIAL_LIVE_STATE, status: 'not-found' };
     case 'failed':
-      // After a reconnect the last snapshot is still worth showing; the banner says it's stale.
-      if (state.status === 'ready') return state;
+      // The last snapshot is still worth showing; the banner says it's stale.
+      if (state.status === 'ready') return { ...state, isStale: true };
       return { ...state, status: 'error', error: action.message };
     case 'sessionStarted':
       // The ack and the event both say so: the first one sets the start time.

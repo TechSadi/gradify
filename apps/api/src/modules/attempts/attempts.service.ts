@@ -123,6 +123,7 @@ const FINALIZE_SELECT = {
   participantId: true,
   sessionId: true,
   startedAt: true,
+  pausedMs: true,
 } as const satisfies Prisma.AttemptSelect;
 type FinalizeRow = Prisma.AttemptGetPayload<{ select: typeof FINALIZE_SELECT }>;
 
@@ -336,7 +337,10 @@ export class AttemptsService implements OnModuleInit {
     };
   }
 
-  /** GET /api/student/attempt: the participant's own attempt, or NOT_FOUND. */
+  /**
+   * GET /api/student/attempt: the participant's own attempt. Without one: EXAM_CLOSED once the
+   * session has ended (there is nothing left to wait for), NOT_FOUND before.
+   */
   async read(participant: AuthenticatedParticipant, now = Date.now()): Promise<StudentAttempt> {
     const where = { participantId: participant.id, sessionId: participant.sessionId };
     let row = await this.prisma.attempt.findFirst({ where, select: STUDENT_ATTEMPT_SELECT });
@@ -344,7 +348,14 @@ export class AttemptsService implements OnModuleInit {
     if (!row && (await this.ensureLiveAttempt(participant.id, participant.sessionId, now))) {
       row = await this.prisma.attempt.findFirst({ where, select: STUDENT_ATTEMPT_SELECT });
     }
-    if (!row) throw new AppError('NOT_FOUND');
+    if (!row) {
+      const session = await this.prisma.examSession.findUnique({
+        where: { id: participant.sessionId },
+        select: ACCESS_SELECT,
+      });
+      const ended = session !== null && stateAt(session, now) === 'ended';
+      throw new AppError(ended ? 'EXAM_CLOSED' : 'NOT_FOUND');
+    }
     if (row.status === 'in_progress' && (await this.enforceDeadline(row.id, now))) {
       // Lazy enforcement: the time was up, so it is answered as submitted.
       const submitted = await this.prisma.attempt.findFirstOrThrow({
@@ -424,6 +435,7 @@ export class AttemptsService implements OnModuleInit {
   /**
    * POST /api/student/attempt/submit. Idempotent: a repeat, with this key or another, returns
    * the stored result. The reason is the server's: `time_up` once the deadline has passed.
+   * SESSION_PAUSED while the teacher has paused the exam, unless it was already submitted.
    */
   async submit(participant: AuthenticatedParticipant, submitKey: string): Promise<AttemptResult> {
     await this.countCall('submit', participant.id, SUBMIT_RATE_LIMIT);
@@ -502,6 +514,8 @@ export class AttemptsService implements OnModuleInit {
           return { result: toAttemptResult(row), transitioned: false };
         }
         if (row.status !== 'in_progress' || !snapshot) throw new AppError('INVALID_TRANSITION');
+        // Only the student waits for the resume: the teacher may end a paused exam.
+        if (reason === 'student' && row.session.pausedAt) throw new AppError('SESSION_PAUSED');
         const now = Date.now();
         if (onlyIfOverdue && !isOverdue(row, now)) return { notDue: dueAt(row) };
 
@@ -569,8 +583,6 @@ export class AttemptsService implements OnModuleInit {
         WHERE a.attempt_id = ${row.id}::uuid AND a.question_id = g.question_id`;
     }
 
-    const deadlineAt = row.deadlineAt?.getTime() ?? write.now;
-    const startedAt = row.startedAt?.getTime();
     // A key another attempt already holds (only a client bug) is not stored, so it can't fail.
     const keyTaken =
       write.submitKey !== undefined &&
@@ -583,10 +595,7 @@ export class AttemptsService implements OnModuleInit {
         submitReason: write.reason,
         submitKey: keyTaken ? null : (write.submitKey ?? null),
         score: grade.score,
-        durationSec:
-          startedAt === undefined
-            ? null
-            : Math.max(0, Math.round((Math.min(write.now, deadlineAt) - startedAt) / 1_000)),
+        durationSec: durationSecOf(row, write.now),
       },
       select: ATTEMPT_RESULT_SELECT,
     });
@@ -707,6 +716,20 @@ export class AttemptsService implements OnModuleInit {
     this.snapshots.set(versionId, snapshot);
     return snapshot;
   }
+}
+
+/**
+ * How long the student had the exam open to answer: up to the submit, the deadline or the pause
+ * it ended in, without the pauses before that (`pausedMs`, added up by each resume).
+ */
+function durationSecOf(row: FinalizeRow, now: number): number | null {
+  if (!row.startedAt) return null;
+  const end = Math.min(
+    now,
+    row.session.pausedAt?.getTime() ?? now,
+    row.deadlineAt?.getTime() ?? now,
+  );
+  return Math.max(0, Math.round((end - row.startedAt.getTime() - row.pausedMs) / 1_000));
 }
 
 /** Past deadline + grace, in a session that isn't paused (its clock stands still). */

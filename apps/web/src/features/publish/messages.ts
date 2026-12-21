@@ -64,7 +64,7 @@ export const PUBLISH = {
     score: 'Show score after submitting',
     scoreHint: 'Students see only their score, not the answers',
     maximum: 'Maximum students',
-    maximumHint: 'Free plan limit per session',
+    maximumHint: 'The most students who can join one session',
   },
   review: {
     title: 'Review and publish',

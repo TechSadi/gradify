@@ -13,17 +13,36 @@ export interface LiveExam {
   livePath: string;
 }
 
+interface LiveExamOptions {
+  minutes?: number;
+  /** On by default, as in the builder. */
+  allowLateJoin?: boolean;
+}
+
 /** A teacher publishes a live exam; answers its join code and the path of its live view. */
 export async function publishLiveExam(
   browser: Browser,
   teacherName: string,
   title: string,
+  { minutes = 15, allowLateJoin = true }: LiveExamOptions = {},
 ): Promise<LiveExam> {
   const context = await browser.newContext({ baseURL: WEB_URL });
   const page = await context.newPage();
   const teacher = await createTeacher(context.request, teacherName);
   await signIn(page, teacher);
-  await buildExam(page, title, 'Which graph has no cycles?', 'Tree');
+  await buildExam(page, title, 'Which graph has no cycles?', 'Tree', { minutes });
+  if (!allowLateJoin) {
+    const lateJoin = page.getByRole('switch', { name: 'Allow late joining' });
+    await expect(lateJoin).toBeChecked();
+    // The publish page reads the saved draft.
+    const saved = page.waitForResponse(
+      (res) =>
+        res.request().method() === 'PATCH' && /\/api\/exams\/[^/]+\/delivery$/.test(res.url()),
+    );
+    await lateJoin.click();
+    expect((await saved).ok()).toBe(true);
+    await expect(lateJoin).not.toBeChecked();
+  }
   await page.getByRole('link', { name: 'Publish', exact: true }).click();
   await choose(page, 'Live in class');
   await button(page, 'Publish exam').click();

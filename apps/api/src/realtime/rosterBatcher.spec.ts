@@ -8,7 +8,7 @@ import { Logger } from '@nestjs/common';
 import type { LiveRoster, LiveService } from '../modules/live/live.service';
 import { countRoster } from '../modules/live/live.serializer';
 import type { Presence, PresenceListener } from './presence';
-import { RosterBatcher } from './rosterBatcher';
+import { ROSTER_RETRY_MS, RosterBatcher } from './rosterBatcher';
 import type { SocketHub } from './socketHub';
 
 const S1 = 'session-1';
@@ -42,6 +42,8 @@ describe('RosterBatcher', () => {
   let listeners: PresenceListener[];
   let batcher: RosterBatcher;
   let logError: jest.SpyInstance;
+  /** What sending an event throws, if anything. */
+  let sendError: Error | null;
 
   const roster = (sessionId: string, rows: RosterRow[], extra: Partial<LiveRoster> = {}) => {
     rosters.set(sessionId, {
@@ -61,12 +63,15 @@ describe('RosterBatcher', () => {
     start = Date.now();
     logError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     sent = [];
+    sendError = null;
     rosters = new Map();
     listeners = [];
     loadRoster = jest.fn((sessionId: string) => Promise.resolve(rosters.get(sessionId) ?? null));
     const emitter = (room: string) => ({
-      emit: (event: ServerEventName, payload: unknown) =>
-        sent.push({ at: elapsed(), room, event, payload }),
+      emit: (event: ServerEventName, payload: unknown) => {
+        if (sendError) throw sendError;
+        sent.push({ at: elapsed(), room, event, payload });
+      },
     });
     const hub = {
       toSessionTeachers: (id: string) => emitter(`session:${id}:teacher`),
@@ -257,6 +262,99 @@ describe('RosterBatcher', () => {
 
     batcher.queue(S1, 'a');
     await jest.advanceTimersByTimeAsync(ROSTER_BATCH_MS);
+    expect(of('roster:update')).toHaveLength(1);
+  });
+
+  describe('when loading the roster fails', () => {
+    const rowIds = () =>
+      of('roster:update').map(({ payload }) =>
+        (payload as { rows: RosterRow[] }).rows.map(({ participantId }) => participantId),
+      );
+
+    it('sends the changes after a pause, with no new change needed', async () => {
+      roster(S1, [row('a'), row('b'), row('c')]);
+      loadRoster.mockRejectedValueOnce(new Error('db down'));
+
+      batcher.queue(S1, 'a');
+      batcher.queue(S1, 'b');
+      await jest.advanceTimersByTimeAsync(ROSTER_RETRY_MS);
+      expect(loadRoster).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(100);
+
+      expect(rowIds()).toEqual([['a', 'b']]);
+      await jest.advanceTimersByTimeAsync(ROSTER_RETRY_MS * 3);
+      expect(loadRoster).toHaveBeenCalledTimes(2);
+      expect(batcher.trackedSessions()).toBe(0);
+    });
+
+    it('waits the pause between tries while the database stays down', async () => {
+      roster(S1, [row('a')]);
+      loadRoster.mockRejectedValue(new Error('db down'));
+
+      batcher.queue(S1, 'a');
+      await jest.advanceTimersByTimeAsync(ROSTER_RETRY_MS * 3 + 100);
+
+      expect(loadRoster).toHaveBeenCalledTimes(4);
+    });
+
+    it('sends a change queued during the pause together with the failed ones, once', async () => {
+      roster(S1, [row('a'), row('b')]);
+      loadRoster.mockRejectedValueOnce(new Error('db down'));
+      batcher.queue(S1, 'a');
+      await jest.advanceTimersByTimeAsync(100);
+
+      batcher.queue(S1, 'b');
+      await jest.advanceTimersByTimeAsync(ROSTER_RETRY_MS * 3);
+
+      expect(rowIds()).toEqual([['a', 'b']]);
+      expect(loadRoster).toHaveBeenCalledTimes(2);
+    });
+
+    it('merges a change that arrived while the failing load was running', async () => {
+      roster(S1, [row('a'), row('b')]);
+      let fail: (error: Error) => void = () => undefined;
+      loadRoster.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+      batcher.queue(S1, 'a');
+      await jest.advanceTimersByTimeAsync(100);
+
+      batcher.queue(S1, 'b');
+      fail(new Error('db down'));
+      await jest.advanceTimersByTimeAsync(ROSTER_RETRY_MS * 3);
+
+      expect(rowIds()).toEqual([['a', 'b']]);
+      expect(loadRoster).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not try again after stop, even when the load fails after it', async () => {
+      let fail: (error: Error) => void = () => undefined;
+      loadRoster.mockRejectedValueOnce(new Error('db down'));
+      loadRoster.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+      batcher.queue(S1, 'a');
+      await jest.advanceTimersByTimeAsync(100);
+      batcher.queue(S2, 'x');
+      await jest.advanceTimersByTimeAsync(100);
+
+      batcher.stop();
+      fail(new Error('db down'));
+      await jest.advanceTimersByTimeAsync(ROSTER_RETRY_MS * 3);
+
+      expect(loadRoster).toHaveBeenCalledTimes(2);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+  });
+
+  it('logs a failed send without sending it again, and keeps working', async () => {
+    roster(S1, [row('a')]);
+    sendError = new Error('cannot encode');
+
+    batcher.queue(S1, 'a');
+    await jest.advanceTimersByTimeAsync(ROSTER_RETRY_MS * 3);
+    expect(logError).toHaveBeenCalledTimes(1);
+    expect(loadRoster).toHaveBeenCalledTimes(1);
+
+    sendError = null;
+    batcher.queue(S1, 'a');
+    await jest.advanceTimersByTimeAsync(100);
     expect(of('roster:update')).toHaveLength(1);
   });
 

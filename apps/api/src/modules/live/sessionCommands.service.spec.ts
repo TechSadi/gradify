@@ -87,3 +87,78 @@ describe('SessionCommandsService.closeWindow', () => {
     expect(sent).toEqual([]);
   });
 });
+
+describe('SessionCommandsService.end', () => {
+  const FULL_CLASS = 150;
+  const CONCURRENCY = 3;
+  let finalize: jest.Mock;
+  let sessionUpdate: jest.Mock;
+  let record: jest.Mock;
+  let commands: SessionCommandsService;
+  let running: number;
+  let mostRunning: number;
+
+  beforeEach(() => {
+    running = 0;
+    mostRunning = 0;
+    finalize = jest.fn(async () => {
+      mostRunning = Math.max(mostRunning, ++running);
+      await new Promise((resolve) => setImmediate(resolve));
+      running--;
+      return { transitioned: true };
+    });
+    sessionUpdate = jest.fn().mockResolvedValue(1);
+    record = jest.fn().mockResolvedValue(undefined);
+    const open = Array.from({ length: FULL_CLASS }, (_, i) => ({ id: `a${i}` }));
+    const room = () => ({ emit: jest.fn() });
+    commands = new SessionCommandsService(
+      {
+        examSession: { findUniqueOrThrow: async () => ({ state: 'running' }) },
+        attempt: { findMany: jest.fn().mockResolvedValueOnce(open).mockResolvedValue([]) },
+        transaction: (run: (tx: unknown) => Promise<unknown>) =>
+          run({ $executeRaw: sessionUpdate }),
+      } as unknown as PrismaService,
+      new KeyedLock(),
+      { assertOwner: async () => undefined } as unknown as LiveService,
+      { finalize } as unknown as AttemptsService,
+      { record } as unknown as AuditService,
+      { sessionEnded: jest.fn() } as unknown as DeadlineScheduler,
+      {} as Presence,
+      {
+        toSessionStudents: room,
+        toSessionTeachers: room,
+        toTeacher: room,
+      } as unknown as SocketHub,
+    );
+  });
+
+  it('submits a full class a few at a time, each attempt once', async () => {
+    expect(await commands.end('t', 's')).toEqual({ submitted: FULL_CLASS });
+
+    expect(mostRunning).toBe(CONCURRENCY);
+    expect(new Set(finalize.mock.calls.map(([id]) => id)).size).toBe(FULL_CLASS);
+    expect(finalize).toHaveBeenCalledTimes(FULL_CLASS);
+  });
+
+  it('counts only the attempts it submitted itself', async () => {
+    finalize.mockImplementation(async (id: string) => ({ transitioned: id !== 'a7' }));
+
+    expect(await commands.end('t', 's')).toEqual({ submitted: FULL_CLASS - 1 });
+  });
+
+  it('fails when a submit fails, once the others in flight have settled', async () => {
+    const settle = finalize.getMockImplementation() as () => Promise<unknown>;
+    finalize.mockImplementation(async (id: string) => {
+      if (id === 'a1' || id === 'a2') throw new Error(`down ${id}`);
+      return settle();
+    });
+
+    await expect(commands.end('t', 's')).rejects.toThrow('down a1');
+
+    expect(running).toBe(0);
+    // Nothing new starts after the failure, and the session stays open to be ended again.
+    expect(finalize.mock.calls.length).toBeLessThanOrEqual(CONCURRENCY);
+    expect(sessionUpdate).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+});

@@ -288,14 +288,29 @@ function LiveExam({
   // Set below, once useSubmit exists; useAnswer reads it only when the server says so.
   const showResultRef = useRef<() => void>(() => {});
   const onFinalized = useCallback(() => showResultRef.current(), []);
-  // A save refused with SESSION_PAUSED before session:paused arrived: paused from now.
-  const onPaused = useCallback(() => setPausedAt((before) => before ?? serverClock.now()), []);
-  // After a (re)connect: a pause or resume may have happened while offline.
-  const onWatch = useCallback((watched: WatchData) => {
-    if (watched.deadlineAt !== null) setDeadlineAt(watched.deadlineAt);
-    setPausedAt(watched.pausedAt ?? null);
+  // The submit under way was asked for by the timer, not by the student.
+  const isTimeUp = useRef(false);
+  // Set below, once the hooks exist: calls the submit off, so the exam goes on.
+  const reopenRef = useRef<() => void>(() => {});
+  // What the server says about the clock, whichever way it comes. A submit that only the timer
+  // asked for is called off when the exam is paused or time is left; the student's own goes on.
+  const applyClock = useCallback((nextDeadlineAt: number | null, nextPausedAt: number | null) => {
+    if (nextDeadlineAt !== null) setDeadlineAt(nextDeadlineAt);
+    setPausedAt(nextPausedAt);
+    const hasTimeLeft = nextDeadlineAt !== null && nextDeadlineAt > serverClock.now();
+    if (isTimeUp.current && (nextPausedAt !== null || hasTimeLeft)) reopenRef.current();
   }, []);
-  const { answers, status, locked, save, flush, leave } = useAnswer({
+  // A save refused with SESSION_PAUSED before session:paused arrived: paused from now.
+  const onPaused = useCallback(() => {
+    setPausedAt((before) => before ?? serverClock.now());
+    if (isTimeUp.current) reopenRef.current();
+  }, []);
+  // After a (re)connect: a pause or resume may have happened while offline.
+  const onWatch = useCallback(
+    (watched: WatchData) => applyClock(watched.deadlineAt, watched.pausedAt ?? null),
+    [applyClock],
+  );
+  const { answers, status, locked, save, flush, freeze, unfreeze, leave, sync } = useAnswer({
     attemptId: attempt.id,
     serverAnswers: data.answers,
     queued,
@@ -308,8 +323,25 @@ function LiveExam({
     onPaused,
     onWatch,
   });
+  // The attempt as read again before a time-up submit, when the socket can't say it.
+  const onClock = useCallback(
+    (read: StudentAttempt) => {
+      serverClock.sample(read.serverNow);
+      if (read.attempt.status !== 'in_progress') showResultRef.current();
+      else applyClock(read.attempt.deadlineAt, read.session.pausedAt);
+    },
+    [applyClock],
+  );
+  // A submit refused with SESSION_PAUSED. The refusal may be older than a resume that already
+  // arrived, so the server is asked again.
+  const onSubmitPaused = useCallback(() => {
+    setPausedAt((before) => before ?? serverClock.now());
+    reopenRef.current();
+    sync.recheck();
+  }, [sync]);
   const {
     submit,
+    cancel,
     showResult,
     error: submitError,
   } = useSubmit({
@@ -318,15 +350,25 @@ function LiveExam({
     token,
     attemptId: attempt.id,
     flush,
+    freeze,
+    sync,
+    onClock,
+    onPaused: onSubmitPaused,
     socket,
     leave,
-  });
-  useEffect(() => {
-    showResultRef.current = () => showResult();
   });
   const [flagged, setFlag] = useFlags(attempt.id);
   const [submitting, setSubmitting] = useState(attempt.status !== 'in_progress');
   const [reviewing, setReviewing] = useState(false);
+  useEffect(() => {
+    showResultRef.current = () => showResult();
+    reopenRef.current = () => {
+      isTimeUp.current = false;
+      cancel();
+      unfreeze();
+      setSubmitting(false);
+    };
+  });
   const isLocked = locked || submitting;
   // From the attempt as loaded: a resume later moves the deadline, not the time this student had.
   const [isLate] = useState(() => joinedLate(info, attempt));
@@ -358,14 +400,13 @@ function LiveExam({
     const onPausedEvent: ServerToClientEvents['session:paused'] = (payload) => {
       if (!mine(payload.sessionId)) return;
       serverClock.sample(payload.serverNow);
-      setPausedAt(payload.pausedAt);
+      applyClock(null, payload.pausedAt);
       setReviewing(false);
     };
     const onResumed: ServerToClientEvents['session:resumed'] = (payload) => {
       if (!mine(payload.sessionId)) return;
       serverClock.sample(payload.serverNow);
-      setDeadlineAt(payload.endsAt);
-      setPausedAt(null);
+      applyClock(payload.endsAt, null);
     };
     // Ended by the teacher or the live timer, every attempt is already finalized: the done
     // screen loads the score. When a scheduled window closes they are not yet: this page's own
@@ -383,13 +424,14 @@ function LiveExam({
       socket.socket.off(SERVER_EVENTS.SESSION_RESUMED, onResumed);
       socket.socket.off(SERVER_EVENTS.SESSION_ENDED, onEnded);
     };
-  }, [socket, info.sessionId, showResult]);
+  }, [socket, info.sessionId, applyClock, showResult]);
 
-  const finish = useCallback(() => {
+  const finish = (byTimer: boolean) => {
+    isTimeUp.current = byTimer;
     setReviewing(false);
     setSubmitting(true);
-    void submit();
-  }, [submit]);
+    void submit({ isTimeUp: byTimer });
+  };
 
   // The keyboard handler reads the latest values without being added again on every change.
   const keys = useRef({ current, isLocked, reviewing, question, flagged });
@@ -440,7 +482,12 @@ function LiveExam({
               {deadlineAt === null ? (
                 <StaticTimerPill seconds={info.timeLimitSec} />
               ) : (
-                <TimerPill deadlineAt={deadlineAt} pausedAt={pausedAt} onExpire={finish} />
+                <TimerPill
+                  deadlineAt={deadlineAt}
+                  pausedAt={pausedAt}
+                  submitting={submitting}
+                  onExpire={() => finish(true)}
+                />
               )}
             </>
           }
@@ -451,7 +498,7 @@ function LiveExam({
                 className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-danger-soft px-4 py-2 text-[14px] font-semibold text-danger-text"
               >
                 <span className="break-words">{submitError}</span>
-                <Button size="sm" variant="secondary" onClick={finish}>
+                <Button size="sm" variant="secondary" onClick={() => finish(isTimeUp.current)}>
                   {STUDENT_EXAM.retry}
                 </Button>
               </div>
@@ -518,7 +565,7 @@ function LiveExam({
             setReviewing(false);
             setCurrent(index);
           }}
-          onConfirm={finish}
+          onConfirm={() => finish(false)}
         />
       )}
     </>

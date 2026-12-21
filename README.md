@@ -197,7 +197,7 @@ run this again **before** you push to `main`.
 | -------------------------- | ---------------------------------------------------------------------------------- |
 | `NODE_ENV`                 | `production`                                                                       |
 | `APP_NAME`                 | `Gradify`                                                                          |
-| `APP_URL`                  | Address of the web app, such as `https://gradify.vercel.app` (corrected in step 5) |
+| `APP_URL`                  | Address of the web app, such as `https://gradiffy.vercel.app` (adjusted in step 5) |
 | `APP_ORIGIN`               | The same address, with no path and no `/` at the end                               |
 | `TRUST_PROXY_HOPS`         | `2` (Vercel and Render)                                                            |
 | `DATABASE_URL`             | Neon **pooled** connection string                                                  |

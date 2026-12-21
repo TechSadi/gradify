@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, render, screen } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetSound, unlock } from '@/lib/sound';
 import { expectAccessible } from '@/test/axe';
@@ -170,6 +171,45 @@ describe('TimerPill', () => {
     expect(timer().textContent).toBe('1:30');
     advance(1_000);
     expect(timer().textContent).toBe('1:29');
+  });
+
+  describe('after it expired', () => {
+    /** Expired at 0 with the submit under way, then changed by the props given. */
+    function expiredPill() {
+      const onExpire = vi.fn();
+      const clock = createServerClock();
+      const pill = (props: Partial<ComponentProps<typeof TimerPill>> = {}) => (
+        <TimerPill deadlineAt={START + 2_000} clock={clock} onExpire={onExpire} {...props} />
+      );
+      const view = render(pill());
+      advance(2_000);
+      expect(onExpire).toHaveBeenCalledTimes(1);
+      view.rerender(pill({ submitting: true }));
+      advance(5_000);
+      expect(onExpire).toHaveBeenCalledTimes(1);
+      const change = (props: Parameters<typeof pill>[0]) => view.rerender(pill(props));
+      return { onExpire, change };
+    }
+
+    it('expires a second time when there was time left again', () => {
+      const { onExpire, change } = expiredPill();
+      change({ deadlineAt: START + 17_000 });
+      expect(timer().textContent).toBe('0:10');
+      advance(9_000);
+      expect(onExpire).toHaveBeenCalledTimes(1);
+      advance(1_000);
+      expect(onExpire).toHaveBeenCalledTimes(2);
+    });
+
+    it('never expires while paused, but at once when the resume leaves no time', () => {
+      const { onExpire, change } = expiredPill();
+      change({ pausedAt: START + 2_000 });
+      advance(60_000);
+      expect(timer().textContent).toBe('0:00');
+      expect(onExpire).toHaveBeenCalledTimes(1);
+      change({ pausedAt: null });
+      expect(onExpire).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('shows the frozen time of a session that loads paused', () => {

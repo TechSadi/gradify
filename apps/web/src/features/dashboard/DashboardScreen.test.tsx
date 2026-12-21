@@ -24,6 +24,17 @@ vi.mock('@/lib/socket', async (importOriginal) => ({
   createSocket,
 }));
 
+// The real flag, unless a test turns the plans on.
+const plans = vi.hoisted(() => ({ shown: undefined as boolean | undefined }));
+vi.mock('@/lib/features', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/features')>();
+  return {
+    get SHOW_PLANS() {
+      return plans.shown ?? actual.SHOW_PLANS;
+    },
+  };
+});
+
 const NO_STATS: DashboardStatsDTO = {
   publishedExams: 0,
   publishedThisWeek: 0,
@@ -66,6 +77,7 @@ beforeEach(() => {
   exams = [];
   stats = NO_STATS;
   sessions = [];
+  plans.shown = undefined;
   socket = fakeTeacherSocket();
   createSocket.mockReturnValue(socket.app);
   stubApi({
@@ -112,13 +124,44 @@ describe('DashboardScreen', () => {
     renderWithQuery(<DashboardScreen user={USER} />);
 
     await waitFor(() =>
+      expect(statTexts()).toEqual(['Published exams0', 'Students active now0', 'Average score—']),
+    );
+  });
+
+  it('fills the row with three cards: the last one is full width on phones', async () => {
+    renderWithQuery(<DashboardScreen user={USER} />);
+
+    const list = screen.getByRole('list', { name: 'Overview' });
+    // While loading too.
+    expect(within(list).getAllByRole('listitem')).toHaveLength(3);
+    expect(screen.queryByText('Attempts this month')).toBeNull();
+    expect(list.className.split(' ')).toEqual(
+      expect.arrayContaining(['grid-cols-2', 'lg:grid-cols-3']),
+    );
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((item) => item.className.split(' ').includes('max-lg:col-span-2')),
+    ).toEqual([false, false, true]);
+    await waitFor(() => expect(statTexts()[0]).toBe('Published exams0'));
+  });
+
+  it('adds the attempts of the plan when plans are on, four cards in a row', async () => {
+    plans.shown = true;
+    stats = { ...NO_STATS, attemptsThisMonth: 412 };
+    renderWithQuery(<DashboardScreen user={USER} />);
+
+    await waitFor(() =>
       expect(statTexts()).toEqual([
         'Published exams0',
         'Students active now0',
-        'Attempts this month0of 1,000',
+        'Attempts this month412of 1,000',
         'Average score—',
       ]),
     );
+    const list = screen.getByRole('list', { name: 'Overview' });
+    expect(list.className.split(' ')).toContain('lg:grid-cols-4');
+    expect(list.innerHTML).not.toContain('col-span-2');
   });
 
   it('shows the stats with their trends', async () => {
@@ -137,7 +180,6 @@ describe('DashboardScreen', () => {
       expect(statTexts()).toEqual([
         'Published exams8+2 this week',
         'Students active now381 live session',
-        'Attempts this month412of 1,000',
         'Average score71%+4 pts',
       ]),
     );
@@ -151,7 +193,7 @@ describe('DashboardScreen', () => {
     stats = { ...NO_STATS, averageScore: 71, averageScoreChange };
     renderWithQuery(<DashboardScreen user={USER} />);
 
-    await waitFor(() => expect(statTexts()[3]).toBe(`Average score${expected}`));
+    await waitFor(() => expect(statTexts()[2]).toBe(`Average score${expected}`));
   });
 
   it('lists the exams in a table and filters them', async () => {
@@ -226,6 +268,7 @@ describe('DashboardScreen', () => {
     });
     renderWithQuery(<DashboardScreen user={USER} />);
     expect(await screen.findByText('We couldn’t load your numbers.')).toBeDefined();
+    expect(statTexts()).toEqual(['Published exams—', 'Students active now—', 'Average score—']);
     expect(await screen.findByText('We couldn’t load your exams')).toBeDefined();
 
     stubApi({
@@ -280,6 +323,7 @@ describe('DashboardScreen', () => {
   });
 
   it('follows sessions as they start and end, numbers included', async () => {
+    plans.shown = true;
     sessions = [RUNNING_NOW];
     renderWithQuery(<DashboardScreen user={USER} />);
     expect(createSocket).toHaveBeenCalledWith({ kind: 'teacher' });

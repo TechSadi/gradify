@@ -13,7 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { shortDateTime } from '@/features/sessions/sessionDisplay';
 import { formatTime } from '@/lib/format';
 import { LiveLobby } from './LiveLobby';
-import { LiveControls, LiveEndedBanner, LiveStats } from './LiveRunning';
+import { CancelSession, LiveControls, LiveEndedBanner, LiveStats } from './LiveRunning';
 import { LIVE } from './messages';
 import { RosterTable } from './RosterTable';
 import { useLiveSession } from './useLiveSession';
@@ -53,7 +53,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
   const isUnderWay = isLive && UNDER_WAY.has(session.state);
   /** A scheduled exam can be ended early while its window is open. */
   const canEnd = isUnderWay || (session?.mode === 'scheduled' && session.state === 'open');
-  /** A Start, Pause or Resume that failed. End shows its error in its dialog. */
+  /** A Start, Pause or Resume that failed. End and Cancel show theirs in their dialog. */
   const [commandError, setCommandError] = useState<string | null>(null);
 
   const start = async () => {
@@ -85,13 +85,16 @@ export function LiveView({ sessionId }: { sessionId: string }) {
       >
         {/* Scheduled sessions open by themselves. */}
         {isLive && session.state === 'lobby' && (
-          <Button
-            onClick={() => void start()}
-            disabled={live.pending !== null}
-            aria-busy={live.pending === 'start'}
-          >
-            {LIVE.start}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <CancelSession pending={live.pending} send={live.send} />
+            <Button
+              onClick={() => void start()}
+              disabled={live.pending !== null}
+              aria-busy={live.pending === 'start'}
+            >
+              {LIVE.start}
+            </Button>
+          </div>
         )}
         {canEnd && (
           <LiveControls
@@ -105,11 +108,12 @@ export function LiveView({ sessionId }: { sessionId: string }) {
       <main className="w-full">
         <ConnectionBanner
           connected={live.connected}
-          restarting={live.restarting}
+          // Connected but not up to date: the watch is being sent again.
+          restarting={live.restarting || (live.connected && live.isStale)}
           onRetry={live.retryNow}
           className="mx-4 mt-4 md:mx-8"
         />
-        {commandError && (
+        {commandError && session?.state !== 'ended' && (
           <p
             role="alert"
             className="mx-4 mt-4 rounded-option border border-danger-border bg-danger-soft px-4 py-3 text-body font-medium break-words text-danger-text md:mx-8"
@@ -125,6 +129,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
             <RosterTable
               title={JOINABLE.has(session.state) ? LIVE.roster.title : LIVE.roster.runningTitle}
               rows={live.roster}
+              hasEnded={session.state === 'ended'}
               onAllowRejoin={session.state === 'ended' ? undefined : (id) => void allowRejoin(id)}
             />
           </>

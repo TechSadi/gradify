@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  authResponseSchema,
   CLOCK_RATE_LIMIT,
   ERROR_MESSAGES,
   GRACE_SEC,
@@ -10,6 +11,7 @@ import {
 import jwt from 'jsonwebtoken';
 import type { Prisma } from '../../src/generated/prisma/client';
 import { AttemptsService } from '../../src/modules/attempts/attempts.service';
+import { PasswordService } from '../../src/modules/auth/password';
 import { TokensService } from '../../src/modules/auth/tokens';
 import { createTestApp, type TestApp } from '../support/app';
 import { createTestDatabase, type TestDatabase } from '../support/database';
@@ -178,6 +180,98 @@ describe('realtime (Socket.IO)', () => {
       for (let i = 0; i < MAX_SOCKETS_PER_TEACHER; i++) await connectSocket(url, token);
 
       expect((await handshakeError(url, token)).code).toBe('RATE_LIMITED');
+    });
+  });
+
+  describe('a teacher whose sessions end', () => {
+    const PASSWORD = 'violet tractor 42 umbrella';
+    const NEW_PASSWORD = 'amber canoe 17 lantern';
+
+    /** A teacher with an open socket, and a promise for the server closing it. */
+    const connected = async () => {
+      const teacher = await createTeacher(db.prisma, {
+        emailVerifiedAt: new Date(),
+        passwordHash: await new PasswordService().hash(PASSWORD),
+      });
+      const token = tokens.signAccess(teacher);
+      const socket = await connectSocket(url, token);
+      const closed = new Promise<string>((resolve) => socket.once('disconnect', resolve));
+      return { teacher, token, socket, closed };
+    };
+
+    /** The socket is closed, its token is refused, and the other teacher notices nothing. */
+    const expectClosed = async (
+      { token, socket, closed }: Awaited<ReturnType<typeof connected>>,
+      other: Awaited<ReturnType<typeof connected>>,
+    ) => {
+      expect(await closed).toBe('io server disconnect');
+      expect(socket.connected).toBe(false);
+      expect((await handshakeError(url, token)).code).toBe('UNAUTHENTICATED');
+      expect((await emitAck(other.socket, 'clock:ping', { clientSentAt: 1 })).ok).toBe(true);
+    };
+
+    it('loses their open sockets on sign out of all devices', async () => {
+      const teacher = await connected();
+      const other = await connected();
+
+      await t
+        .http()
+        .post('/api/auth/signout-all')
+        .set('Authorization', `Bearer ${teacher.token}`)
+        .expect(204);
+
+      await expectClosed(teacher, other);
+    });
+
+    it('loses them on a password change, and connects again with the new token', async () => {
+      const teacher = await connected();
+      const other = await connected();
+
+      const res = await t
+        .http()
+        .post('/api/auth/password/change')
+        .set('Authorization', `Bearer ${teacher.token}`)
+        .send({ currentPassword: PASSWORD, newPassword: NEW_PASSWORD })
+        .expect(200);
+
+      await expectClosed(teacher, other);
+      const { accessToken } = authResponseSchema.parse(res.body);
+      expect((await connectSocket(url, accessToken)).connected).toBe(true);
+    });
+
+    it('loses them on a password reset', async () => {
+      const teacher = await connected();
+      const other = await connected();
+      const { raw, hash } = tokens.newSecretToken();
+      await db.prisma.passwordReset.create({
+        data: {
+          userId: teacher.teacher.id,
+          tokenHash: hash,
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      });
+
+      await t
+        .http()
+        .post('/api/auth/password/reset')
+        .send({ token: raw, password: NEW_PASSWORD })
+        .expect(204);
+
+      await expectClosed(teacher, other);
+    });
+
+    it('loses them when the account is deleted', async () => {
+      const teacher = await connected();
+      const other = await connected();
+
+      await t
+        .http()
+        .delete('/api/users/me')
+        .set('Authorization', `Bearer ${teacher.token}`)
+        .send({ confirmEmail: teacher.teacher.email, password: PASSWORD })
+        .expect(204);
+
+      await expectClosed(teacher, other);
     });
   });
 

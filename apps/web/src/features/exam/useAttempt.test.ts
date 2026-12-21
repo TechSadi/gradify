@@ -7,7 +7,7 @@ import { errorResponse, jsonResponse } from '@/test/fixtures';
 import { stubApi } from '@/test/render';
 import type { QueuedAnswer } from './offlineQueue';
 import { wasDropped } from './storage';
-import { useAttempt } from './useAttempt';
+import { LOAD_RETRIES, useAttempt } from './useAttempt';
 import { createServerClock } from './useServerClock';
 
 const queue = vi.hoisted(() => ({
@@ -104,5 +104,71 @@ describe('useAttempt', () => {
     expect(result.current.state).toHaveProperty('queued', {});
     expect(wasDropped(ATTEMPT_ID)).toBe(false);
     expect(queue.clearQueue).toHaveBeenCalledWith(ATTEMPT_ID);
+  });
+
+  describe('when the first load fails', () => {
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const busy = () => errorResponse(429, 'RATE_LIMITED', 'Too many requests.');
+    const offline = (): Response => {
+      throw new TypeError('Failed to fetch');
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      ['429', busy],
+      ['5xx', () => errorResponse(500, 'INTERNAL_ERROR')],
+      ['no connection', offline],
+    ])('stays loading and asks again (%s)', async (_, fail) => {
+      const answers: (() => Response)[] = [fail, fail, () => jsonResponse(200, attempt())];
+      const { sent } = stubApi({ [GET]: () => answers.shift()!() });
+      const { result } = mount();
+      await wait(0);
+      expect(result.current.state.status).toBe('loading');
+      await wait(3_000);
+      expect(sent).toHaveLength(3);
+      expect(result.current.state.status).toBe('ready');
+    });
+
+    it('shows the error after the last try, and Try again starts over', async () => {
+      const { sent } = stubApi({ [GET]: busy });
+      const { result } = mount();
+      await wait(60_000);
+      expect(sent).toHaveLength(LOAD_RETRIES + 1);
+      expect(result.current.state).toEqual({ status: 'error', message: 'Too many requests.' });
+      await wait(60_000);
+      expect(sent).toHaveLength(LOAD_RETRIES + 1);
+
+      stubApi({ [GET]: () => jsonResponse(200, attempt()) });
+      act(() => result.current.retry());
+      expect(result.current.state.status).toBe('loading');
+      await wait(0);
+      expect(result.current.state.status).toBe('ready');
+    });
+
+    it('stops asking when the page is left', async () => {
+      const { sent } = stubApi({ [GET]: busy });
+      const { unmount } = mount();
+      await wait(0);
+      unmount();
+      await wait(60_000);
+      expect(sent).toHaveLength(1);
+    });
+
+    it('shows the closed card when the exam ended without an attempt', async () => {
+      const { sent } = stubApi({ [GET]: () => errorResponse(409, 'EXAM_CLOSED') });
+      const { result } = mount();
+      await wait(0);
+      expect(result.current.state).toEqual({
+        status: 'failed',
+        failure: { code: 'EXAM_CLOSED' },
+      });
+      expect(sent).toHaveLength(1);
+    });
   });
 });

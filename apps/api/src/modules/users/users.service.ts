@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { AppError } from '../../common/errors/appError';
 import { definedOnly } from '../../lib/definedOnly';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
+import { SocketHub } from '../../realtime/socketHub';
 import { CredentialsService } from '../auth/credentials';
 import type { UserRow } from './users.serializer';
 import { StorageCleanup } from './storageCleanup';
@@ -38,6 +39,7 @@ export class UsersService {
     private readonly prisma: PrismaService,
     private readonly credentials: CredentialsService,
     private readonly storage: StorageCleanup,
+    private readonly hub: SocketHub,
   ) {}
 
   /** A user who isn't deleted, or null. */
@@ -92,6 +94,8 @@ export class UsersService {
       });
       await tx.user.delete({ where: { id: user.id } });
     });
+    // Committed: their token is refused from now on, so the closed sockets can't come back.
+    this.hub.disconnectTeacher(user.id);
     await this.storage.scheduleUserPurge(user.id);
   }
 }

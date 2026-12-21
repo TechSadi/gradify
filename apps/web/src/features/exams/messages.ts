@@ -32,7 +32,7 @@ export const EXAMS = {
   edited: (when: string) => `Edited ${when}`,
   action: {
     edit: 'Continue editing',
-    schedule: 'Edit schedule',
+    schedule: 'Publish again',
     live: 'Open live view',
     results: 'View results',
   },

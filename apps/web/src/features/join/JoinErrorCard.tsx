@@ -12,6 +12,7 @@ export const JOIN_ERROR_CODES = [
   'CODE_NOT_FOUND',
   'EXAM_NOT_OPEN',
   'EXAM_CLOSED',
+  'LATE_JOIN_OFF',
   'SESSION_FULL',
 ] as const;
 export type JoinErrorCode = (typeof JOIN_ERROR_CODES)[number];
@@ -60,6 +61,8 @@ function contentOf(failure: JoinFailure): Content {
     }
     case 'EXAM_CLOSED':
       return { icon: Lock, tone: 'amber', ...JOIN_ERRORS.closed };
+    case 'LATE_JOIN_OFF':
+      return { icon: Lock, tone: 'amber', ...JOIN_ERRORS.lateJoinOff };
     case 'SESSION_FULL': {
       const { title, action } = JOIN_ERRORS.full;
       const body = JOIN_ERRORS.full.body(failure.maxStudents ?? undefined);
@@ -74,7 +77,7 @@ interface JoinErrorCardProps {
   onAction: () => void;
 }
 
-/** Wrong code, Not open yet, Closed and Full, in place of the join card. */
+/** Wrong code, Not open yet, Closed, Late joining off and Full, in place of the join card. */
 export function JoinErrorCard({ failure, onAction }: JoinErrorCardProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   // The card replaces the step the student was on: announce it.

@@ -425,6 +425,8 @@ model Attempt {
   /// Wide enough for 200 questions of 100 points.
   score          Decimal?      @db.Decimal(7, 2)
   maxScore       Decimal       @map("max_score") @db.Decimal(7, 2)
+  /// Time the exam was paused after this attempt started; not part of durationSec.
+  pausedMs       Int           @default(0) @map("paused_ms")
   durationSec    Int?          @map("duration_sec")
   violationCount Int           @default(0) @map("violation_count")
 

@@ -69,6 +69,12 @@ describe('RosterTable', () => {
     await expectAccessible(container);
   });
 
+  it('says no one joined once the session has ended', () => {
+    render(<RosterTable title={TITLE} rows={[]} hasEnded />);
+    expect(screen.getByText('No students joined this session.')).toBeTruthy();
+    expect(screen.queryByText('No students have joined yet.')).toBeNull();
+  });
+
   it('shows 11 rows, then all of them after Show all', async () => {
     const rows = Array.from({ length: 38 }, (_, index) => rosterRow(index + 1));
     render(<RosterTable title={TITLE} rows={rows} />);

@@ -22,7 +22,7 @@ import { PrismaService } from '../prisma/prisma.service';
 export const SCHEDULER_OPTIONS = Symbol('SCHEDULER_OPTIONS');
 export interface SchedulerOptions {
   sweepIntervalMs?: number;
-  /** How long a failed window close or boot recovery waits before it is tried again. */
+  /** How long a failed window close, live end or boot recovery waits before it is tried again. */
   retryMs?: number;
   /** Epoch milliseconds. */
   now?: () => number;
@@ -90,6 +90,8 @@ export class DeadlineScheduler
   private readonly attemptTimers: Timers = new Map();
   private readonly windowTimers: Timers = new Map();
   private readonly sessionEndTimers: Timers = new Map();
+  /** The latest running try to end each live session; sessionEnded() forgets it. */
+  private readonly endingTries = new Map<string, symbol>();
   private readonly inFlight = new Set<Promise<unknown>>();
   private readonly sweepIntervalMs: number;
   private readonly retryMs: number;
@@ -157,6 +159,8 @@ export class DeadlineScheduler
   sessionEnded(sessionId: string): void {
     this.clear(this.sessionEndTimers, sessionId);
     this.clear(this.windowTimers, sessionId);
+    // A try still running must not arm a retry when it fails.
+    this.endingTries.delete(sessionId);
   }
 
   attemptOpened(): void {
@@ -258,8 +262,7 @@ export class DeadlineScheduler
       for (const { id, due_at } of await this.runningLiveSessions()) {
         if (this.stopped) return;
         if (due_at.getTime() <= this.now()) {
-          await this.endLiveIfDue(id);
-          liveEnded++;
+          if (await this.endLiveIfDue(id)) liveEnded++;
         } else {
           this.armSessionEnd(id, due_at.getTime());
         }
@@ -331,15 +334,28 @@ export class DeadlineScheduler
         AND s.ends_at IS NOT NULL`;
   }
 
-  private async endLiveIfDue(sessionId: string): Promise<void> {
+  /** Resolves with false when it failed; then it is tried again after `retryMs`. */
+  private async endLiveIfDue(sessionId: string): Promise<boolean> {
     if (!this.liveEnder) {
       this.logger.error({ sessionId }, 'No live ender registered; the session is not ended');
-      return;
+      return false;
     }
+    const thisTry = Symbol(sessionId);
+    this.endingTries.set(sessionId, thisTry);
     try {
       await this.liveEnder(sessionId);
+      return true;
     } catch (error) {
       this.logger.error({ err: error, sessionId }, 'Ending the live session failed');
+      // The sweep only submits attempts, so without this the session would run until a restart.
+      // Not when it ended meanwhile, a newer try is running or a resume armed a later time.
+      const isLatest = this.endingTries.get(sessionId) === thisTry;
+      if (isLatest && !this.sessionEndTimers.has(sessionId)) {
+        this.armSessionEnd(sessionId, this.now() + this.retryMs);
+      }
+      return false;
+    } finally {
+      if (this.endingTries.get(sessionId) === thisTry) this.endingTries.delete(sessionId);
     }
   }
 

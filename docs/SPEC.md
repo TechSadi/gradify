@@ -100,7 +100,7 @@ The design is finished and covers every v1 screen, desktop and phone, light and 
 | Import PDF / Word + review | Turn a paper into questions | Upload (20 MB, scans OK) → processing steps → side-by-side review with flags, approve, add to exam |
 | Exam settings + publish | Configure and publish | Mode, schedule, time limit, auto-submit, shuffle, monitoring, full name required, score-only, max students; review card; published state with code, link, QR |
 | Sessions | Live and scheduled sessions | Tabs Live now / Upcoming / Past, LIVE NOW banner, table with code, students and actions |
-| Live classroom | Run a live exam (projector-friendly) | Lobby: join instructions, big code, QR, joined count, Start exam. Running: time left, submitted count, roster rows with progress and monitoring, End exam now |
+| Live classroom | Run a live exam (projector-friendly) | Lobby: join instructions, big code, QR, joined count, Start exam, Cancel session (a session that won’t be used). Running: time left, submitted count, roster rows with progress and monitoring, End exam now |
 | Results & analytics | See how it went | Tabs Overview (stats, distribution, hardest questions), Questions (per-question table), Students; Export PDF / Excel |
 | Student submissions | Review students and flags | Filters (All, Flagged, No flags), rows with name, score, flag badge, View details → pop-up card |
 | Account settings | Manage account and plan | Profile and sign-in (profile, Google, password, appearance, delete), Plan and usage (meters), Notifications |
@@ -146,6 +146,8 @@ Routes for each screen are in `docs/design/DESIGN-NOTES.md` › Screen inventory
 **Left for later (do not build in v1):** multi-answer MCQ, essay or short-answer manual grading, showing correct answers or feedback to students, webcam/microphone/AI proctoring, LMS integrations (Google Classroom, Moodle), schools and multi-teacher organisations, co-teachers, payments and the Pro plan, native mobile apps, languages other than English, student accounts or history, question banks with tags (see Open questions).
 
 ## Free-plan limits
+
+**Hidden for now (decided 2026-12-21, step 3.8).** The app is presented as completely free, with no plans or usage in the UI. `SHOW_PLANS` in `apps/web/src/lib/features.ts` is `false`: it hides the sidebar meter, the dashboard's "Attempts this month" card, Settings › Plan and usage, and the "Usage limits" notification. The code, the usage counters and the limits below stay, so a subscription can be added later.
 
 | Limit | Free v1 | Pro later (idea) |
 | --- | --- | --- |

@@ -8,7 +8,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { reportError } from '../lib/sentry';
-import { LiveService } from '../modules/live/live.service';
+import { type LiveRoster, LiveService } from '../modules/live/live.service';
 import { Presence } from './presence';
 import { SocketHub } from './socketHub';
 
@@ -21,14 +21,20 @@ export interface RosterOptions {
   lobbyIntervalMs?: number;
   /** After a quiet time, how long a first change waits for others to join it. */
   coalesceMs?: number;
+  /** After the roster couldn't be loaded, how long its changes wait to be tried again. */
+  retryMs?: number;
 }
 
 const DEFAULT_COALESCE_MS = 50;
+/** Well above ROSTER_BATCH_MS, so a database that is down isn't asked every second. */
+export const ROSTER_RETRY_MS = 5_000;
 
 interface Batch {
   /** Participants whose row changed since the last flush. */
   pending: Set<string>;
   flushTimer: NodeJS.Timeout | null;
+  /** The flush timer waits after a failed load; a new change replaces it with an earlier one. */
+  retrying: boolean;
   flushing: boolean;
   lastFlushAt: number;
   lobbyAt: number;
@@ -44,7 +50,8 @@ interface Batch {
  * a student's row queues it here; per session, one `roster:update` with only the changed rows
  * goes to the watching teacher at most once a second, and while a live session is in the lobby
  * a `lobby:count` goes to its students at most once every 2 s. A session's timers go once it is
- * quiet, so nothing runs when no one is there.
+ * quiet, so nothing runs when no one is there. When the roster can't be loaded its changes are
+ * kept and tried again after `retryMs`, or with the session's next change.
  */
 @Injectable()
 export class RosterBatcher implements OnModuleInit, OnApplicationShutdown {
@@ -53,6 +60,7 @@ export class RosterBatcher implements OnModuleInit, OnApplicationShutdown {
   private readonly batchMs: number;
   private readonly lobbyIntervalMs: number;
   private readonly coalesceMs: number;
+  private readonly retryMs: number;
   private unsubscribe: (() => void) | null = null;
   private stopped = false;
 
@@ -65,6 +73,7 @@ export class RosterBatcher implements OnModuleInit, OnApplicationShutdown {
     this.batchMs = options.batchMs ?? ROSTER_BATCH_MS;
     this.lobbyIntervalMs = options.lobbyIntervalMs ?? LOBBY_COUNT_INTERVAL_MS;
     this.coalesceMs = options.coalesceMs ?? DEFAULT_COALESCE_MS;
+    this.retryMs = options.retryMs ?? ROSTER_RETRY_MS;
   }
 
   /** A student connecting or dropping changes their row. */
@@ -86,6 +95,7 @@ export class RosterBatcher implements OnModuleInit, OnApplicationShutdown {
       batch = {
         pending: new Set(),
         flushTimer: null,
+        retrying: false,
         flushing: false,
         lastFlushAt: -Infinity,
         lobbyAt: -Infinity,
@@ -118,13 +128,23 @@ export class RosterBatcher implements OnModuleInit, OnApplicationShutdown {
   }
 
   private arm(sessionId: string, batch: Batch): void {
-    if (batch.flushTimer || batch.flushing || this.stopped) return;
-    this.clearForget(batch);
+    if (batch.flushing || this.stopped) return;
+    if (batch.flushTimer) {
+      if (!batch.retrying) return;
+      clearTimeout(batch.flushTimer);
+    }
     const sinceLast = Date.now() - batch.lastFlushAt;
     const delay =
       sinceLast >= this.batchMs ? this.coalesceMs : Math.max(this.batchMs - sinceLast, 0);
+    this.flushIn(sessionId, batch, delay, false);
+  }
+
+  private flushIn(sessionId: string, batch: Batch, delay: number, retrying: boolean): void {
+    this.clearForget(batch);
+    batch.retrying = retrying;
     batch.flushTimer = this.timer(() => {
       batch.flushTimer = null;
+      batch.retrying = false;
       void this.flush(sessionId, batch);
     }, delay);
   }
@@ -135,27 +155,44 @@ export class RosterBatcher implements OnModuleInit, OnApplicationShutdown {
     batch.lastFlushAt = Date.now();
     const changed = batch.pending;
     batch.pending = new Set();
+    let roster: LiveRoster | null;
     try {
-      const roster = await this.live.loadRoster(sessionId);
-      if (roster && !this.stopped) {
-        const rows = roster.rows.filter(({ participantId }) => changed.has(participantId));
-        this.hub
-          .toSessionTeachers(sessionId)
-          .emit('roster:update', { sessionId, counts: roster.counts, rows });
-        if (roster.mode === 'live' && roster.state === 'lobby') {
-          this.lobbyCount(sessionId, batch, roster.counts.waiting);
-        } else {
-          this.clearLobby(batch);
-        }
-      }
+      roster = await this.live.loadRoster(sessionId);
     } catch (error) {
-      this.logger.error({ err: error, sessionId }, 'Sending the roster failed');
-      reportError(error, { method: 'socket', route: 'roster:update' });
-    } finally {
+      this.failed(error, sessionId, 'Loading the roster failed');
       batch.flushing = false;
-      if (batch.pending.size > 0) this.arm(sessionId, batch);
-      else this.forgetWhenQuiet(sessionId, batch);
+      if (this.stopped) return;
+      // Nothing was sent: the changes stay, joined by the ones that arrived meanwhile.
+      for (const participantId of changed) batch.pending.add(participantId);
+      this.flushIn(sessionId, batch, this.retryMs, true);
+      return;
     }
+    try {
+      if (roster && !this.stopped) this.send(sessionId, batch, roster, changed);
+    } catch (error) {
+      // Not tried again: sending needs no database, so it would only fail the same way.
+      this.failed(error, sessionId, 'Sending the roster failed');
+    }
+    batch.flushing = false;
+    if (batch.pending.size > 0) this.arm(sessionId, batch);
+    else this.forgetWhenQuiet(sessionId, batch);
+  }
+
+  private send(sessionId: string, batch: Batch, roster: LiveRoster, changed: Set<string>): void {
+    const rows = roster.rows.filter(({ participantId }) => changed.has(participantId));
+    this.hub
+      .toSessionTeachers(sessionId)
+      .emit('roster:update', { sessionId, counts: roster.counts, rows });
+    if (roster.mode === 'live' && roster.state === 'lobby') {
+      this.lobbyCount(sessionId, batch, roster.counts.waiting);
+    } else {
+      this.clearLobby(batch);
+    }
+  }
+
+  private failed(error: unknown, sessionId: string, message: string): void {
+    this.logger.error({ err: error, sessionId }, message);
+    reportError(error, { method: 'socket', route: 'roster:update' });
   }
 
   /** Now if the last one went 2 s ago or more, else once those 2 s are up, with the latest count. */

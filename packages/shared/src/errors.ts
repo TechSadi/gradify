@@ -32,6 +32,7 @@ export const ERROR_MESSAGES = {
   CODE_NOT_FOUND: 'We couldn’t find that exam. Check the code with your teacher and try again.',
   EXAM_NOT_OPEN: 'This exam hasn’t opened yet.',
   EXAM_CLOSED: 'This exam is closed.',
+  LATE_JOIN_OFF: 'This exam has already started, and joining late is turned off.',
   SESSION_FULL: 'This session is full. Ask your teacher to open another session.',
   NAME_TAKEN: 'Someone with this name has already joined. Add your surname or an initial.',
   PARTICIPANT_REPLACED: 'You continued on another device. This tab is closed.',
@@ -47,6 +48,8 @@ export const ERROR_MESSAGES = {
   // Live sessions
   INVALID_TRANSITION: 'The session has already changed. Refresh to see its current state.',
   NO_STUDENTS: 'No students have joined yet.',
+  NO_STUDENTS_CONNECTED:
+    'No students are connected right now. Ask them to reopen the exam page, then try again.',
 
   // Import
   IMPORT_FILE_INVALID: 'Upload a PDF or Word (.docx) file up to 20 MB.',

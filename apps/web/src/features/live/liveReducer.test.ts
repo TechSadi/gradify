@@ -95,6 +95,25 @@ describe('liveReducer', () => {
     expect(state.status).toBe('ready');
     expect(state.roster).toHaveLength(2);
   });
+
+  it('is stale from a failed watch until the next snapshot, updates included', () => {
+    expect(ready().isStale).toBe(false);
+    let state = liveReducer(ready(), { type: 'failed', message: 'Something went wrong.' });
+    expect(state.isStale).toBe(true);
+    state = liveReducer(state, {
+      type: 'update',
+      sessionId: SESSION_ID,
+      counts: counts({ joined: 3 }),
+      rows: [rosterRow(3)],
+    });
+    expect(state.isStale).toBe(true);
+    expect(liveReducer(state, snapshot()).isStale).toBe(false);
+  });
+
+  it('is not stale when nothing was shown yet: that is the error state', () => {
+    const state = liveReducer(INITIAL_LIVE_STATE, { type: 'failed', message: 'No.' });
+    expect(state).toMatchObject({ status: 'error', isStale: false });
+  });
 });
 
 describe('liveReducer: session commands', () => {

@@ -91,7 +91,8 @@ export class StudentService {
    * The "Exam found" step: refuses with the error the join would give, before a name. A browser
    * that already joined (its cookie holds a participant's token) gets its session while that
    * token works, past Closed and Full and until 24 h after it ended, so the score screen opens in
-   * a new tab; a student moving to a new device has no cookie yet and is let in by join.
+   * a new tab. A student moving to a new device has no cookie yet: while the teacher allows anyone
+   * in the session to do that, Closed and Full don't stop lookup, and join checks the name.
    */
   lookup(code: string, client: Pick<JoinClient, 'participantToken'>): Promise<StudentSessionInfo> {
     return withMinDuration(this.minResponseMs, async () => {
@@ -99,8 +100,10 @@ export class StudentService {
       const mine = await this.joinedSession(code, client, now);
       if (mine) return toStudentSessionInfo(mine, now);
       const { session, closedToNewcomers } = await this.findJoinable(code, now);
-      if (closedToNewcomers) throw new AppError('EXAM_CLOSED');
-      if (await this.isFull(this.prisma, session)) throw sessionFull(session);
+      const full = !closedToNewcomers && (await this.isFull(this.prisma, session));
+      if ((closedToNewcomers || full) && !(await this.rejoinOpen(session.id, now))) {
+        throw closedToNewcomers ? new AppError('LATE_JOIN_OFF') : sessionFull(session);
+      }
       return toStudentSessionInfo(session, now);
     });
   }
@@ -212,7 +215,8 @@ export class StudentService {
           if (cookie && sameHash(this.tokens.hashToken(cookie), existing.tokenHash)) {
             await tx.participant.update({
               where: { id: existing.id },
-              data: { lastSeenAt: new Date(now) },
+              // They are back on the device they had, so no other device needs to get in.
+              data: { rejoinAllowedUntil: null, lastSeenAt: new Date(now) },
             });
             return {
               participant: pick(existing),
@@ -243,7 +247,7 @@ export class StudentService {
           throw new AppError('NAME_TAKEN');
         }
 
-        if (closedToNewcomers) throw new AppError('EXAM_CLOSED');
+        if (closedToNewcomers) throw new AppError('LATE_JOIN_OFF');
         if (await this.isFull(tx, session)) throw sessionFull(session);
 
         const token = this.tokens.newSecretToken();
@@ -281,6 +285,14 @@ export class StudentService {
   private async isFull(db: Tx, session: StudentSessionRow): Promise<boolean> {
     const count = await db.participant.count({ where: { sessionId: session.id } });
     return count >= session.maxStudents;
+  }
+
+  /** Whether the teacher is letting someone in the session continue on another device now. */
+  private async rejoinOpen(sessionId: string, now: number): Promise<boolean> {
+    const count = await this.prisma.participant.count({
+      where: { sessionId, rejoinAllowedUntil: { gt: new Date(now) } },
+    });
+    return count > 0;
   }
 
   /**

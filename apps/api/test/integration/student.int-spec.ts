@@ -187,7 +187,7 @@ describe('student join', () => {
 
       expect(studentSessionInfoSchema.parse(res.body).sessionId).toBe(session.id);
       // Another browser is still refused.
-      expect((await lookup(session.joinCode).expect(409)).body.error.code).toBe('EXAM_CLOSED');
+      expect((await lookup(session.joinCode).expect(409)).body.error.code).toBe('LATE_JOIN_OFF');
     });
 
     describe('after the exam closed, for a browser that joined it (the score screen in a new tab)', () => {
@@ -292,17 +292,40 @@ describe('student join', () => {
       });
     });
 
-    it('does not let newcomers past a full session because someone else may move device', async () => {
+    it('opens a full session for a student who may move device, whose name join then checks', async () => {
       const session = await createSession({ maxStudents: 1 });
       const first = await joined(session.joinCode, 'Aminata Diallo');
+      const rejoinUntil = (hours: number) =>
+        db.prisma.participant.update({
+          where: { id: first.body.participant.id },
+          data: { rejoinAllowedUntil: fromNow(hours) },
+        });
+      await rejoinUntil(0.1);
+
+      const res = await lookup(session.joinCode).expect(200);
+
+      expect(studentSessionInfoSchema.parse(res.body).sessionId).toBe(session.id);
+      // Newcomers still don't get in because someone else may move device.
+      expect((await join(session.joinCode, 'Someone Else').expect(409)).body.error.code).toBe(
+        'SESSION_FULL',
+      );
+      expect(await participantsOf(session.id)).toHaveLength(1);
+
+      await rejoinUntil(-0.01);
+      expect((await lookup(session.joinCode).expect(409)).body.error.code).toBe('SESSION_FULL');
+    });
+
+    it('stays shut when the student who may move device is in another session', async () => {
+      const session = await createSession({ maxStudents: 1 });
+      await joined(session.joinCode, 'Aminata Diallo');
+      const other = await createSession();
+      const elsewhere = await joined(other.joinCode, 'Kofi Mensah');
       await db.prisma.participant.update({
-        where: { id: first.body.participant.id },
+        where: { id: elsewhere.body.participant.id },
         data: { rejoinAllowedUntil: fromNow(0.1) },
       });
 
-      const res = await lookup(session.joinCode).expect(409);
-
-      expect(res.body.error.code).toBe('SESSION_FULL');
+      expect((await lookup(session.joinCode).expect(409)).body.error.code).toBe('SESSION_FULL');
     });
 
     it('refuses a malformed code', async () => {
@@ -432,21 +455,25 @@ describe('student join', () => {
       }
     });
 
-    it('refuses late joiners of a running live exam that does not allow them', async () => {
-      const session = await createSession({
-        state: 'running',
-        startedAt: new Date(),
-        endsAt: fromNow(0.5),
-        settings: { ...DEFAULT_SESSION_SETTINGS, allowLateJoin: false },
-      });
+    it.each(['running', 'paused'] as const)(
+      'refuses late joiners of a %s live exam that does not allow them',
+      async (state) => {
+        const session = await createSession({
+          state,
+          startedAt: new Date(),
+          endsAt: fromNow(0.5),
+          pausedAt: state === 'paused' ? new Date() : null,
+          settings: { ...DEFAULT_SESSION_SETTINGS, allowLateJoin: false },
+        });
 
-      for (const res of [
-        await lookup(session.joinCode).expect(409),
-        await join(session.joinCode, 'Aminata Diallo').expect(409),
-      ]) {
-        expect(res.body.error.code).toBe('EXAM_CLOSED');
-      }
-    });
+        for (const res of [
+          await lookup(session.joinCode).expect(409),
+          await join(session.joinCode, 'Aminata Diallo').expect(409),
+        ]) {
+          expect(res.body.error.code).toBe('LATE_JOIN_OFF');
+        }
+      },
+    );
 
     it('lets late joiners into a running live exam that allows them', async () => {
       const session = await createSession({
@@ -567,11 +594,39 @@ describe('student join', () => {
         },
       });
 
-      // Lookup decides on the cookie only; the new device has none yet, so join is where it gets in.
-      expect((await lookup(session.joinCode).expect(409)).body.error.code).toBe('EXAM_CLOSED');
+      // The new device has no cookie yet: lookup lets it through to the name step.
+      await lookup(session.joinCode).expect(200);
+      // A name that isn't the student's is still refused.
+      expect((await join(session.joinCode, 'Someone Else').expect(409)).body.error.code).toBe(
+        'LATE_JOIN_OFF',
+      );
       const { body } = await joined(session.joinCode, 'Aminata Diallo');
 
       expect(body.participant.id).toBe(participant.id);
+      // The window is used up, so the session is shut again.
+      expect((await lookup(session.joinCode).expect(409)).body.error.code).toBe('LATE_JOIN_OFF');
+    });
+
+    it('closes the window when the student joins again on the device they had', async () => {
+      const session = await createSession();
+      const client = t.http();
+      const first = await joined(session.joinCode, 'Aminata Diallo', client);
+      await db.prisma.participant.update({
+        where: { id: first.body.participant.id },
+        data: { rejoinAllowedUntil: fromNow(0.1) },
+      });
+      const windowOf = async () => (await participantsOf(session.id))[0]?.rejoinAllowedUntil;
+
+      // A token refresh (any open tab does it) leaves the window open.
+      await tokenFor(session.id, client).expect(200);
+      expect(await windowOf()).not.toBeNull();
+
+      await joined(session.joinCode, 'Aminata Diallo', client);
+
+      expect(await windowOf()).toBeNull();
+      expect((await join(session.joinCode, 'Aminata Diallo').expect(409)).body.error.code).toBe(
+        'NAME_TAKEN',
+      );
     });
 
     it('refuses to move device once the window has passed', async () => {

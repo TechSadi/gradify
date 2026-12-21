@@ -41,6 +41,16 @@ export const FLUSH_TIMEOUT_MS = 3_000;
 /** What attempt:watch says on each (re)connect. */
 export type WatchData = ClientEventAckData['attempt:watch'];
 
+/** What useSubmit asks before a submit that only the timer asked for. */
+export interface ClockSync {
+  /** attempt:watch was answered on this connection, so no pause or resume was missed. */
+  isInSync(): boolean;
+  /** Resolves once it is, after the page heard what the watch said. */
+  whenInSync(): Promise<void>;
+  /** Asks again: the connection may be dead, or the last answer may be old. */
+  recheck(): void;
+}
+
 interface Pending {
   response: AnswerResponse;
   clientSeq: number;
@@ -123,6 +133,9 @@ class Autosave {
   private socket: AppSocket | null = null;
   /** attempt:watch was answered on this connection. Until then no answer is sent. */
   private watched = false;
+  /** attempt:watch succeeded on this connection: a pause or a resume would be known. */
+  private inSync = false;
+  private readonly syncWaiters = new Set<() => void>();
   /** Counts connections, so a late answer to an earlier attempt:watch is ignored. */
   private connection = 0;
   /** Connected at least once: from then on a drop shows as offline. */
@@ -249,6 +262,27 @@ class Autosave {
     this.changed();
   };
 
+  /** The submit was called off (paused, or time is left after all): takes changes again. */
+  readonly unfreeze = () => {
+    if (this.stopped || !this.locked) return;
+    this.locked = false;
+    this.resolveFlush();
+    this.changed();
+  };
+
+  /** Whether this device knows the server's clock, for useSubmit. */
+  readonly sync: ClockSync = {
+    isInSync: () => this.inSync,
+    whenInSync: () =>
+      this.inSync
+        ? Promise.resolve()
+        : new Promise((resolve) => void this.syncWaiters.add(resolve)),
+    recheck: () => {
+      this.inSync = false;
+      if (this.socket?.socket.connected) this.watch();
+    },
+  };
+
   /**
    * Freezes, then resolves once every waiting answer is acknowledged or the server refuses for
    * good. While time is left it waits as long as that takes: a submit without them would lose
@@ -353,6 +387,7 @@ class Autosave {
     this.wasConnected = true;
     this.ackLost = false;
     this.watched = false;
+    this.inSync = false;
     // Acks of the last connection never come.
     this.flights.clear();
     this.changed();
@@ -362,6 +397,7 @@ class Autosave {
   private onDisconnect() {
     this.connection += 1;
     this.watched = false;
+    this.inSync = false;
     clearTimeout(this.watchTimer);
     clearTimeout(this.pumpTimer);
     this.changed();
@@ -382,7 +418,10 @@ class Autosave {
         this.clock.sample(ack.data.serverNow);
         if (ack.data.status !== 'in_progress') return this.finalized();
         if (ack.data.deadlineAt !== null) this.setDeadline(ack.data.deadlineAt);
+        this.inSync = true;
         this.watchListener?.(ack.data);
+        for (const resolve of this.syncWaiters) resolve();
+        this.syncWaiters.clear();
         // A pause or a resume may have happened while offline.
         if ((ack.data.pausedAt ?? null) !== null) return this.setPaused(true);
         if (this.paused) return this.setPaused(false);
@@ -689,6 +728,6 @@ export function useAnswer({
     autosave.getSnapshot,
     autosave.getSnapshot,
   );
-  const { save, freeze, flush, leave } = autosave;
-  return { ...snapshot, save, freeze, flush, leave };
+  const { save, freeze, unfreeze, flush, leave, sync } = autosave;
+  return { ...snapshot, save, freeze, unfreeze, flush, leave, sync };
 }

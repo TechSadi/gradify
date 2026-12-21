@@ -111,6 +111,75 @@ export function LiveEndedBanner({ sessionId }: { sessionId: string }) {
   );
 }
 
+interface EndSessionDialogProps {
+  /** The button that opens it. */
+  label: string;
+  triggerVariant: 'secondary' | 'danger';
+  copy: { title: string; body: string; confirm: string };
+  pending: LiveCommand | null;
+  send: (command: LiveCommand) => Promise<string | null>;
+}
+
+/**
+ * Asks, then sends session:end. Stays busy until the ack, which takes a while with a large
+ * class; the page drops it as soon as session:ended arrives.
+ */
+function EndSessionDialog({ label, triggerVariant, copy, pending, send }: EndSessionDialogProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const end = async () => {
+    setError(null);
+    const message = await send('end');
+    // Opens it again if the teacher closed it meanwhile, so a failure is never silent.
+    setIsOpen(message !== null);
+    if (message !== null) {
+      setError(message);
+      throw new Error(message);
+    }
+  };
+
+  return (
+    <ConfirmDialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        setIsOpen(open);
+        if (!open) setError(null);
+      }}
+      trigger={
+        <Button variant={triggerVariant} disabled={pending !== null && pending !== 'end'}>
+          {label}
+        </Button>
+      }
+      title={copy.title}
+      description={copy.body}
+      confirmLabel={copy.confirm}
+      variant="danger"
+      error={
+        error && (
+          <p role="alert" className="text-body font-medium break-words text-danger-text">
+            {error}
+          </p>
+        )
+      }
+      onConfirm={end}
+    />
+  );
+}
+
+/** The lobby's way out for a session that won't be used, next to Start exam. */
+export function CancelSession({ pending, send }: Pick<EndSessionDialogProps, 'pending' | 'send'>) {
+  return (
+    <EndSessionDialog
+      label={LIVE.cancel}
+      triggerVariant="secondary"
+      copy={LIVE.cancelDialog}
+      pending={pending}
+      send={send}
+    />
+  );
+}
+
 interface LiveControlsProps {
   session: LiveSession;
   pending: LiveCommand | null;
@@ -124,24 +193,11 @@ interface LiveControlsProps {
  * shared clock), and End exam now (red).
  */
 export function LiveControls({ session, pending, send, onError }: LiveControlsProps) {
-  const [isEnding, setIsEnding] = useState(false);
-  const [endError, setEndError] = useState<string | null>(null);
   const isPaused = session.state === 'paused';
 
   const toggle = async () => {
     onError(null);
     onError(await send(isPaused ? 'resume' : 'pause'));
-  };
-
-  const end = async () => {
-    setEndError(null);
-    const message = await send('end');
-    if (message) {
-      setEndError(message);
-      // Keeps the dialog open.
-      throw new Error(message);
-    }
-    setIsEnding(false);
   };
 
   return (
@@ -157,29 +213,12 @@ export function LiveControls({ session, pending, send, onError }: LiveControlsPr
           {isPaused ? copy.resume : copy.pause}
         </Button>
       )}
-      <ConfirmDialog
-        open={isEnding}
-        onOpenChange={(open) => {
-          setIsEnding(open);
-          if (!open) setEndError(null);
-        }}
-        trigger={
-          <Button variant="danger" disabled={pending !== null && pending !== 'end'}>
-            {copy.end}
-          </Button>
-        }
-        title={LIVE.endDialog.title}
-        description={LIVE.endDialog.body}
-        confirmLabel={LIVE.endDialog.confirm}
-        variant="danger"
-        error={
-          endError && (
-            <p role="alert" className="text-body font-medium break-words text-danger-text">
-              {endError}
-            </p>
-          )
-        }
-        onConfirm={end}
+      <EndSessionDialog
+        label={copy.end}
+        triggerVariant="danger"
+        copy={LIVE.endDialog}
+        pending={pending}
+        send={send}
       />
     </div>
   );

@@ -6,11 +6,12 @@ import {
   type Page,
   test,
 } from '@playwright/test';
-import { WEB_URL } from './accounts';
+import { signIn, WEB_URL } from './accounts';
 import { expectNoA11yViolations } from './a11y';
-import { button } from './exams';
-import { expectNoSidewaysScroll, WIDTHS } from './helpers';
+import { button, choose } from './exams';
+import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
 import { resetJoinLimit } from './limits';
+import { publishLiveExam } from './live';
 import { networkSwitch } from './network';
 import {
   answerCurrent,
@@ -25,6 +26,7 @@ import {
 // Step 3.7: never lose an answer (docs/ARCHITECTURE.md, Autosave - Offline queue and Submit). A
 // student on a 390 px phone loses the network during the exam. What the server has is read from
 // the API, not from the page: the page also shows answers that are only on the device.
+// Step 3.8: a timer that reaches 0:00 on a phone that missed a pause doesn't submit the exam.
 
 const QUESTIONS = 3;
 const OFFLINE = 'Offline · answers saved on this device';
@@ -205,4 +207,83 @@ test.describe('losing the network during an exam', () => {
     await expect(page.getByText(/Some answers were not saved/)).toHaveCount(0);
     await context.close();
   });
+});
+
+test('a pause missed while offline is not a submit when the phone’s timer reaches zero', async ({
+  browser,
+}, testInfo) => {
+  test.skip(!isPhoneProject(testInfo), 'WebKit 390 px only');
+  // Publishing, then a one-minute exam (the shortest there is) waited out in real time.
+  test.setTimeout(300_000);
+  const student = 'Seynabou Ly';
+  const exam = await publishLiveExam(browser, 'Alioune Badji', 'Quick sort check', { minutes: 1 });
+  const teacherContext = await browser.newContext({ baseURL: WEB_URL });
+  const teacher = await teacherContext.newPage();
+  await signIn(teacher, exam.teacher);
+  await teacher.goto(exam.livePath);
+
+  // joinFromPhone, with a network switch. The phone keeps one socket route for both pages.
+  const context = await browser.newContext({ ...devices['iPhone 14'], baseURL: WEB_URL });
+  const network = await networkSwitch(context);
+  const page = await context.newPage();
+  resetJoinLimit();
+  await page.goto(`/j/${exam.code}`);
+  await page.getByRole('textbox', { name: 'Your full name' }).fill(student);
+  await button(page, 'Join exam').click();
+  await expect(page).toHaveURL(new RegExp(`/exam/${exam.code}/lobby$`));
+  await expect(teacher.getByRole('row', { name: student })).toContainText('Waiting');
+
+  await button(teacher, 'Start exam').click();
+  const timer = page.getByRole('timer', { name: 'Time left' });
+  await expect(timer).toBeVisible();
+  await network.examConnected();
+  /** Both answers right, so the score shows that both counted. */
+  const answerRight = async () => {
+    const stem = await page.getByRole('heading', { level: 1 }).innerText();
+    await choose(page, stem.includes('no cycles') ? 'Stack' : 'True');
+  };
+  await answerRight();
+  await expect(saveStatus(page)).toHaveText('Saved');
+
+  // Offline first, so the phone never hears of the pause; its own clock runs on to zero.
+  await network.goOffline();
+  await expect(saveStatus(page)).toContainText(OFFLINE);
+  await button(teacher, 'Pause').click();
+  await expect(button(teacher, 'Resume')).toBeVisible();
+  const timeLeft = teacher.getByTestId('live-time-left');
+  const frozen = await timeLeft.innerText();
+  const submitting = page.getByRole('status').filter({ hasText: 'Submitting your answers…' });
+  await expect(submitting).toBeVisible({ timeout: 70_000 });
+  await expect(timer).toHaveText('0:00');
+
+  // Back online: paused with time left, not submitted.
+  await network.goOnline();
+  const paused = page.getByRole('dialog', { name: 'Paused by your teacher' });
+  await expect(paused).toBeVisible(RECONNECT);
+  await expect(submitting).toBeHidden();
+  await expect(timer).toHaveText(frozen);
+  await expect(page).toHaveURL(new RegExp(`/exam/${exam.code}$`));
+  await expect(teacher.getByTestId('live-submitted')).toHaveText('0 of 1 submitted');
+  await expectNoSidewaysScroll(page);
+
+  // Resumed: the student answers the other question and submits it themselves.
+  await button(teacher, 'Resume').click();
+  await expect(paused).toBeHidden();
+  await button(page, 'Next').click();
+  await answerRight();
+  await expect(saveStatus(page)).toHaveText('Saved');
+  await button(page, 'Review and submit').click();
+  const dialog = page.getByRole('dialog', { name: 'Submit your exam?' });
+  await expect(dialog).toContainText('2 of 2 answered');
+  await dialog.getByRole('button', { name: 'Submit exam' }).click();
+  await expect(page).toHaveURL(new RegExp(`/exam/${exam.code}/done$`));
+  // Not "Time’s up": the student submitted it.
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    `Submitted. Well done, ${student}!`,
+  );
+  await expect(page.getByText('2 / 2 · 100%', { exact: true })).toBeAttached();
+  await expect(teacher.getByTestId('live-submitted')).toHaveText('1 of 1 submitted');
+
+  await context.close();
+  await teacherContext.close();
 });

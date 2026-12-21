@@ -1,5 +1,6 @@
 import type { UserDTO } from '@gradify/shared';
 import { Switch } from '@/components/ui/switch';
+import { SHOW_PLANS } from '@/lib/features';
 import { SETTINGS } from './messages';
 import { SettingsList, SettingsRow } from './SettingsRow';
 
@@ -11,11 +12,12 @@ const ROWS = [
 
 /** The teacher's email choices, read-only until phase 6 sends these emails. */
 export function NotificationsTab({ user }: { user: UserDTO }) {
+  const rows = ROWS.filter((row) => SHOW_PLANS || row.key !== 'notifyUsage80');
   return (
     <div className="flex flex-col gap-3">
       <p className="text-[13px] text-muted-foreground">{SETTINGS.notifications.note}</p>
       <SettingsList>
-        {ROWS.map((row) => (
+        {rows.map((row) => (
           <SettingsRow
             key={row.id}
             id={row.id}

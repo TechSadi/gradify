@@ -1,6 +1,11 @@
 'use client';
 
-import { CLIENT_EVENTS, nextBoundary, type ServerToClientEvents } from '@gradify/shared';
+import {
+  CLIENT_EVENTS,
+  nextBoundary,
+  type ServerToClientEvents,
+  SESSION_END_ACK_TIMEOUT_MS,
+} from '@gradify/shared';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { messageOf } from '@/features/auth/formErrors';
 import {
@@ -16,6 +21,11 @@ import { LIVE } from './messages';
 
 /** After a window boundary, so the server already counts the new state. */
 const BOUNDARY_MARGIN_MS = 500;
+
+/** Waits before asking again after a failed watch; the last one repeats. */
+const WATCH_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 10_000] as const;
+/** Added at random, so many views don't all ask at once after a server problem. */
+const WATCH_RETRY_JITTER_MS = 500;
 
 /** The teacher's session commands (docs/SOCKET-EVENTS.md, Events: live classroom). */
 export type LiveCommand = 'start' | 'pause' | 'resume' | 'end';
@@ -33,7 +43,8 @@ export interface LiveSessionView extends LiveState {
   retryNow: () => void;
   /**
    * Sends a command and resolves with the message to show when it failed (a refusal, or no ack
-   * in 8 s), or null. The state itself changes with the session:* event that follows.
+   * in 8 s, or 60 s for `end`), or null. The state itself changes with the session:* event that
+   * follows.
    */
   send: (command: LiveCommand) => Promise<string | null>;
   /** The command waiting for its ack. */
@@ -57,7 +68,8 @@ const EVENTS = {
 /**
  * The teacher's live view of one session (docs/SOCKET-EVENTS.md, Events: live classroom).
  * Watches on every connect, so a reconnect replaces the state with a fresh snapshot, merges
- * roster:update and the session:* events, and unwatches when the page closes.
+ * roster:update and the session:* events, and unwatches when the page closes. A watch that fails
+ * while connected is sent again until it works.
  */
 export function useLiveSession(sessionId: string): LiveSessionView {
   const [state, dispatch] = useReducer(liveReducer, INITIAL_LIVE_STATE);
@@ -75,14 +87,28 @@ export function useLiveSession(sessionId: string): LiveSessionView {
     let isActive = true;
     /** Only the latest watch counts: an older ack would bring back an older snapshot. */
     let round = 0;
+    let failures = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const onFailed = (message: string) => {
+      dispatch({ type: 'failed', message });
+      // While disconnected, the next connection watches again.
+      if (!created.socket.connected) return;
+      const last = WATCH_RETRY_DELAYS_MS.length - 1;
+      const delay = WATCH_RETRY_DELAYS_MS[Math.min(failures, last)] ?? 0;
+      failures += 1;
+      retryTimer = setTimeout(watch, delay + Math.random() * WATCH_RETRY_JITTER_MS);
+    };
 
     const watch = () => {
+      clearTimeout(retryTimer);
       const mine = ++round;
       const isCurrent = () => isActive && mine === round;
       created.emitWithAck('live:watch', { sessionId }).then(
         (ack) => {
           if (!isCurrent()) return;
           if (ack.ok) {
+            failures = 0;
             const { session, counts, roster, serverNow } = ack.data;
             clock.sample(serverNow);
             dispatch({ type: 'snapshot', session, counts, roster });
@@ -90,15 +116,20 @@ export function useLiveSession(sessionId: string): LiveSessionView {
             // Another teacher's session, or an id that can't be one.
             dispatch({ type: 'notFound' });
           } else {
-            dispatch({ type: 'failed', message: ack.error.message });
+            onFailed(ack.error.message);
           }
         },
         (error: unknown) => {
-          if (isCurrent()) dispatch({ type: 'failed', message: messageOf(error) });
+          if (isCurrent()) onFailed(messageOf(error));
         },
       );
     };
 
+    const onConnect = () => {
+      failures = 0;
+      watch();
+    };
+    const onDisconnect = () => clearTimeout(retryTimer);
     const onUpdate: ServerToClientEvents['roster:update'] = ({ sessionId: id, counts, rows }) =>
       dispatch({ type: 'update', sessionId: id, counts, rows });
     const onStarted: ServerToClientEvents['session:started'] = (payload) => {
@@ -130,7 +161,8 @@ export function useLiveSession(sessionId: string): LiveSessionView {
       dispatch({ type: 'sessionEnded', sessionId: id, reason });
     };
 
-    created.socket.on('connect', watch);
+    created.socket.on('connect', onConnect);
+    created.socket.on('disconnect', onDisconnect);
     created.socket.on('roster:update', onUpdate);
     created.socket.on('session:started', onStarted);
     created.socket.on('session:paused', onPaused);
@@ -142,10 +174,12 @@ export function useLiveSession(sessionId: string): LiveSessionView {
 
     return () => {
       isActive = false;
+      clearTimeout(retryTimer);
       watchRef.current = () => {};
       setApp(null);
       stopClock();
-      created.socket.off('connect', watch);
+      created.socket.off('connect', onConnect);
+      created.socket.off('disconnect', onDisconnect);
       created.socket.off('roster:update', onUpdate);
       created.socket.off('session:started', onStarted);
       created.socket.off('session:paused', onPaused);
@@ -174,10 +208,16 @@ export function useLiveSession(sessionId: string): LiveSessionView {
       if (!app) return LIVE.commandTimeout;
       setPending(command);
       try {
-        const ack = await app.emitWithAck(EVENTS[command], { sessionId });
+        const ack = await (command === 'end'
+          ? app.emitWithAck(EVENTS.end, { sessionId }, SESSION_END_ACK_TIMEOUT_MS)
+          : app.emitWithAck(EVENTS[command], { sessionId }));
         if (!ack.ok) {
           // Someone (another tab, the end timer) changed it first: show what it is now.
-          if (ack.error.code === 'INVALID_TRANSITION') watchRef.current();
+          if (ack.error.code === 'INVALID_TRANSITION') {
+            watchRef.current();
+            // For an end it means the session has already ended: what the teacher asked for.
+            if (command === 'end') return null;
+          }
           return ack.error.message;
         }
         // The acks that carry the new times move the view at once; the events confirm it.

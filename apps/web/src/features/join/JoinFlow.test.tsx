@@ -219,6 +219,41 @@ describe('JoinFlow, error states', () => {
     expect(screen.getByLabelText('Exam code')).toHaveProperty('value', '');
   });
 
+  it('Late joining off: "Join a different exam"', async () => {
+    stubApi({ [LOOKUP]: () => errorResponse(409, 'LATE_JOIN_OFF') });
+    const { container } = render(<JoinFlow />);
+    const u = await enterCode();
+
+    const heading = await screen.findByRole('heading', { name: 'This exam has already started' });
+    expect(
+      screen.getByText(
+        'Your teacher turned off joining late, so you can’t join this exam now. Talk to your teacher if you think this is a mistake.',
+      ),
+    ).toBeDefined();
+    expect(container.querySelector('.lucide-lock')).not.toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    await expectAccessible(container);
+
+    await u.click(screen.getByRole('button', { name: 'Join a different exam' }));
+    expect(screen.getByLabelText('Exam code')).toHaveProperty('value', '');
+  });
+
+  it('shows the late joining card when the exam starts between lookup and join', async () => {
+    stubApi({
+      [LOOKUP]: () => jsonResponse(200, INFO),
+      [JOIN]: () => errorResponse(409, 'LATE_JOIN_OFF'),
+    });
+    render(<JoinFlow />);
+    const u = await enterCode();
+    await u.type(await screen.findByLabelText('Your full name'), 'Aminata Ndiaye');
+    await u.click(screen.getByRole('button', { name: 'Join exam' }));
+
+    expect(
+      await screen.findByRole('heading', { name: 'This exam has already started' }),
+    ).toBeDefined();
+    expect(push).not.toHaveBeenCalled();
+  });
+
   it('Full (150): "Try again" looks the code up again', async () => {
     let calls = 0;
     stubApi({

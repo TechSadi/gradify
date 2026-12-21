@@ -102,6 +102,8 @@ export const TIMER_ANNOUNCE_AT_SEC = [300, 60, 0] as const;
 
 // Sockets
 export const SOCKET_ACK_TIMEOUT_MS = 8_000;
+/** session:end submits every open attempt before its ack, so a large class takes longer. */
+export const SESSION_END_ACK_TIMEOUT_MS = 60_000;
 export const CLOCK_PING_INTERVAL_MS = 60_000;
 export const MAX_SOCKET_PAYLOAD_BYTES = 64 * 1024;
 export const MAX_SOCKETS_PER_TEACHER = 10;

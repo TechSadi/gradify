@@ -14,7 +14,10 @@ const RETRY = 'Retry now';
 
 interface ConnectionBannerProps {
   connected: boolean;
-  /** The server is restarting: a quiet "Reconnecting…" at once instead (lib/useConnection.ts). */
+  /**
+   * Shows a quiet "Reconnecting…" at once instead: the server is restarting
+   * (lib/useConnection.ts), or the live view is asking for its state again.
+   */
   restarting?: boolean;
   /** A line under the title, such as why there is nothing to worry about. */
   detail?: string;

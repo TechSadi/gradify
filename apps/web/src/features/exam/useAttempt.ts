@@ -7,8 +7,12 @@ import type { JoinFailure } from '@/features/join/JoinErrorCard';
 import { getStudentToken, refreshStudentToken } from '@/features/join/studentApi';
 import { api, ApiError } from '@/lib/api';
 import { clearQueue, loadQueue, pruneQueue, type QueuedAnswer } from './offlineQueue';
+import { isTransient, retryDelayMs } from './retry';
 import { markDropped } from './storage';
 import { type ServerClock, serverClock } from './useServerClock';
+
+/** How often the first load tries again by itself (about 15 s in all) before it shows an error. */
+export const LOAD_RETRIES = 4;
 
 export type AttemptState =
   | { status: 'loading' }
@@ -40,12 +44,18 @@ export async function withToken<T>(
   return call(await refreshStudentToken(sessionId));
 }
 
-const getAttempt = (token: string) =>
-  api<StudentAttempt>('/api/student/attempt', { token, schema: studentAttemptSchema });
-
-/** GET /api/student/attempt with the tab's token. Rejects with NOT_FOUND before there is one. */
-export const fetchAttempt = (sessionId: string, token: string) =>
-  withToken(sessionId, token, getAttempt);
+/**
+ * GET /api/student/attempt with the tab's token. Rejects with NOT_FOUND before there is one, and
+ * with EXAM_CLOSED when the exam ended without one.
+ */
+export const fetchAttempt = (sessionId: string, token: string, signal?: AbortSignal) =>
+  withToken(sessionId, token, (current) =>
+    api<StudentAttempt>('/api/student/attempt', {
+      token: current,
+      schema: studentAttemptSchema,
+      ...(signal ? { signal } : {}),
+    }),
+  );
 const postStart = (token: string) =>
   api<StudentAttempt>('/api/student/attempt/start', {
     method: 'POST',
@@ -102,23 +112,33 @@ export function useAttempt(
 
   useEffect(() => {
     let cancelled = false;
-    withToken(sessionId, token, getAttempt).then(
-      (data) => {
-        if (!cancelled) void ready(data, () => cancelled);
-      },
-      (error: unknown) => {
-        if (cancelled) return;
-        if (error instanceof ApiError && error.code === 'NOT_FOUND') {
-          setState({ status: 'not_started' });
-        } else if (isSignedOut(error)) {
-          setState({ status: 'rejoin' });
-        } else {
-          setState({ status: 'error', message: messageOf(error) });
-        }
-      },
-    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = (retries: number) => {
+      fetchAttempt(sessionId, token).then(
+        (data) => {
+          if (!cancelled) void ready(data, () => cancelled);
+        },
+        (error: unknown) => {
+          if (cancelled) return;
+          if (error instanceof ApiError && error.code === 'NOT_FOUND') {
+            setState({ status: 'not_started' });
+          } else if (error instanceof ApiError && error.code === 'EXAM_CLOSED') {
+            setState({ status: 'failed', failure: { code: 'EXAM_CLOSED' } });
+          } else if (isSignedOut(error)) {
+            setState({ status: 'rejoin' });
+          } else if (isTransient(error) && retries < LOAD_RETRIES) {
+            // Every student of a live exam loads at once: a busy server isn't an error yet.
+            timer = setTimeout(() => load(retries + 1), retryDelayMs(retries, error));
+          } else {
+            setState({ status: 'error', message: messageOf(error) });
+          }
+        },
+      );
+    };
+    load(0);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [sessionId, token, round, ready]);
 

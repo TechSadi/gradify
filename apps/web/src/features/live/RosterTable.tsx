@@ -102,6 +102,8 @@ interface RosterTableProps {
   title: string;
   /** In join order. */
   rows: RosterRow[];
+  /** The session is over: nobody else can join, so an empty roster says so. */
+  hasEnded?: boolean;
   /**
    * Adds the row menu (step 3.3) to every student who hasn't submitted. Left out once the
    * session has ended: there is nothing left to continue.
@@ -110,7 +112,7 @@ interface RosterTableProps {
 }
 
 /** The students of a live session: progress and flags only, never their answers. */
-export function RosterTable({ title, rows, onAllowRejoin }: RosterTableProps) {
+export function RosterTable({ title, rows, hasEnded = false, onAllowRejoin }: RosterTableProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const titleId = useId();
   const bodyId = useId();
@@ -124,7 +126,9 @@ export function RosterTable({ title, rows, onAllowRejoin }: RosterTableProps) {
       </h2>
       <div className="overflow-hidden rounded-card border bg-card">
         {rows.length === 0 ? (
-          <p className="px-5 py-10 text-center text-body text-foreground-sub">{copy.empty}</p>
+          <p className="px-5 py-10 text-center text-body text-foreground-sub">
+            {hasEnded ? copy.emptyEnded : copy.empty}
+          </p>
         ) : (
           <Table label={title} aria-labelledby={titleId}>
             <TableHeader>

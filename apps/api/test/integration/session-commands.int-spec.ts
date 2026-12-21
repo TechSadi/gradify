@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   ERROR_MESSAGES,
@@ -6,6 +7,7 @@ import {
   REJOIN_RATE_LIMIT,
   REJOIN_WINDOW_MIN,
   ROSTER_BATCH_MS,
+  SESSION_END_ACK_TIMEOUT_MS,
   studentAttemptSchema,
 } from '@gradify/shared';
 import type { Prisma } from '../../src/generated/prisma/client';
@@ -137,6 +139,27 @@ describe('live session commands (start, pause, resume, end)', () => {
     return endsAt.getTime();
   };
 
+  /**
+   * Lets `sec` seconds pass for one session by moving its stored times back, so a test can span
+   * minutes without moving the clock the sockets read.
+   */
+  const pass = async (sessionId: string, sec: number) => {
+    await db.prisma.$executeRaw`
+      UPDATE exam_sessions
+      SET started_at = started_at - ${sec} * interval '1 second',
+          ends_at = ends_at - ${sec} * interval '1 second',
+          paused_at = paused_at - ${sec} * interval '1 second'
+      WHERE id = ${sessionId}::uuid`;
+    await db.prisma.$executeRaw`
+      UPDATE attempts
+      SET started_at = started_at - ${sec} * interval '1 second',
+          deadline_at = deadline_at - ${sec} * interval '1 second'
+      WHERE session_id = ${sessionId}::uuid`;
+  };
+
+  const submit = (token: string) =>
+    t.http().post('/api/student/attempt/submit').set(auth(token)).send({ submitKey: randomUUID() });
+
   /** A running live session with `count` students online, each with their attempt. */
   const running = async (
     count: number,
@@ -250,11 +273,23 @@ describe('live session commands (start, pause, resume, end)', () => {
       expect(heard).toHaveLength(1);
     });
 
-    it('refuses with NO_STUDENTS when nobody is present, and stays in the lobby', async () => {
+    it('refuses with NO_STUDENTS when nobody has joined, and stays in the lobby', async () => {
       const { sessionId, owner } = await liveLobby();
-      await student(sessionId); // Joined, but gone.
 
       expect(await command(owner, 'session:start', sessionId)).toEqual(refused('NO_STUDENTS'));
+
+      expect((await sessionOf(sessionId)).state).toBe('lobby');
+      expect(await attemptsOf(sessionId)).toEqual([]);
+    });
+
+    it('refuses with NO_STUDENTS_CONNECTED when all who joined are gone, and stays in the lobby', async () => {
+      const { sessionId, owner } = await liveLobby();
+      await student(sessionId); // Joined, but no socket: disconnected.
+      await student(sessionId);
+
+      expect(await command(owner, 'session:start', sessionId)).toEqual(
+        refused('NO_STUDENTS_CONNECTED'),
+      );
 
       expect((await sessionOf(sessionId)).state).toBe('lobby');
       expect(await attemptsOf(sessionId)).toEqual([]);
@@ -455,6 +490,37 @@ describe('live session commands (start, pause, resume, end)', () => {
       expect(watchedAfter).toMatchObject({ sessionState: 'running', pausedAt: null });
     });
 
+    it('refuses a submit while paused and takes it after resume', async () => {
+      const { sessionId, owner, students } = await running(1);
+      const [ana] = students;
+      if (!ana) throw new Error('A student');
+      const events = record(ana.socket, 'attempt:submitted');
+      okData(await command(owner, 'session:pause', sessionId));
+
+      const res = await submit(ana.token).expect(409);
+
+      expect(res.body.error).toEqual({
+        code: 'SESSION_PAUSED',
+        message: ERROR_MESSAGES.SESSION_PAUSED,
+      });
+      const [open] = await attemptsOf(sessionId);
+      expect(open).toMatchObject({ status: 'in_progress', submittedAt: null, submitKey: null });
+      expect(events).toEqual([]);
+
+      okData(await command(owner, 'session:resume', sessionId));
+      expect((await submit(ana.token).expect(200)).body.reason).toBe('student');
+    });
+
+    it('returns the stored result while paused to a student who had submitted', async () => {
+      const { sessionId, owner, students } = await running(1);
+      const [ana] = students;
+      if (!ana) throw new Error('A student');
+      const first = await submit(ana.token).expect(200);
+      okData(await command(owner, 'session:pause', sessionId));
+
+      expect((await submit(ana.token).expect(200)).body).toEqual(first.body);
+    });
+
     it('does not end a paused session when its time passes, and ends it after resume', async () => {
       const { sessionId, owner, students } = await running(1, { settings: NO_GRACE });
       await endIn(sessionId, 1_000);
@@ -476,7 +542,152 @@ describe('live session commands (start, pause, resume, end)', () => {
     });
   });
 
+  describe('the time an attempt took', () => {
+    const attemptOf = (participantId: string) =>
+      db.prisma.attempt.findUniqueOrThrow({ where: { participantId } });
+    /** `sec` plus the moment the test itself took. */
+    const expectAbout = (actual: number | null, sec: number) => {
+      expect(actual).toBeGreaterThanOrEqual(sec);
+      expect(actual).toBeLessThanOrEqual(sec + 3);
+    };
+    const one = async (data: Partial<Prisma.ExamSessionUncheckedCreateInput> = {}) => {
+      const session = await running(1, data);
+      const [ana] = session.students;
+      if (!ana) throw new Error('A student');
+      return { ...session, ana };
+    };
+
+    it('is 15 minutes for a 15-minute exam paused for 10 and finished at time up', async () => {
+      const { sessionId, owner, ana } = await one({ timeLimitSec: 900, settings: NO_GRACE });
+      await pass(sessionId, 300);
+      okData(await command(owner, 'session:pause', sessionId));
+      await pass(sessionId, 600);
+      okData(await command(owner, 'session:resume', sessionId));
+      await pass(sessionId, 660);
+
+      expect((await readAttempt(ana.token)).attempt.status).toBe('submitted');
+
+      expect(await attemptOf(ana.participant.id)).toMatchObject({
+        submitReason: 'time_up',
+        durationSec: 900,
+      });
+    });
+
+    it('is unchanged without a pause', async () => {
+      const { sessionId, ana } = await one();
+      await pass(sessionId, 45);
+      await submit(ana.token).expect(200);
+
+      const stored = await attemptOf(ana.participant.id);
+      expect(stored.pausedMs).toBe(0);
+      expectAbout(stored.durationSec, 45);
+    });
+
+    it('leaves out every pause', async () => {
+      const { sessionId, owner, ana } = await one();
+      for (const pausedSec of [100, 200]) {
+        await pass(sessionId, 60);
+        okData(await command(owner, 'session:pause', sessionId));
+        await pass(sessionId, pausedSec);
+        okData(await command(owner, 'session:resume', sessionId));
+      }
+      await pass(sessionId, 60);
+      await submit(ana.token).expect(200);
+
+      const stored = await attemptOf(ana.participant.id);
+      expect(stored.pausedMs).toBeGreaterThanOrEqual(300_000);
+      expect(stored.pausedMs).toBeLessThan(303_000);
+      expectAbout(stored.durationSec, 180);
+    });
+
+    it('counts only from the start of a student who joined after a pause', async () => {
+      const { sessionId, owner } = await one();
+      okData(await command(owner, 'session:pause', sessionId));
+      await pass(sessionId, 120);
+      okData(await command(owner, 'session:resume', sessionId));
+      const late = await student(sessionId);
+      await readAttempt(late.token);
+      await pass(sessionId, 30);
+      await submit(late.token).expect(200);
+
+      const stored = await attemptOf(late.participant.id);
+      expect(stored.pausedMs).toBe(0);
+      expectAbout(stored.durationSec, 30);
+    });
+
+    it('leaves out only the rest of the pause for a student who joined during it', async () => {
+      const { sessionId, owner, ana } = await one();
+      okData(await command(owner, 'session:pause', sessionId));
+      await pass(sessionId, 60);
+      const late = await student(sessionId);
+      await readAttempt(late.token);
+      await pass(sessionId, 40);
+      okData(await command(owner, 'session:resume', sessionId));
+      await pass(sessionId, 30);
+      await submit(late.token).expect(200);
+
+      const stored = await attemptOf(late.participant.id);
+      expect(stored.pausedMs).toBeGreaterThanOrEqual(40_000);
+      expect(stored.pausedMs).toBeLessThan(43_000);
+      expectAbout(stored.durationSec, 30);
+      expect((await attemptOf(ana.participant.id)).pausedMs).toBeGreaterThanOrEqual(100_000);
+    });
+
+    it('stops at the pause when the teacher ends a paused exam', async () => {
+      const { sessionId, owner, ana } = await one();
+      await pass(sessionId, 50);
+      okData(await command(owner, 'session:pause', sessionId));
+      await pass(sessionId, 100);
+      const late = await student(sessionId); // Never saw the clock run.
+      await readAttempt(late.token);
+      okData(await command(owner, 'session:end', sessionId));
+
+      expectAbout((await attemptOf(ana.participant.id)).durationSec, 50);
+      expect((await attemptOf(late.participant.id)).durationSec).toBe(0);
+    });
+  });
+
   describe('session:end', () => {
+    it('submits a full class of 150', async () => {
+      const { sessionId, owner, session } = await running(1);
+      const participants = await db.prisma.participant.createManyAndReturn({
+        data: Array.from({ length: 149 }, (_, i) => ({
+          sessionId,
+          name: `Seeded ${i}`,
+          nameKey: `seeded ${i}`,
+          tokenHash: randomUUID(),
+        })),
+        select: { id: true },
+      });
+      await db.prisma.attempt.createMany({
+        data: participants.map(({ id }) => ({
+          participantId: id,
+          sessionId,
+          versionId: session.versionId,
+          questionOrder: [],
+          optionOrders: {},
+          status: 'in_progress' as const,
+          startedAt: new Date(),
+          deadlineAt: new Date(Date.now() + 900_000),
+          maxScore: 5,
+        })),
+      });
+
+      // The web client waits this long for session:end too.
+      const ack = await owner
+        .timeout(SESSION_END_ACK_TIMEOUT_MS)
+        .emitWithAck('session:end', { sessionId });
+
+      expect(ack).toEqual({ ok: true, data: { submitted: 150 } });
+
+      expect(
+        await db.prisma.attempt.count({
+          where: { sessionId, status: 'submitted', submitReason: 'teacher_ended' },
+        }),
+      ).toBe(150);
+      expect((await sessionOf(sessionId)).state).toBe('ended');
+    });
+
     it('submits everyone exactly once with teacher_ended and ends the session', async () => {
       const { sessionId, owner, students, session } = await running(3);
       const submittedEvents = students.map(({ socket }) => record(socket, 'attempt:submitted'));
@@ -734,7 +945,8 @@ describe('live session commands (start, pause, resume, end)', () => {
 
       const res = await t.http().get('/api/student/attempt').set(auth(late.token));
 
-      expect(res.status).toBe(404);
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('EXAM_CLOSED');
       expect(await attemptsOf(sessionId)).toHaveLength(1);
     });
   });

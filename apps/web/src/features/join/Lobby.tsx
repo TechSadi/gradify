@@ -5,31 +5,44 @@ import { Check } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ReplacedCard } from '@/features/exam/ReplacedCard';
+import { isTransient, retryDelayMs } from '@/features/exam/retry';
 import { fetchAttempt } from '@/features/exam/useAttempt';
 import { resolveSession } from '@/features/exam/useStudentSession';
+import { ApiError, NetworkError } from '@/lib/api';
 import { createSocket, type SocketFatalCode } from '@/lib/socket';
 import { JoinCard, StepDots } from './JoinCard';
+import { JoinErrorCard, type JoinFailure } from './JoinErrorCard';
 import { JOIN } from './messages';
 import { getJoinedName } from './studentApi';
 
 const subscribe = () => () => {};
+
+/** After session:started each student leaves within this long, so a class doesn't load at once. */
+export const START_SPREAD_MS = 1_000;
+
+const CLOSED: JoinFailure = { code: 'EXAM_CLOSED' };
+const isClosed = (error: unknown) => error instanceof ApiError && error.code === 'EXAM_CLOSED';
 
 interface LobbyState {
   /** Null until the first count arrives. */
   waiting: number | null;
   /** Why the socket stopped for good, such as PARTICIPANT_REPLACED. */
   fatal: SocketFatalCode | null;
+  /** The exam ended without an attempt for this student. */
+  closed: boolean;
 }
 
 /**
  * The waiting room's socket (docs/SOCKET-EVENTS.md). Counts the students waiting from
- * lobby:count, and tells the teacher this student is here. On session:started, on opening and
- * on every (re)connect, it asks for the attempt: once there is one, the exam has started for
- * this student and the page moves to it.
+ * lobby:count, and tells the teacher this student is here. On session:started the page moves to
+ * the exam, which loads the attempt. On opening, on every (re)connect and on session:ended it asks
+ * for the attempt, in case an event was missed: with one the page moves to it, NOT_FOUND keeps
+ * waiting, EXAM_CLOSED shows the closed card, and a busy or unreachable server is asked again.
  */
 function useLobby(rawCode: string): LobbyState {
   const [waiting, setWaiting] = useState<number | null>(null);
   const [fatal, setFatal] = useState<SocketFatalCode | null>(null);
+  const [closed, setClosed] = useState(false);
   const router = useRouter();
   // Read in the effect without re-running it.
   const routerRef = useRef(router);
@@ -41,68 +54,137 @@ function useLobby(rawCode: string): LobbyState {
     const parsed = joinCodeSchema.safeParse(rawCode);
     if (!parsed.success) return;
     const code = parsed.data;
-    let close = () => {};
-    let isActive = true;
-    let hasMoved = false;
+    let closeSocket = () => {};
+    /** The page was left or moves on, the exam is closed, or the socket stopped for good. */
+    let isOver = false;
+    /** The next retry, or the move to the exam. */
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
-    resolveSession(code).then(
-      ({ info, token }) => {
-        if (!isActive) return;
-        const { sessionId } = info;
+    const stop = () => {
+      isOver = true;
+      clearTimeout(timer);
+    };
+    const moveToExam = () => {
+      stop();
+      routerRef.current.replace(`/exam/${code}`);
+    };
+    const showClosed = () => {
+      stop();
+      closeSocket();
+      setClosed(true);
+    };
 
-        const resync = () => {
-          fetchAttempt(sessionId, token).then(
-            () => {
-              if (!isActive || hasMoved) return;
-              hasMoved = true;
-              routerRef.current.replace(`/exam/${code}`);
-            },
-            // No attempt yet (NOT_FOUND), or offline: keep waiting; the next event checks again.
-            () => {},
-          );
-        };
+    const enter = (sessionId: string, token: string) => {
+      let isAsking = false;
+      /** Something happened while asking: that answer may be old. */
+      let isStale = false;
+      let hasEnded = false;
+      let retries = 0;
+      /** The retry only waits for the network, so a reconnect needn't wait it out. */
+      let canHurry = false;
 
-        // UNAUTHENTICATED or PARTICIPANT_REPLACED: the socket stops. Replaced (the student
-        // continued on another device) closes this tab; otherwise the room just stops counting.
-        const app = createSocket(
-          { kind: 'student', sessionId },
-          {
-            onFatal: (code) => {
-              if (!isActive) return;
-              // A closed tab never moves on to the exam.
-              if (code === 'PARTICIPANT_REPLACED') hasMoved = true;
-              setFatal(code);
-            },
+      const ask = () => {
+        timer = undefined;
+        isAsking = true;
+        isStale = false;
+        fetchAttempt(sessionId, token).then(
+          () => {
+            if (!isOver) moveToExam();
+          },
+          (error: unknown) => {
+            isAsking = false;
+            if (isOver) return;
+            if (isClosed(error)) return showClosed();
+            if (isTransient(error)) {
+              canHurry = error instanceof NetworkError;
+              timer = setTimeout(ask, retryDelayMs(retries, error));
+              retries += 1;
+              return;
+            }
+            retries = 0;
+            if (isStale) ask();
+            else if (hasEnded) showClosed();
+            // Otherwise no attempt yet: the next event asks again.
           },
         );
-        const onCount: ServerToClientEvents['lobby:count'] = (payload) => {
-          if (payload.sessionId === sessionId) setWaiting(payload.waiting);
-        };
-        const onStarted: ServerToClientEvents['session:started'] = (payload) => {
-          if (payload.sessionId === sessionId) resync();
-        };
-        app.socket.on('lobby:count', onCount);
-        app.socket.on('session:started', onStarted);
-        app.socket.on('connect', resync);
+      };
+      const resync = () => {
+        if (isOver) return;
+        if (isAsking) {
+          isStale = true;
+          return;
+        }
+        if (timer !== undefined && !canHurry) return;
+        clearTimeout(timer);
+        ask();
+      };
+
+      // UNAUTHENTICATED or PARTICIPANT_REPLACED: the socket stops. Replaced (the student
+      // continued on another device) closes this tab; otherwise the room just stops counting.
+      const app = createSocket(
+        { kind: 'student', sessionId },
+        {
+          onFatal: (code) => {
+            // A closed tab never moves on to the exam, even when it was about to.
+            if (isOver && code !== 'PARTICIPANT_REPLACED') return;
+            stop();
+            setFatal(code);
+          },
+        },
+      );
+      const onCount: ServerToClientEvents['lobby:count'] = (payload) => {
+        if (payload.sessionId === sessionId) setWaiting(payload.waiting);
+      };
+      // The attempt was made before this was sent: the exam page loads it.
+      const onStarted: ServerToClientEvents['session:started'] = (payload) => {
+        if (payload.sessionId !== sessionId || isOver) return;
+        stop();
+        timer = setTimeout(moveToExam, Math.random() * START_SPREAD_MS);
+      };
+      // This student may still have an attempt, if they missed the start.
+      const onEnded: ServerToClientEvents['session:ended'] = (payload) => {
+        if (payload.sessionId !== sessionId) return;
+        hasEnded = true;
         resync();
-        close = () => {
-          app.socket.off('lobby:count', onCount);
-          app.socket.off('session:started', onStarted);
-          app.socket.off('connect', resync);
-          app.close();
-        };
-      },
-      // No session or token in this tab: the waiting room shows without a count.
-      () => {},
-    );
+      };
+      app.socket.on('lobby:count', onCount);
+      app.socket.on('session:started', onStarted);
+      app.socket.on('session:ended', onEnded);
+      app.socket.on('connect', resync);
+      closeSocket = () => {
+        app.socket.off('lobby:count', onCount);
+        app.socket.off('session:started', onStarted);
+        app.socket.off('session:ended', onEnded);
+        app.socket.off('connect', resync);
+        app.close();
+      };
+      resync();
+    };
+
+    const open = (retries: number) => {
+      resolveSession(code).then(
+        ({ info, token }) => {
+          if (!isOver) enter(info.sessionId, token);
+        },
+        (error: unknown) => {
+          if (isOver) return;
+          if (isClosed(error)) showClosed();
+          else if (isTransient(error)) {
+            timer = setTimeout(() => open(retries + 1), retryDelayMs(retries, error));
+          }
+          // No session or token in this tab: the waiting room shows without a count.
+        },
+      );
+    };
+    open(0);
 
     return () => {
-      isActive = false;
-      close();
+      stop();
+      closeSocket();
     };
   }, [rawCode]);
 
-  return { waiting, fatal };
+  return { waiting, fatal, closed };
 }
 
 /** The waiting room of a live session, until the teacher starts the exam. */
@@ -113,9 +195,11 @@ export function Lobby({ code }: { code: string }) {
     () => getJoinedName(code),
     () => null,
   );
-  const { waiting, fatal } = useLobby(code);
+  const { waiting, fatal, closed } = useLobby(code);
+  const router = useRouter();
 
   if (fatal === 'PARTICIPANT_REPLACED') return <ReplacedCard />;
+  if (closed) return <JoinErrorCard failure={CLOSED} onAction={() => router.push('/join')} />;
 
   return (
     <JoinCard>

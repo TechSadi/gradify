@@ -62,10 +62,12 @@ export function StaticTimerPill({ seconds }: { seconds: number }) {
 interface TimerPillProps {
   /** The server's deadline, in epoch ms. */
   deadlineAt: number;
-  /** Once, when the time left reaches 0. */
+  /** When the time is up: once, and again if that submit was called off (`submitting` is false). */
   onExpire: () => void;
   /** Set while the teacher has paused the session: the time stops at what was left then. */
   pausedAt?: number | null;
+  /** A submit is under way: reaching 0 changes nothing. */
+  submitting?: boolean;
   clock?: ServerClock;
 }
 
@@ -79,6 +81,7 @@ export function TimerPill({
   deadlineAt,
   onExpire,
   pausedAt = null,
+  submitting = false,
   clock = serverClock,
 }: TimerPillProps) {
   const ticking = useTimeLeft(pausedAt === null ? deadlineAt : null, clock);
@@ -102,11 +105,15 @@ export function TimerPill({
       if (before !== null) playOneMinute();
       toast(STUDENT_EXAM.oneMinuteToast);
     }
-    if (seconds === 0 && !expired.current) {
-      expired.current = true;
-      latestOnExpire.current();
-    }
   }, [seconds]);
+
+  // Not only on the step to 0: a submit called off by a pause must come again even when the resume
+  // leaves no time.
+  const isTimeUp = seconds === 0 && pausedAt === null && !submitting;
+  useEffect(() => {
+    if (isTimeUp && !expired.current) latestOnExpire.current();
+    expired.current = isTimeUp;
+  }, [isTimeUp]);
 
   return (
     <>

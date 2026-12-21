@@ -22,6 +22,12 @@ import { LiveService } from './live.service';
 /** The reasons a teacher command or a timer ends a session with. */
 type EndReason = Extract<SessionEndReason, 'teacher' | 'time'>;
 
+/**
+ * Attempts submitted at once when a session ends. Each uses one database connection at a time
+ * (never a second one inside its transaction). The pool has 5: the rest stay free for everyone else.
+ */
+const SUBMIT_CONCURRENCY = 3;
+
 type SessionEvent = 'session:started' | 'session:paused' | 'session:resumed' | 'session:ended';
 
 const SUBMIT_REASON = {
@@ -75,7 +81,8 @@ export class SessionCommandsService implements OnModuleInit {
         orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
       });
       const present = joined.map(({ id }) => id).filter((id) => this.presence.isConnected(id));
-      if (present.length === 0) throw new AppError('NO_STUDENTS');
+      if (joined.length === 0) throw new AppError('NO_STUDENTS');
+      if (present.length === 0) throw new AppError('NO_STUDENTS_CONNECTED');
 
       const target = await this.attempts.attemptSessionOf(sessionId);
       if (!target) throw new AppError('NOT_FOUND');
@@ -139,7 +146,8 @@ export class SessionCommandsService implements OnModuleInit {
   /**
    * session:resume: live and paused. Gives back the paused time: `endsAt`, every open attempt's
    * `deadlineAt` (one UPDATE) and `pausedTotalSec` move by it, then the timers are armed again
-   * (a timer that fired during the pause did nothing).
+   * (a timer that fired during the pause did nothing). The same UPDATE adds to each attempt's
+   * `pausedMs` the part of the pause after it started, for its duration.
    */
   resume(userId: string, sessionId: string): Promise<ClientEventAckData['session:resume']> {
     return this.locked(userId, sessionId, async () => {
@@ -166,6 +174,8 @@ export class SessionCommandsService implements OnModuleInit {
         },
         now,
       );
+      // Read before the UPDATE below clears it.
+      const pausedAt = session.pausedAt ?? new Date(now);
       const open = await this.prisma.transaction(async (tx) => {
         const changed = await tx.$executeRaw`
           UPDATE exam_sessions
@@ -175,7 +185,11 @@ export class SessionCommandsService implements OnModuleInit {
         if (changed === 0) throw new AppError('INVALID_TRANSITION');
         const moved = await tx.$queryRaw<{ id: string; deadline_at: Date }[]>`
           UPDATE attempts
-          SET deadline_at = deadline_at + ${shiftMs} * interval '1 millisecond'
+          SET deadline_at = deadline_at + ${shiftMs} * interval '1 millisecond',
+              paused_ms = LEAST(2147483647, paused_ms + GREATEST(0, round(1000 * extract(
+                epoch FROM ${new Date(now)}::timestamptz
+                  - GREATEST(${pausedAt}::timestamptz, started_at)
+              ))))::int
           WHERE session_id = ${sessionId}::uuid AND status = 'in_progress'
             AND deadline_at IS NOT NULL
           RETURNING id, deadline_at`;
@@ -359,7 +373,11 @@ export class SessionCommandsService implements OnModuleInit {
     return { submitted };
   }
 
-  /** Finalizes each open attempt of the session, one after another. Counts the transitions. */
+  /**
+   * Finalizes each open attempt of the session, SUBMIT_CONCURRENCY at a time. Counts the
+   * transitions. When one fails, no more start, those in flight settle, and it throws the first
+   * failure: the session isn't ended and the caller can try again.
+   */
   private async submitOpen(sessionId: string, reason: EndReason): Promise<number> {
     const open = await this.prisma.attempt.findMany({
       where: { sessionId, status: 'in_progress' },
@@ -367,12 +385,24 @@ export class SessionCommandsService implements OnModuleInit {
       orderBy: { id: 'asc' },
     });
     let submitted = 0;
-    for (const { id } of open) {
-      const { transitioned } = await this.attempts.finalize(id, SUBMIT_REASON[reason], {
-        actor: { actorType: 'system', actorId: null },
-      });
-      if (transitioned) submitted++;
-    }
+    const failures: unknown[] = [];
+    // The workers share one iterator, so each attempt is taken once.
+    const queue = open.values();
+    const worker = async () => {
+      for (const { id } of queue) {
+        try {
+          const { transitioned } = await this.attempts.finalize(id, SUBMIT_REASON[reason], {
+            actor: { actorType: 'system', actorId: null },
+          });
+          if (transitioned) submitted++;
+        } catch (error) {
+          failures.push(error);
+        }
+        if (failures.length > 0) return;
+      }
+    };
+    await Promise.all(Array.from({ length: SUBMIT_CONCURRENCY }, worker));
+    if (failures.length > 0) throw failures[0];
     return submitted;
   }
 

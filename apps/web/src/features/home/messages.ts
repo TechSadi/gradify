@@ -1,4 +1,5 @@
 import { APP_NAME } from '@/config';
+import { SHOW_PLANS } from '@/lib/features';
 
 /** The homepage's text, word for word from the mockup. */
 export const messages = {
@@ -97,7 +98,7 @@ export const messages = {
       },
       {
         question: 'Is it free?',
-        answer: `Yes, ${APP_NAME} is free for teachers, with generous monthly limits.`,
+        answer: `Yes, ${APP_NAME} is free for teachers${SHOW_PLANS ? ', with generous monthly limits' : ''}.`,
       },
     ],
   },

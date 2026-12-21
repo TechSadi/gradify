@@ -320,6 +320,59 @@ describe('student attempt (REST)', () => {
       expect(res.body.error.code).toBe('NOT_FOUND');
     });
 
+    it.each([
+      ['a scheduled exam whose window closed', { closesAt: new Date(Date.now() - MINUTE_MS) }],
+      ['a scheduled exam the teacher ended', { state: 'ended', endedAt: new Date() }],
+      [
+        'a live exam that ended',
+        { mode: 'live', state: 'ended', opensAt: null, closesAt: null, endedAt: new Date() },
+      ],
+      [
+        'a live exam whose time is up',
+        {
+          mode: 'live',
+          state: 'running',
+          opensAt: null,
+          closesAt: null,
+          endsAt: new Date(Date.now() - 1_000),
+        },
+      ],
+    ] satisfies [string, Partial<Prisma.ExamSessionUncheckedCreateInput>][])(
+      'says %s is closed to a student who never started',
+      async (_name, data) => {
+        const { token, participant } = await setup(data);
+
+        const res = await read(token).expect(409);
+
+        expect(res.body.error.code).toBe('EXAM_CLOSED');
+        expect(await db.prisma.attempt.count({ where: { participantId: participant.id } })).toBe(0);
+      },
+    );
+
+    it('is 404 in a live lobby', async () => {
+      const { token } = await setup({
+        mode: 'live',
+        state: 'lobby',
+        opensAt: null,
+        closesAt: null,
+      });
+
+      expect((await read(token).expect(404)).body.error.code).toBe('NOT_FOUND');
+    });
+
+    it('still returns an attempt once the session has ended', async () => {
+      const { token, session } = await setup();
+      const { attempt } = studentAttemptSchema.parse((await start(token).expect(201)).body);
+      await db.prisma.examSession.update({
+        where: { id: session.id },
+        data: { state: 'ended', endedAt: new Date() },
+      });
+
+      const body = studentAttemptSchema.parse((await read(token).expect(200)).body);
+
+      expect(body.attempt.id).toBe(attempt.id);
+    });
+
     it('shows student X only their own attempt, never student Y’s', async () => {
       const x = await setup();
       const y = await createParticipant(db.prisma, x.session.id);

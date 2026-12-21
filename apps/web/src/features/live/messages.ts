@@ -17,6 +17,7 @@ export const LIVE = {
     ended: 'Scheduled exam',
   },
   start: 'Start exam',
+  cancel: 'Cancel session',
   running: {
     timeLeft: 'Time left',
     /** "<b>21</b> of 38 submitted": the number is drawn bigger. */
@@ -36,12 +37,18 @@ export const LIVE = {
     body: 'Everyone still working is submitted with the answers they’ve saved. This can’t be undone.',
     confirm: 'End exam now',
   },
+  /** Not in the mockups: ends a live session nobody has started. */
+  cancelDialog: {
+    title: 'Cancel this session?',
+    body: 'Students in the waiting room will see that this exam is closed. This can’t be undone.',
+    confirm: 'Cancel session',
+  },
   /** Not in the mockups (step 3.2). */
   ended: {
     title: 'Exam ended',
     results: 'See results',
   },
-  /** A command with no ack in 8 s (docs/SOCKET-EVENTS.md, Acknowledgements). */
+  /** A command with no ack in 8 s, or 60 s for End (docs/SOCKET-EVENTS.md, Acknowledgements). */
   commandTimeout: 'That didn’t go through. Try again.',
   join: {
     /** "Go to <b>gradify.app/join</b> and enter": the address comes from APP_URL. */
@@ -66,6 +73,8 @@ export const LIVE = {
     },
     /** Shared copy: the mockups have no empty roster. */
     empty: ERROR_MESSAGES.NO_STUDENTS,
+    /** Once the session has ended (step 3.8). */
+    emptyEnded: 'No students joined this session.',
     showing: (shown: number, total: number) =>
       `Showing ${shown.toLocaleString('en')} of ${formatCount(total, 'student')}`,
     showAll: 'Show all',

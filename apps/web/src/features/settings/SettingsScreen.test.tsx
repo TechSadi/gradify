@@ -27,6 +27,17 @@ vi.mock('sonner', () => ({ toast }));
 const leaveFor = vi.hoisted(() => vi.fn());
 vi.mock('./leavePage', () => ({ leaveFor }));
 
+// The real flag, unless a test turns the plans on.
+const plans = vi.hoisted(() => ({ shown: undefined as boolean | undefined }));
+vi.mock('@/lib/features', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/features')>();
+  return {
+    get SHOW_PLANS() {
+      return plans.shown ?? actual.SHOW_PLANS;
+    },
+  };
+});
+
 const endSession = vi.fn();
 vi.mock('@/lib/auth/useAuth', () => ({
   useAuth: (): Partial<AuthContextValue> => ({ endSession }),
@@ -48,6 +59,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   search.value = '';
   theme.value = 'system';
+  plans.shown = undefined;
 });
 afterEach(() => {
   act(() => clearSession());
@@ -70,7 +82,6 @@ describe('SettingsScreen tabs', () => {
     const tabs = within(screen.getByRole('tablist', { name: 'Settings sections' }));
     expect(tabs.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
       'Profile and sign-in',
-      'Plan and usage',
       'Notifications',
     ]);
     expect(
@@ -82,7 +93,7 @@ describe('SettingsScreen tabs', () => {
   });
 
   it.each([
-    ['plan', 'Plan and usage'],
+    ['plan', 'Profile and sign-in'],
     ['notifications', 'Notifications'],
     ['nonsense', 'Profile and sign-in'],
   ])('reads ?tab=%s', (tab, selected) => {
@@ -362,11 +373,27 @@ describe('Delete account', () => {
   });
 });
 
-describe('Plan and usage, Notifications', () => {
+describe('Plan and usage, when plans are on', () => {
+  beforeEach(() => {
+    plans.shown = true;
+  });
+
+  it('has its tab between the other two', () => {
+    renderScreen();
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Profile and sign-in',
+      'Plan and usage',
+      'Notifications',
+    ]);
+  });
+
   it('shows the free plan with nothing used yet', () => {
     search.value = 'tab=plan';
     renderScreen();
 
+    expect(screen.getByRole('tab', { name: 'Plan and usage' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
     expect(screen.getByText('Usage resets on 1 January')).toBeDefined();
     const meters = screen.getAllByRole('meter');
     expect(meters.map((meter) => meter.getAttribute('aria-valuetext'))).toEqual([
@@ -377,15 +404,28 @@ describe('Plan and usage, Notifications', () => {
     ]);
   });
 
-  it('shows the saved notification choices, read-only for now', () => {
+  it('has the Usage limits notification, read-only for now', () => {
     search.value = 'tab=notifications';
     renderScreen({ ...USER, notifyUsage80: false });
 
     const usage = screen.getByRole('switch', { name: 'Usage limits' });
     expect(usage.getAttribute('aria-checked')).toBe('false');
     expect(usage).toHaveProperty('disabled', true);
-    expect(
-      screen.getByRole('switch', { name: 'Results are ready' }).getAttribute('aria-checked'),
-    ).toBe('true');
+  });
+});
+
+describe('Notifications', () => {
+  it('shows the saved choices, read-only for now, without usage limits', () => {
+    search.value = 'tab=notifications';
+    renderScreen({ ...USER, notifyImportFinished: false });
+
+    expect(screen.getAllByRole('switch')).toHaveLength(2);
+    expect(screen.queryByText('Usage limits')).toBeNull();
+    const results = screen.getByRole('switch', { name: 'Results are ready' });
+    expect(results.getAttribute('aria-checked')).toBe('true');
+    expect(results).toHaveProperty('disabled', true);
+    const imports = screen.getByRole('switch', { name: 'Import finished' });
+    expect(imports.getAttribute('aria-checked')).toBe('false');
+    expect(imports).toHaveProperty('disabled', true);
   });
 });
