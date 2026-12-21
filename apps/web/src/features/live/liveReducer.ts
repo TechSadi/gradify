@@ -11,7 +11,6 @@ export interface LiveState {
   counts: SessionCounts | null;
   /** In join order. */
   roster: RosterRow[];
-  connected: boolean;
   /** Safe to show, when status is 'error'. */
   error: string | null;
   /** Why the session ended, when this page saw it end. */
@@ -23,7 +22,6 @@ export type LiveAction =
   | { type: 'update'; sessionId: string; counts: SessionCounts; rows: readonly RosterRow[] }
   | { type: 'notFound' }
   | { type: 'failed'; message: string }
-  | { type: 'connection'; connected: boolean }
   | { type: 'sessionStarted'; sessionId: string; endsAt: number; serverNow: number }
   | { type: 'sessionPaused'; sessionId: string; pausedAt: number }
   | { type: 'sessionResumed'; sessionId: string; endsAt: number }
@@ -34,7 +32,6 @@ export const INITIAL_LIVE_STATE: LiveState = {
   session: null,
   counts: null,
   roster: [],
-  connected: false,
   error: null,
   endedReason: null,
 };
@@ -81,13 +78,11 @@ export function liveReducer(state: LiveState, action: LiveAction): LiveState {
       if (state.status !== 'ready' || state.session?.id !== action.sessionId) return state;
       return { ...state, counts: action.counts, roster: merge(state.roster, action.rows) };
     case 'notFound':
-      return { ...INITIAL_LIVE_STATE, status: 'not-found', connected: state.connected };
+      return { ...INITIAL_LIVE_STATE, status: 'not-found' };
     case 'failed':
       // After a reconnect the last snapshot is still worth showing; the banner says it's stale.
       if (state.status === 'ready') return state;
       return { ...state, status: 'error', error: action.message };
-    case 'connection':
-      return { ...state, connected: action.connected };
     case 'sessionStarted':
       // The ack and the event both say so: the first one sets the start time.
       return withSession(state, action.sessionId, (session) => ({

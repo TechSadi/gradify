@@ -41,6 +41,12 @@ export const STUDENT_EXAM = {
     /** Shown instead of `offline` on phones; screen readers still hear the long one. */
     offlineShort: 'Offline',
   },
+  /**
+   * Under "Connection lost, reconnecting…" (mockup StyleCErrors, Offline). The title and
+   * "Retry now" are the same for the teacher: see ConnectionBanner.
+   */
+  connectionLost:
+    'Don’t worry, your answers are saved and your timer is kept on the server. Stay on this page.',
   /** After Submit exam or at zero, while the answers are sent and the exam submitted. */
   submitting: 'Submitting your answers…',
   loading: 'Loading your exam…',

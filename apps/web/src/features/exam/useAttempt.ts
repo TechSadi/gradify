@@ -6,13 +6,16 @@ import { messageOf } from '@/features/auth/formErrors';
 import type { JoinFailure } from '@/features/join/JoinErrorCard';
 import { getStudentToken, refreshStudentToken } from '@/features/join/studentApi';
 import { api, ApiError } from '@/lib/api';
+import { clearQueue, loadQueue, pruneQueue, type QueuedAnswer } from './offlineQueue';
+import { markDropped } from './storage';
 import { type ServerClock, serverClock } from './useServerClock';
 
 export type AttemptState =
   | { status: 'loading' }
   /** No attempt yet: the Start screen. */
   | { status: 'not_started' }
-  | { status: 'ready'; data: StudentAttempt }
+  /** `queued`: answers this device still had waiting for the server, by question id. */
+  | { status: 'ready'; data: StudentAttempt; queued: Record<string, QueuedAnswer> }
   /** The window has closed or not opened yet: the join error card. */
   | { status: 'failed'; failure: JoinFailure }
   /** The token can't be renewed: join again. */
@@ -56,6 +59,23 @@ function detailString(details: unknown, key: string): string | null {
   return typeof value === 'string' ? value : null;
 }
 
+/**
+ * The attempt's waiting answers from this device. When the attempt is already finalized they can't
+ * be saved any more: they are forgotten, and the result page says so.
+ */
+async function takeQueue({ attempt, answers }: StudentAttempt) {
+  const queued = await loadQueue(attempt.id);
+  // After the load, so a jump of the device clock can't delete what this exam needs.
+  void pruneQueue(Date.now());
+  if (attempt.status === 'in_progress') return queued;
+  const isLost = Object.entries(queued).some(
+    ([questionId, { clientSeq }]) => (answers[questionId]?.clientSeq ?? 0) < clientSeq,
+  );
+  if (isLost) markDropped(attempt.id);
+  void clearQueue(attempt.id);
+  return {};
+}
+
 /** The student's attempt: loaded once, created by start() (docs/ARCHITECTURE.md, Start). */
 export function useAttempt(
   sessionId: string,
@@ -72,9 +92,10 @@ export function useAttempt(
   const hasClosed = useRef(false);
 
   const ready = useCallback(
-    (data: StudentAttempt) => {
+    async (data: StudentAttempt, isCancelled: () => boolean = () => false) => {
       clock.sample(data.serverNow);
-      setState({ status: 'ready', data });
+      const queued = await takeQueue(data);
+      if (!isCancelled()) setState({ status: 'ready', data, queued });
     },
     [clock],
   );
@@ -83,7 +104,7 @@ export function useAttempt(
     let cancelled = false;
     withToken(sessionId, token, getAttempt).then(
       (data) => {
-        if (!cancelled) ready(data);
+        if (!cancelled) void ready(data, () => cancelled);
       },
       (error: unknown) => {
         if (cancelled) return;
@@ -111,7 +132,7 @@ export function useAttempt(
     setStarting(true);
     setStartError(null);
     try {
-      ready(await withToken(sessionId, token, postStart));
+      await ready(await withToken(sessionId, token, postStart));
     } catch (error) {
       if (error instanceof ApiError && error.code === 'EXAM_CLOSED') {
         setState({ status: 'failed', failure: { code: 'EXAM_CLOSED' } });

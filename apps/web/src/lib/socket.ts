@@ -52,6 +52,12 @@ export interface AppSocket {
     payload: ClientEventPayload<E>,
     timeoutMs?: number,
   ): Promise<Ack<ClientEventAckData[E]>>;
+  /**
+   * Tries to connect now instead of waiting for the next automatic attempt: the network is back,
+   * the page is visible again, or the user pressed Retry now. Does nothing while connected or
+   * once the socket has stopped for good.
+   */
+  reconnectNow(): void;
   /** Disconnects for good (leaving the page, signing out). */
   close(): void;
 }
@@ -71,6 +77,13 @@ const RECONNECTION_DELAY_MAX_MS = 10_000;
  */
 export const SOCKET_RETRY_DELAY_MS = RECONNECTION_DELAY_MAX_MS;
 
+/**
+ * reconnectNow() at most this often. Each call drops the attempt under way, so repeated taps on
+ * a slow network would never let one finish. The backoff starts over too, so the next automatic
+ * attempt is close anyway.
+ */
+export const RECONNECT_NOW_GAP_MS = 2_000;
+
 type RefreshOutcome = 'refreshed' | 'retry' | SocketFatalCode;
 
 export function createSocket(target: SocketTarget, handlers: SocketHandlers = {}): AppSocket {
@@ -89,6 +102,11 @@ export function createSocket(target: SocketTarget, handlers: SocketHandlers = {}
   /** One refresh per expired token: set after a refresh, cleared by a successful connection. */
   let refreshed = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A token refresh is under way; it connects (or schedules a retry) when it is done. */
+  let refreshing = false;
+  /** reconnectNow() was called meanwhile, so a failed refresh isn't followed by the long wait. */
+  let retrySoon = false;
+  let lastReconnectNow = -Infinity;
 
   const stop = () => {
     closed = true;
@@ -108,9 +126,25 @@ export function createSocket(target: SocketTarget, handlers: SocketHandlers = {}
     if (!closed) socket.connect();
   };
 
-  const retryLater = () => {
+  const retryLater = (delayMs = SOCKET_RETRY_DELAY_MS) => {
     clearTimeout(retryTimer);
-    retryTimer = setTimeout(reconnect, SOCKET_RETRY_DELAY_MS);
+    retryTimer = setTimeout(reconnect, delayMs);
+  };
+
+  const reconnectNow = () => {
+    if (closed || socket.connected) return;
+    if (refreshing) {
+      // Connecting with the old token now would be refused again and end in a sign-out.
+      retrySoon = true;
+      return;
+    }
+    const now = Date.now();
+    if (now - lastReconnectNow < RECONNECT_NOW_GAP_MS) return;
+    lastReconnectNow = now;
+    clearTimeout(retryTimer);
+    // connect() alone does nothing while Socket.IO waits out its backoff; disconnect() resets it.
+    socket.disconnect();
+    socket.connect();
   };
 
   const refresh = async (): Promise<RefreshOutcome> => {
@@ -130,8 +164,14 @@ export function createSocket(target: SocketTarget, handlers: SocketHandlers = {}
 
   const onTokenExpired = async () => {
     if (refreshed) return fail('UNAUTHENTICATED');
+    refreshing = true;
     const outcome = await refresh();
-    if (outcome === 'retry') return retryLater();
+    refreshing = false;
+    const isSoon = retrySoon;
+    retrySoon = false;
+    // Closed meanwhile (the page was left): no timer to leave behind.
+    if (closed) return;
+    if (outcome === 'retry') return retryLater(isSoon ? RECONNECT_NOW_GAP_MS : undefined);
     if (outcome !== 'refreshed') return fail(outcome);
     refreshed = true;
     reconnect();
@@ -185,6 +225,7 @@ export function createSocket(target: SocketTarget, handlers: SocketHandlers = {}
         });
       });
     },
+    reconnectNow,
     close: stop,
   };
 }

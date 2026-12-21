@@ -8,23 +8,27 @@ import {
   type StudentSessionInfo,
 } from '@gradify/shared';
 import { Hourglass, KeyRound, LoaderCircle, WifiOff } from 'lucide-react';
-import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ConnectionBanner } from '@/components/common/ConnectionBanner';
 import { MessageCard } from '@/components/common/MessageCard';
 import { Stage } from '@/components/layout/Stage';
 import { Button } from '@/components/ui/button';
 import { JoinErrorCard } from '@/features/join/JoinErrorCard';
 import { type AppSocket, createSocket, type SocketFatalCode } from '@/lib/socket';
 import { unlockOnFirstGesture } from '@/lib/sound';
+import { useConnection } from '@/lib/useConnection';
 import { ExamView } from './ExamView';
 import { STUDENT_EXAM } from './messages';
 import { MuteToggle } from './MuteToggle';
+import type { QueuedAnswer } from './offlineQueue';
 import { PausedOverlay } from './PausedOverlay';
 import { ReplacedCard } from './ReplacedCard';
 import { SaveStatus } from './SaveStatus';
 import { StartScreen } from './StartScreen';
+// Not lazy: a student may first open it with no connection, when its code couldn't be downloaded.
+import { SubmitDialog } from './SubmitDialog';
 import { StaticTimerPill, TimerPill } from './TimerPill';
 import { useAnswer, type WatchData } from './useAnswer';
 import { useAttempt } from './useAttempt';
@@ -32,11 +36,6 @@ import { useFlags } from './useFlags';
 import { useSubmit } from './useSubmit';
 import { runAtServerTime, serverClock, useClockSync } from './useServerClock';
 import { useStudentSession } from './useStudentSession';
-
-// Loaded when first opened: students' phones download as little as possible.
-const SubmitDialog = dynamic(() => import('./SubmitDialog').then((mod) => mod.SubmitDialog), {
-  ssr: false,
-});
 
 function Loading() {
   return (
@@ -174,7 +173,9 @@ function AttemptGate({
         />
       );
     case 'ready':
-      return <LiveExam info={info} data={state.data} code={code} token={token} />;
+      return (
+        <LiveExam info={info} data={state.data} queued={state.queued} code={code} token={token} />
+      );
   }
 }
 
@@ -262,16 +263,20 @@ function isTyping(target: EventTarget | null): boolean {
 function LiveExam({
   info,
   data,
+  queued,
   code,
   token,
 }: {
   info: StudentSessionInfo;
   data: StudentAttempt;
+  /** Answers this device still kept when the exam loaded, by question id. */
+  queued: Record<string, QueuedAnswer>;
   code: string;
   token: string;
 }) {
   const { attempt, questions } = data;
   const { socket, fatal } = useStudentSocket(info.sessionId);
+  const { connected, restarting, retryNow } = useConnection(socket);
   useClockSync(socket);
   const [current, setCurrent] = useState(0);
   const question = questions[current];
@@ -290,12 +295,15 @@ function LiveExam({
     if (watched.deadlineAt !== null) setDeadlineAt(watched.deadlineAt);
     setPausedAt(watched.pausedAt ?? null);
   }, []);
-  const { answers, status, locked, save, flush } = useAnswer({
+  const { answers, status, locked, save, flush, leave } = useAnswer({
     attemptId: attempt.id,
     serverAnswers: data.answers,
+    queued,
     socket,
     currentQuestionId: question?.id,
     onFinalized,
+    restarting,
+    deadlineAt,
     paused: isPaused,
     onPaused,
     onWatch,
@@ -310,6 +318,8 @@ function LiveExam({
     token,
     attemptId: attempt.id,
     flush,
+    socket,
+    leave,
   });
   useEffect(() => {
     showResultRef.current = () => showResult();
@@ -403,6 +413,11 @@ function LiveExam({
     return () => window.removeEventListener('keydown', onKey);
   }, [questions.length, setFlag]);
 
+  // The student carries on elsewhere: what this device still holds is old by now.
+  useEffect(() => {
+    if (fatal === 'PARTICIPANT_REPLACED') leave();
+  }, [fatal, leave]);
+
   if (fatal === 'PARTICIPANT_REPLACED') return <Replaced />;
   if (fatal === 'UNAUTHENTICATED') return <Rejoin code={code} />;
 
@@ -461,13 +476,37 @@ function LiveExam({
               </p>
             ) : undefined
           }
+          banner={
+            // While paused it shows over the overlay instead (below).
+            !isPaused && (
+              <ConnectionBanner
+                connected={connected}
+                restarting={restarting}
+                detail={STUDENT_EXAM.connectionLost}
+                onRetry={retryNow}
+                className="mx-auto w-full max-w-[820px] px-4 pt-4 md:px-6"
+              />
+            )
+          }
           onNavigate={setCurrent}
           onAnswer={save}
           onFlag={setFlag}
           onReview={() => setReviewing(true)}
         />
       </div>
-      {isPaused && <PausedOverlay />}
+      {isPaused && (
+        <>
+          <PausedOverlay />
+          {/* Above the overlay and outside the inert page, so a drop is seen, announced and can
+              be retried. No detail: the overlay already says that the timer is stopped. */}
+          <ConnectionBanner
+            connected={connected}
+            restarting={restarting}
+            onRetry={retryNow}
+            className="fixed inset-x-0 top-0 z-[60] mx-auto max-w-[820px] p-4"
+          />
+        </>
+      )}
       {reviewing && !isPaused && (
         <SubmitDialog
           open={reviewing}

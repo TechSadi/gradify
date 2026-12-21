@@ -165,9 +165,9 @@ gradify/
 │           │   ├── sessions/  results/  submissions/  settings/
 │           │   ├── live/             # LiveView, LiveLobby, LiveRunning (stats, Pause/Resume, End dialog, Exam ended), RosterTable, RosterStatusPill, useLiveSession, liveReducer, liveFixtures, messages.ts
 │           │   ├── join/             # JoinFlow, JoinCard, Lobby (waiting room with lobby:count)
-│           │   ├── exam/             # ExamView, QuestionCard, QuestionNavigator, useAttempt, useAnswer, useSubmit, SubmitDialog, offlineQueue, useServerClock, TimerPill, PausedOverlay, monitoring/
+│           │   ├── exam/             # ExamView, QuestionCard, QuestionNavigator, useAttempt, useAnswer, useSubmit, SubmitDialog, offlineQueue (IndexedDB), useServerClock, TimerPill, PausedOverlay, monitoring/
 │           │   └── done/             # DoneScreen: Submitting…, Time’s up, Submitted with the score
-│           ├── lib/                  # api.ts, query/ (QueryProvider), socket.ts, auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations)
+│           ├── lib/                  # api.ts, query/ (QueryProvider), socket.ts, useConnection.ts, auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations)
 │           └── hooks/
 ├── scripts/
 │   └── py.mjs                        # runs pytest and ruff with the worker's venv (py:test, py:lint)
@@ -186,7 +186,7 @@ gradify/
 │           └── golden/               # expected drafts per fixture
 └── e2e/                              # @gradify/e2e — Playwright tests (own workspace package)
     ├── playwright.config.ts          # desktop Chromium + mobile WebKit (390 px)
-    ├── tests/                        # smoke, auth, builder, publish, join, live, exam, done, scheduled, shuffle, student-flow, a11y … (*.spec.ts) + shared helpers
+    ├── tests/                        # smoke, auth, builder, publish, join, live, exam, done, scheduled, shuffle, student-flow, offline, a11y … (*.spec.ts) + shared helpers (student.ts, network.ts: networkSwitch …)
     └── load/                         # k6 scripts: live-150.js, autosave-burst.js
 ```
 

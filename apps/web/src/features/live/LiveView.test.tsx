@@ -49,13 +49,15 @@ function fakeSocket(answer: () => WatchAck, reply?: Reply) {
     return reply ? reply(event, payload) : { ok: true, data: {} };
   });
   const close = vi.fn();
+  const reconnectNow = vi.fn();
   const fire = async (event: string, ...args: unknown[]) => {
     await act(async () => {
       for (const handler of handlers.get(event) ?? []) handler(...args);
     });
   };
   return {
-    app: { socket, emitWithAck, close },
+    app: { socket, emitWithAck, close, reconnectNow },
+    reconnectNow,
     emitWithAck,
     close,
     listeners: (event: string) => handlers.get(event)?.size ?? 0,
@@ -163,9 +165,35 @@ describe('LiveView', () => {
       expect(screen.queryByText('Connection lost, reconnecting…')).toBeNull();
       act(() => vi.advanceTimersByTime(3_000));
       expect(screen.getByText('Connection lost, reconnecting…')).toBeTruthy();
+      // What was there stays on screen.
+      expect(names()).toEqual(['Aminata K.', 'Moussa D.']);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('offers Retry now, without the students’ message', async () => {
+    const { disconnect, reconnectNow } = await renderLive();
+    vi.useFakeTimers();
+    try {
+      await disconnect();
+      act(() => vi.advanceTimersByTime(3_000));
+      act(() => screen.getByRole('button', { name: 'Retry now' }).click());
+      expect(reconnectNow).toHaveBeenCalledOnce();
+      expect(screen.queryByText(/your answers are saved/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says a quiet "Reconnecting…" while the server restarts', async () => {
+    const { disconnect, connect, send } = await renderLive();
+    await send('server:restarting', {});
+    await disconnect();
+    expect(screen.getByText('Reconnecting…')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry now' })).toBeNull();
+    await connect();
+    expect(screen.queryByText('Reconnecting…')).toBeNull();
   });
 
   it('shows not found for another teacher’s session', async () => {

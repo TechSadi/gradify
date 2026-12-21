@@ -55,7 +55,7 @@ Codes every event can return: `VALIDATION_ERROR` (message names the first proble
 
 "Owner" means the teacher who owns the session (`exam_sessions.ownerId = socket.data.userId`), checked from the database on every command, never from client data. "This participant" means `socket.data.participantId`, and the attempt must belong to it. A session or attempt that isn't yours answers `NOT_FOUND`, never `FORBIDDEN`, so ids can't be probed.
 
-Clients wait up to 8 s for an ack (`emitWithAck` timeout, `SOCKET_ACK_TIMEOUT_MS`). A refusal resolves like any ack (`{ ok: false, error }`); no ack in time rejects with `AckTimeoutError` (a `NetworkError`, in `apps/web/src/lib/socket.ts`). On timeout, `answer:save` and `integrity:event` go back into the offline queue; commands show "That didn't go through. Try again."
+Clients wait up to 8 s for an ack (`emitWithAck` timeout, `SOCKET_ACK_TIMEOUT_MS`). A refusal resolves like any ack (`{ ok: false, error }`); no ack in time rejects with `AckTimeoutError` (a `NetworkError`, in `apps/web/src/lib/socket.ts`). On timeout, `answer:save` stays in the offline queue and is sent again: after 2 s while the socket is up, otherwise after the reconnect. `attempt:watch` is also sent again after 2 s. `integrity:event` is to be queued the same way (monitoring step). Commands show "That didn't go through. Try again."
 
 While the server shuts down (after `server:restarting`) a new event is dropped without an ack, never refused, so the client treats it like a timeout or a lost connection and sends it again to the next instance (step 3.5).
 
@@ -94,7 +94,7 @@ While the server shuts down (after `server:restarting`) a new event is dropped w
 | `session:resumed` | server → both rooms | `{ sessionId, endsAt, serverNow }` | Server only | Students: new deadline = `endsAt` (live). Unfreeze, then resend the answers kept while paused |
 | `session:ended` | server → both rooms | `{ sessionId, reason: 'teacher'\|'time'\|'window_closed', serverNow }` | Server only. Sent by `session:end` (`teacher`), the live end timer (`time`) and the scheduled window close (`window_closed`, at `closesAt`) | Students in the exam: with `teacher` or `time` their attempt is already finalized; go to `/exam/[code]/done`, which loads the score. With `window_closed` it isn't yet (saves count until the grace ends), so they stay: their own timer submits, or `attempt:submitted` moves them on. Students on the Start screen: "This exam is closed", whatever the reason. Teacher: banner "Exam ended" with a link to results |
 | `lobby:count` | server → `session:<id>:students` | `{ sessionId, waiting }` | Server only. Live sessions in state `lobby` only (never scheduled). Sent after a roster change, at most once every 2 s (`LOBBY_COUNT_INTERVAL_MS`); a change inside the 2 s gets one trailing emit with the latest value. `waiting` is `SessionCounts.waiting` (connected students who haven't started) | Waiting room shows "38 students waiting" once the first count arrives |
-| `server:restarting` | server → all sockets | `{}` | Server only, on graceful shutdown (`RealtimeGateway.beforeApplicationShutdown`, before Socket.IO closes). From then on new events are dropped without an ack, and handlers already running finish and ack (at most 3 s) | Not handled in the browser yet (left for the reconnect banner step): for now a restart looks like any drop, and Socket.IO reconnects by itself. Then: clients show "Reconnecting…" quietly (not the red offline state) for up to 90 s before escalating, because Render may take ~1 min to come back |
+| `server:restarting` | server → all sockets | `{}` | Server only, on graceful shutdown (`RealtimeGateway.beforeApplicationShutdown`, before Socket.IO closes). From then on new events are dropped without an ack, and handlers already running finish and ack (at most 3 s) | The exam and the live view show a quiet "Reconnecting…" at once, and the exam header doesn't go to Offline, until the next connection or for at most 90 s, because Render may take ~1 min to come back. After that it is an ordinary drop (step 3.7, `apps/web/src/lib/useConnection.ts`) |
 
 ## Events: taking the exam (student)
 
@@ -130,7 +130,7 @@ Every client event is rate limited **per identity** (teacher user id or particip
 
 | Events | Limit | Constant |
 | --- | --- | --- |
-| `answer:save` | 20 per 5 s | `ANSWER_SAVE_RATE_LIMIT` (debounced client sends ~1 per 400 ms at most while typing; replaying an offline queue is paced at 10/s) |
+| `answer:save` | 20 per 5 s | `ANSWER_SAVE_RATE_LIMIT` (debounced client sends ~1 per 400 ms at most while typing; the client paces all of a tab's saves, replays included, to at most 10 per second and 20 per 5 s, so one tab is never refused; a `RATE_LIMITED` save, as with two tabs, is sent again after 2 s) |
 | `integrity:event` | 20 per 10 s | `INTEGRITY_RATE_LIMIT` |
 | `clock:ping` | 5 per 10 s | `CLOCK_RATE_LIMIT` |
 | `attempt:watch` | 10 per 10 s | `ATTEMPT_WATCH_RATE_LIMIT` |
@@ -144,10 +144,12 @@ REST rate limits (join, auth, exports) are in `docs/SECURITY.md` › Rate limits
 
 | Situation | Client does |
 | --- | --- |
-| Socket drops during an exam | Keeps the timer running from the last offset; answers go to the IndexedDB queue; header shows "Offline · answers saved on this device"; after 3 s the reconnect banner appears ("Connection lost, reconnecting… Don't worry, your answers are saved and your timer is kept on the server.") |
-| Socket reconnects | `attempt:watch` → if `submitted`, go to result; else replay the queue in `clientSeq` order (10/s), then resume normal saves |
-| Deadline passes while offline | At zero the UI locks and shows "Submitting your answers…"; the server auto-submits with what it has; on reconnect `attempt:watch` returns `submitted` and the score shows. Answers queued after the deadline are dropped, and the result screen says "Some answers were not saved because the connection was lost after time ran out." if any were dropped |
-| Teacher's live view reconnects | Re-sends `live:watch` and replaces its state with the snapshot |
+| Socket drops during an exam | Keeps the timer running from the last offset; answers go to the IndexedDB queue; header shows "Offline · answers saved on this device", even with nothing waiting; after 3 s the reconnect banner appears ("Connection lost, reconnecting… Don’t worry, your answers are saved and your timer is kept on the server. Stay on this page.", with **Retry now**). While paused the banner sits above the overlay, without the second sentence. The client connects at once, without waiting for the backoff, when the browser is back online, the page becomes visible again or the student presses **Retry now** |
+| Socket reconnects | `attempt:watch` first: no answer is sent before it is answered. If `submitted`, go to result; else replay the queue in `clientSeq` order (10/s), then resume normal saves |
+| The tab or browser is closed with answers waiting | They stay in IndexedDB. The next time the exam opens on this device they are merged with the server's answers and replayed |
+| The student submits with answers waiting | "Submitting your answers…" until every answer is saved, then submit. A submit that can't reach the server is sent again on reconnect with the same `submitKey` |
+| Deadline passes while offline | At zero the UI locks and shows "Submitting your answers…", waits at most 3 s for the waiting answers and submits, again on reconnect if the server can't be reached; the server auto-submits with what it has; on reconnect `attempt:watch` returns `submitted` and the score shows. Answers queued after the deadline are dropped, and the result screen says "Some answers were not saved because the connection was lost after time ran out." if any were dropped |
+| Teacher's live view drops and reconnects | The same banner with **Retry now**, without the second sentence. On reconnect, re-sends `live:watch` and replaces its state with the snapshot |
 | A scheduled session's window opens or closes while the live view is open | Re-sends `live:watch` 500 ms after the boundary, once (step 3.5) |
 | Sessions page or dashboard reconnects | Refetches the sessions list (and the dashboard's numbers), since a `sessions:changed` may have been missed while offline (step 3.4) |
-| Render restart (`server:restarting`) | As a drop, with the quiet banner (left for the reconnect banner step); boot recovery on the server auto-submits anything that expired while it was down |
+| Render restart (`server:restarting`) | As a drop, with the quiet "Reconnecting…" banner for at most 90 s, then the normal one; boot recovery on the server auto-submits anything that expired while it was down |

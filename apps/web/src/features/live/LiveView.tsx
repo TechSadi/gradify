@@ -103,7 +103,12 @@ export function LiveView({ sessionId }: { sessionId: string }) {
         )}
       </FocusHeader>
       <main className="w-full">
-        <ConnectionBanner connected={live.connected} className="mx-4 mt-4 block md:mx-8" />
+        <ConnectionBanner
+          connected={live.connected}
+          restarting={live.restarting}
+          onRetry={live.retryNow}
+          className="mx-4 mt-4 md:mx-8"
+        />
         {commandError && (
           <p
             role="alert"

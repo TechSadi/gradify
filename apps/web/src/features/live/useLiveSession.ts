@@ -10,6 +10,7 @@ import {
   startClockSync,
 } from '@/features/exam/useServerClock';
 import { AckTimeoutError, type AppSocket, createSocket } from '@/lib/socket';
+import { useConnection } from '@/lib/useConnection';
 import { INITIAL_LIVE_STATE, liveReducer, type LiveState } from './liveReducer';
 import { LIVE } from './messages';
 
@@ -25,6 +26,11 @@ export type AllowRejoinResult = { ok: true; until: number } | { ok: false; error
 export interface LiveSessionView extends LiveState {
   /** Asks for the snapshot again, after a failed watch. */
   retry: () => void;
+  connected: boolean;
+  /** The server said it is restarting: a quiet "Reconnecting…" for now. */
+  restarting: boolean;
+  /** Tries to connect now, without waiting for the next attempt. */
+  retryNow: () => void;
   /**
    * Sends a command and resolves with the message to show when it failed (a refusal, or no ack
    * in 8 s), or null. The state itself changes with the session:* event that follows.
@@ -58,11 +64,14 @@ export function useLiveSession(sessionId: string): LiveSessionView {
   const [clock] = useState(createServerClock);
   const [pending, setPending] = useState<LiveCommand | null>(null);
   const watchRef = useRef<() => void>(() => {});
-  const appRef = useRef<AppSocket | null>(null);
+  const [app, setApp] = useState<AppSocket | null>(null);
+  const connection = useConnection(app);
 
   useEffect(() => {
-    const app = createSocket({ kind: 'teacher' });
-    appRef.current = app;
+    const created = createSocket({ kind: 'teacher' });
+    // The socket is an external system: keeping it in state is what makes the page use it.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setApp(created);
     let isActive = true;
     /** Only the latest watch counts: an older ack would bring back an older snapshot. */
     let round = 0;
@@ -70,7 +79,7 @@ export function useLiveSession(sessionId: string): LiveSessionView {
     const watch = () => {
       const mine = ++round;
       const isCurrent = () => isActive && mine === round;
-      app.emitWithAck('live:watch', { sessionId }).then(
+      created.emitWithAck('live:watch', { sessionId }).then(
         (ack) => {
           if (!isCurrent()) return;
           if (ack.ok) {
@@ -90,11 +99,6 @@ export function useLiveSession(sessionId: string): LiveSessionView {
       );
     };
 
-    const onConnect = () => {
-      dispatch({ type: 'connection', connected: true });
-      watch();
-    };
-    const onDisconnect = () => dispatch({ type: 'connection', connected: false });
     const onUpdate: ServerToClientEvents['roster:update'] = ({ sessionId: id, counts, rows }) =>
       dispatch({ type: 'update', sessionId: id, counts, rows });
     const onStarted: ServerToClientEvents['session:started'] = (payload) => {
@@ -126,34 +130,32 @@ export function useLiveSession(sessionId: string): LiveSessionView {
       dispatch({ type: 'sessionEnded', sessionId: id, reason });
     };
 
-    app.socket.on('connect', onConnect);
-    app.socket.on('disconnect', onDisconnect);
-    app.socket.on('roster:update', onUpdate);
-    app.socket.on('session:started', onStarted);
-    app.socket.on('session:paused', onPaused);
-    app.socket.on('session:resumed', onResumed);
-    app.socket.on('session:ended', onEnded);
+    created.socket.on('connect', watch);
+    created.socket.on('roster:update', onUpdate);
+    created.socket.on('session:started', onStarted);
+    created.socket.on('session:paused', onPaused);
+    created.socket.on('session:resumed', onResumed);
+    created.socket.on('session:ended', onEnded);
     // clock:ping works from any socket: the time left follows the server's clock.
-    const stopClock = startClockSync(app, clock);
+    const stopClock = startClockSync(created, clock);
     watchRef.current = watch;
 
     return () => {
       isActive = false;
       watchRef.current = () => {};
-      appRef.current = null;
+      setApp(null);
       stopClock();
-      app.socket.off('connect', onConnect);
-      app.socket.off('disconnect', onDisconnect);
-      app.socket.off('roster:update', onUpdate);
-      app.socket.off('session:started', onStarted);
-      app.socket.off('session:paused', onPaused);
-      app.socket.off('session:resumed', onResumed);
-      app.socket.off('session:ended', onEnded);
+      created.socket.off('connect', watch);
+      created.socket.off('roster:update', onUpdate);
+      created.socket.off('session:started', onStarted);
+      created.socket.off('session:paused', onPaused);
+      created.socket.off('session:resumed', onResumed);
+      created.socket.off('session:ended', onEnded);
       // The server also leaves the room when the socket closes; this says so sooner.
-      if (app.socket.connected) {
-        app.emitWithAck('live:unwatch', { sessionId }).catch(() => {});
+      if (created.socket.connected) {
+        created.emitWithAck('live:unwatch', { sessionId }).catch(() => {});
       }
-      app.close();
+      created.close();
     };
   }, [sessionId, clock]);
 
@@ -169,7 +171,6 @@ export function useLiveSession(sessionId: string): LiveSessionView {
 
   const send = useCallback(
     async (command: LiveCommand): Promise<string | null> => {
-      const app = appRef.current;
       if (!app) return LIVE.commandTimeout;
       setPending(command);
       try {
@@ -194,12 +195,11 @@ export function useLiveSession(sessionId: string): LiveSessionView {
         setPending(null);
       }
     },
-    [sessionId, clock],
+    [app, sessionId, clock],
   );
 
   const allowRejoin = useCallback(
     async (participantId: string): Promise<AllowRejoinResult> => {
-      const app = appRef.current;
       if (!app) return { ok: false, error: LIVE.commandTimeout };
       try {
         const ack = await app.emitWithAck(CLIENT_EVENTS.PARTICIPANT_ALLOW_REJOIN, {
@@ -216,9 +216,9 @@ export function useLiveSession(sessionId: string): LiveSessionView {
         };
       }
     },
-    [sessionId],
+    [app, sessionId],
   );
 
   const retry = useCallback(() => watchRef.current(), []);
-  return { ...state, retry, send, pending, allowRejoin, clock };
+  return { ...state, ...connection, retry, send, pending, allowRejoin, clock };
 }

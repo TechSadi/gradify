@@ -14,13 +14,12 @@ const ready = (roster = [rosterRow(1), rosterRow(2)]): LiveState =>
   liveReducer(INITIAL_LIVE_STATE, snapshot(roster));
 
 describe('liveReducer', () => {
-  it('starts loading and disconnected', () => {
+  it('starts loading', () => {
     expect(INITIAL_LIVE_STATE).toMatchObject({
       status: 'loading',
       session: null,
       counts: null,
       roster: [],
-      connected: false,
     });
   });
 
@@ -77,23 +76,11 @@ describe('liveReducer', () => {
   });
 
   it('replaces everything with the snapshot after a reconnect', () => {
-    let state = liveReducer(ready([rosterRow(1), rosterRow(2), rosterRow(3)]), {
-      type: 'connection',
-      connected: false,
-    });
-    state = liveReducer(state, { type: 'connection', connected: true });
+    const before = ready([rosterRow(1), rosterRow(2), rosterRow(3)]);
     // Student 2 left while the teacher was offline, and Student 4 joined.
-    state = liveReducer(state, snapshot([rosterRow(1), rosterRow(3), rosterRow(4)]));
+    const state = liveReducer(before, snapshot([rosterRow(1), rosterRow(3), rosterRow(4)]));
     expect(state.roster.map((row) => row.name)).toEqual(['Student 1', 'Student 3', 'Student 4']);
     expect(state.counts?.joined).toBe(3);
-    expect(state.connected).toBe(true);
-  });
-
-  it('keeps what it shows while the connection is lost', () => {
-    const state = liveReducer(ready(), { type: 'connection', connected: false });
-    expect(state.connected).toBe(false);
-    expect(state.status).toBe('ready');
-    expect(state.roster).toHaveLength(2);
   });
 
   it('shows not found, and an error with its message', () => {

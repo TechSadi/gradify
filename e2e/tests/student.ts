@@ -9,7 +9,8 @@ export const TEACHER = 'Ousmane Ba';
 export const EXAM = 'Data structures homework';
 export const INSTRUCTIONS = 'Answer every question.\nYou can come back to flagged ones.';
 export const MCQ = 'Which structure is first in, first out?';
-// buildExam's true/false question is 'A tree is a graph.'
+/** buildExam's true/false question. */
+export const TRUE_FALSE = 'A tree is a graph.';
 export const BLANK = 'Binary search runs in O(_____) time.';
 
 /** "2026-12-19T09:05" in this computer's time zone, which the browser shares. */
@@ -81,4 +82,33 @@ export async function join(page: Page, code: string, name: string) {
   await page.getByRole('textbox', { name: 'Your full name' }).fill(name);
   await button(page, 'Join exam').click();
   await expect(page).toHaveURL(new RegExp(`/exam/${code}$`));
+}
+
+const stemHeading = (page: Page) => page.getByRole('heading', { level: 1 });
+
+/**
+ * Answers the question on screen, whichever it is: the questions are shuffled. 'Queue' is wrong
+ * (the key is 'Stack'); the other two answers are right.
+ */
+export async function answerCurrent(page: Page, option: 'Queue' | 'Stack' = 'Queue') {
+  const stem = await stemHeading(page).innerText();
+  if (stem.includes('first in, first out')) {
+    await page.locator('label').filter({ hasText: option }).click();
+  } else if (stem.includes('tree')) {
+    await page.locator('label').filter({ hasText: 'True' }).click();
+  } else {
+    await page.getByRole('textbox', { name: 'Your answer' }).fill('log n');
+  }
+}
+
+/** The answer on screen is the one answerCurrent gave. */
+export async function expectAnswered(page: Page) {
+  const stem = await stemHeading(page).innerText();
+  if (stem.includes('first in, first out')) {
+    await expect(page.getByRole('radio', { name: 'Queue' })).toBeChecked();
+  } else if (stem.includes('tree')) {
+    await expect(page.getByRole('radio', { name: 'True' })).toBeChecked();
+  } else {
+    await expect(page.getByRole('textbox', { name: 'Your answer' })).toHaveValue('log n');
+  }
 }

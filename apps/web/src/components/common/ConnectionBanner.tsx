@@ -1,17 +1,25 @@
 'use client';
 
-import { WifiOff } from 'lucide-react';
+import { LoaderCircle, WifiOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
 /** Socket.IO often reconnects within a second or two: shorter drops show nothing. */
 export const CONNECTION_BANNER_DELAY_MS = 3_000;
 
 const TITLE = 'Connection lost, reconnecting…';
+const RESTARTING = 'Reconnecting…';
+const RETRY = 'Retry now';
 
 interface ConnectionBannerProps {
   connected: boolean;
+  /** The server is restarting: a quiet "Reconnecting…" at once instead (lib/useConnection.ts). */
+  restarting?: boolean;
   /** A line under the title, such as why there is nothing to worry about. */
   detail?: string;
+  /** Shows "Retry now", which tries to connect without waiting for the next attempt. */
+  onRetry?: () => void;
   delayMs?: number;
   className?: string;
 }
@@ -22,12 +30,15 @@ interface ConnectionBannerProps {
  */
 export function ConnectionBanner({
   connected,
+  restarting = false,
   detail,
+  onRetry,
   delayMs = CONNECTION_BANNER_DELAY_MS,
   className,
 }: ConnectionBannerProps) {
   const [isLate, setIsLate] = useState(false);
 
+  // Also runs during a restart, so the full banner follows at once if that takes too long.
   useEffect(() => {
     if (connected) return;
     const timer = setTimeout(() => setIsLate(true), delayMs);
@@ -37,18 +48,43 @@ export function ConnectionBanner({
     };
   }, [connected, delayMs]);
 
-  const isShown = isLate && !connected;
+  const isLost = !restarting && isLate && !connected;
+  const isShown = restarting || isLost;
   return (
-    <div role="status" className={isShown ? className : 'contents'}>
-      {isShown && (
-        <div className="flex items-start gap-3 rounded-option bg-info-soft px-4 py-3 text-body text-info-text">
-          <WifiOff aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-          <p className="min-w-0 break-words">
-            <span className="font-bold">{TITLE}</span>
-            {detail && <span className="block font-medium">{detail}</span>}
-          </p>
+    <div className={isShown ? className : undefined}>
+      <div
+        className={cn(
+          isShown && 'flex flex-wrap items-center gap-3 rounded-option px-4 text-body',
+          restarting && 'border bg-surface py-2 text-foreground-sub',
+          isLost && 'bg-info-soft py-3 text-info-text',
+        )}
+      >
+        <div role="status" className="min-w-0 flex-[1_1_240px]">
+          {restarting && (
+            <p className="flex items-center gap-2 font-medium">
+              <LoaderCircle
+                aria-hidden="true"
+                className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
+              />
+              {RESTARTING}
+            </p>
+          )}
+          {isLost && (
+            <div className="flex items-start gap-3">
+              <WifiOff aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+              <p className="min-w-0 break-words">
+                <span className="font-bold">{TITLE}</span>
+                {detail && <span className="block font-medium">{detail}</span>}
+              </p>
+            </div>
+          )}
         </div>
-      )}
+        {isLost && onRetry && (
+          <Button variant="secondary" onClick={onRetry} className="h-11 w-full sm:w-auto md:h-11">
+            {RETRY}
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
