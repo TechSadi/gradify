@@ -17,12 +17,14 @@ const TAB_BY_STATE = {
 /** The tab a session is listed under, from its effective state. */
 export const sessionTabOf = (state: SessionState): SessionTab => TAB_BY_STATE[state];
 
-/** ISO date-times, as GET /api/sessions sends them. */
+/** An ISO date-time, as GET /api/sessions sends it, or epoch milliseconds, as sockets do. */
+type SessionTime = string | number | null;
+
 export interface SessionTimes {
   state: SessionState;
-  opensAt: string | null;
-  closesAt: string | null;
-  endsAt: string | null;
+  opensAt: SessionTime;
+  closesAt: SessionTime;
+  endsAt: SessionTime;
 }
 
 /**
@@ -39,7 +41,7 @@ export function nextBoundary(session: SessionTimes, now: number): number | null 
         ? [session.opensAt, session.closesAt]
         : [];
   const ahead = candidates
-    .map((time) => (time === null ? Number.NaN : Date.parse(time)))
+    .map((time) => (typeof time === 'string' ? Date.parse(time) : (time ?? Number.NaN)))
     .filter((time) => time > now);
   return ahead.length > 0 ? Math.min(...ahead) : null;
 }

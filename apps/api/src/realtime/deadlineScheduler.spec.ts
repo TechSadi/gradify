@@ -1,11 +1,15 @@
 import { MAX_TIMEOUT_MS } from '@gradify/shared';
 import { Logger } from '@nestjs/common';
-import { KeyedLock } from '../lib/keyedLock';
 import type { PrismaService } from '../prisma/prisma.service';
-import { DeadlineScheduler, type Finalizer, type LiveEnder } from './deadlineScheduler';
-import type { SocketHub } from './socketHub';
+import {
+  DeadlineScheduler,
+  type Finalizer,
+  type LiveEnder,
+  type WindowCloser,
+} from './deadlineScheduler';
 
 const SWEEP_MS = 1_000;
+const RETRY_MS = 3_000;
 
 type RawCall = [TemplateStringsArray, ...unknown[]];
 const isCount = ([sql]: RawCall) => sql.join('?').includes('count(*)');
@@ -13,7 +17,7 @@ const isLiveSessions = ([sql]: RawCall) => sql.join('?').includes(`mode = 'live'
 
 describe('DeadlineScheduler', () => {
   let queryRaw: jest.Mock;
-  let executeRaw: jest.Mock;
+  let closeWindow: jest.Mock<ReturnType<WindowCloser>, Parameters<WindowCloser>>;
   let finalize: jest.Mock<ReturnType<Finalizer>, Parameters<Finalizer>>;
   let endLive: jest.Mock<ReturnType<LiveEnder>, Parameters<LiveEnder>>;
   /** What the boot recovery query for running live sessions finds. */
@@ -40,13 +44,14 @@ describe('DeadlineScheduler', () => {
             : [],
       ),
     );
-    executeRaw = jest.fn().mockResolvedValue(1);
+    closeWindow = jest.fn().mockResolvedValue(true);
     finalize = jest.fn().mockResolvedValue(undefined);
-    const prisma = { $queryRaw: queryRaw, $executeRaw: executeRaw } as unknown as PrismaService;
-    scheduler = new DeadlineScheduler(prisma, new KeyedLock(), { sweepIntervalMs: SWEEP_MS });
+    const prisma = { $queryRaw: queryRaw } as unknown as PrismaService;
+    scheduler = new DeadlineScheduler(prisma, { sweepIntervalMs: SWEEP_MS, retryMs: RETRY_MS });
     scheduler.setFinalizer(finalize);
     endLive = jest.fn().mockResolvedValue(undefined);
     scheduler.setLiveEnder(endLive);
+    scheduler.setWindowCloser(closeWindow);
   });
   afterEach(() => {
     scheduler.stop();
@@ -129,7 +134,7 @@ describe('DeadlineScheduler', () => {
       await jest.advanceTimersByTimeAsync(2_000);
 
       expect(finalize).not.toHaveBeenCalled();
-      expect(executeRaw).not.toHaveBeenCalled();
+      expect(closeWindow).not.toHaveBeenCalled();
     });
   });
 
@@ -138,60 +143,105 @@ describe('DeadlineScheduler', () => {
       scheduler.armWindowClose('s', Date.now() + 5_000);
 
       await jest.advanceTimersByTimeAsync(4_999);
-      expect(executeRaw).not.toHaveBeenCalled();
+      expect(closeWindow).not.toHaveBeenCalled();
       await jest.advanceTimersByTimeAsync(1);
 
-      expect(executeRaw).toHaveBeenCalledTimes(1);
-      const [sql, ...values] = executeRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
-      expect(sql.join('?')).toMatch(/window_closed/);
-      expect(values).toContain('s');
+      expect(closeWindow).toHaveBeenCalledTimes(1);
+      expect(closeWindow).toHaveBeenCalledWith('s');
     });
 
-    describe('telling the owner', () => {
-      let emit: jest.Mock;
-      let toTeacher: jest.Mock;
-      let findUnique: jest.Mock;
-      let told: DeadlineScheduler;
+    it('tries again after a failed close, until one succeeds', async () => {
+      closeWindow.mockRejectedValueOnce(new Error('asleep')).mockRejectedValueOnce(new Error('no'));
+      scheduler.armWindowClose('s', Date.now() + 1_000);
 
-      beforeEach(() => {
-        emit = jest.fn();
-        toTeacher = jest.fn(() => ({ emit }));
-        findUnique = jest.fn().mockResolvedValue({ ownerId: 't' });
-        const prisma = {
-          $queryRaw: queryRaw,
-          $executeRaw: executeRaw,
-          examSession: { findUnique },
-        } as unknown as PrismaService;
-        const hub = { toTeacher } as unknown as SocketHub;
-        told = new DeadlineScheduler(prisma, new KeyedLock(), { sweepIntervalMs: SWEEP_MS }, hub);
-      });
-      afterEach(() => told.stop());
+      await jest.advanceTimersByTimeAsync(1_000 + RETRY_MS - 1);
+      expect(closeWindow).toHaveBeenCalledTimes(1);
+      expect(logError).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 's' }),
+        'Closing the window failed',
+      );
+      await jest.advanceTimersByTimeAsync(1 + RETRY_MS);
+      expect(closeWindow).toHaveBeenCalledTimes(3);
+      await jest.advanceTimersByTimeAsync(RETRY_MS * 3);
+      expect(closeWindow).toHaveBeenCalledTimes(3);
+    });
 
-      it("sends sessions:changed to the owner's teacher room once the window is closed", async () => {
-        told.armWindowClose('s', Date.now() + 1_000);
+    it('does not try again when the session had already ended', async () => {
+      closeWindow.mockResolvedValue(false);
+      scheduler.armWindowClose('s', Date.now());
 
-        await jest.advanceTimersByTimeAsync(1_000);
+      await jest.advanceTimersByTimeAsync(RETRY_MS * 3);
 
-        expect(findUnique).toHaveBeenCalledWith({ where: { id: 's' }, select: { ownerId: true } });
-        expect(toTeacher).toHaveBeenCalledWith('t');
-        expect(emit).toHaveBeenCalledWith('sessions:changed', { sessionId: 's' });
-      });
+      expect(closeWindow).toHaveBeenCalledTimes(1);
+    });
 
-      it('sends nothing when the window was already ended', async () => {
-        executeRaw.mockResolvedValue(0);
+    it('drops the retry on stop, even when the close fails after it', async () => {
+      let fail: (error: Error) => void = () => undefined;
+      closeWindow.mockRejectedValueOnce(new Error('down'));
+      closeWindow.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+      scheduler.armWindowClose('waiting', Date.now());
+      await jest.advanceTimersByTimeAsync(0);
+      scheduler.armWindowClose('running', Date.now());
+      await jest.advanceTimersByTimeAsync(0);
 
-        expect(await told.closeWindow('s')).toBe(false);
+      scheduler.stop();
+      fail(new Error('down'));
+      await jest.advanceTimersByTimeAsync(RETRY_MS * 3);
 
-        expect(emit).not.toHaveBeenCalled();
-      });
+      expect(closeWindow.mock.calls).toEqual([['waiting'], ['running']]);
+    });
 
-      it('still reports the close when the owner lookup fails', async () => {
-        findUnique.mockRejectedValue(new Error('down'));
+    it('drops the timer of a session the teacher ended early', async () => {
+      scheduler.armWindowClose('s', Date.now() + 1_000);
 
-        expect(await told.closeWindow('s')).toBe(true);
+      scheduler.sessionEnded('s');
+      await jest.advanceTimersByTimeAsync(2_000);
 
-        expect(emit).not.toHaveBeenCalled();
-      });
+      expect(closeWindow).not.toHaveBeenCalled();
+    });
+
+    it('logs instead of throwing when no window closer is registered', async () => {
+      const prisma = { $queryRaw: queryRaw } as unknown as PrismaService;
+      const bare = new DeadlineScheduler(prisma, { sweepIntervalMs: SWEEP_MS });
+      bare.armWindowClose('s', Date.now());
+
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(logError).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 's' }),
+        expect.stringMatching(/No window closer/),
+      );
+      bare.stop();
+    });
+  });
+
+  describe('boot recovery that fails', () => {
+    it('runs again after a while, then no more', async () => {
+      queryRaw.mockRejectedValueOnce(new Error('still waking up'));
+      liveSessions = [{ id: 'due', due_at: new Date(Date.now() - 1_000) }];
+
+      scheduler.onApplicationBootstrap();
+      await scheduler.whenRecovered();
+      expect(logError).toHaveBeenCalledWith(expect.anything(), 'Boot recovery failed');
+      expect(endLive).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(RETRY_MS);
+      expect(endLive.mock.calls).toEqual([['due']]);
+      const queries = queryRaw.mock.calls.length;
+      await jest.advanceTimersByTimeAsync(RETRY_MS * 3);
+      expect(queryRaw).toHaveBeenCalledTimes(queries);
+    });
+
+    it('does not run again after stop', async () => {
+      queryRaw.mockRejectedValue(new Error('down'));
+      scheduler.onApplicationBootstrap();
+      await scheduler.whenRecovered();
+      const queries = queryRaw.mock.calls.length;
+
+      scheduler.stop();
+      await jest.advanceTimersByTimeAsync(RETRY_MS * 3);
+
+      expect(queryRaw).toHaveBeenCalledTimes(queries);
     });
   });
 
@@ -260,8 +310,8 @@ describe('DeadlineScheduler', () => {
     });
 
     it('logs instead of throwing when no live ender is registered', async () => {
-      const prisma = { $queryRaw: queryRaw, $executeRaw: executeRaw } as unknown as PrismaService;
-      const bare = new DeadlineScheduler(prisma, new KeyedLock(), { sweepIntervalMs: SWEEP_MS });
+      const prisma = { $queryRaw: queryRaw } as unknown as PrismaService;
+      const bare = new DeadlineScheduler(prisma, { sweepIntervalMs: SWEEP_MS });
       bare.armSessionEnd('s', Date.now());
 
       await jest.advanceTimersByTimeAsync(0);
@@ -330,12 +380,13 @@ describe('DeadlineScheduler', () => {
     let early: DeadlineScheduler;
     beforeEach(() => {
       lag = 0;
-      const prisma = { $queryRaw: queryRaw, $executeRaw: executeRaw } as unknown as PrismaService;
-      early = new DeadlineScheduler(prisma, new KeyedLock(), {
+      const prisma = { $queryRaw: queryRaw } as unknown as PrismaService;
+      early = new DeadlineScheduler(prisma, {
         sweepIntervalMs: SWEEP_MS,
         now: () => Date.now() - lag,
       });
       early.setFinalizer(finalize);
+      early.setWindowCloser(closeWindow);
     });
     afterEach(() => early.stop());
 
@@ -344,9 +395,9 @@ describe('DeadlineScheduler', () => {
       lag = 1;
 
       await jest.advanceTimersByTimeAsync(5_000);
-      expect(executeRaw).not.toHaveBeenCalled();
+      expect(closeWindow).not.toHaveBeenCalled();
       await jest.advanceTimersByTimeAsync(1);
-      expect(executeRaw).toHaveBeenCalledTimes(1);
+      expect(closeWindow).toHaveBeenCalledTimes(1);
     });
 
     it('waits out the rest before submitting the attempt', async () => {

@@ -206,9 +206,14 @@ export class AttemptsService implements OnModuleInit {
     };
     const deadlineAt = scheduledDeadline(now, session.timeLimitSec, closesAt);
     // Two starts at once: the second creates nothing and returns the first one's attempt.
-    const created = await this.prisma.transaction((tx) =>
-      this.createAttempts(tx, target, [participant.id], { now, deadlineAt }),
-    );
+    const created = await this.prisma.transaction(async (tx) => {
+      // The teacher may have ended the exam since the read above. With the row locked, End either
+      // waits for this commit (its last pass then submits this attempt) or shows here as ended.
+      const [current] = await tx.$queryRaw<{ state: string }[]>`
+        SELECT state::text AS state FROM exam_sessions WHERE id = ${session.id}::uuid FOR SHARE`;
+      if (!current || current.state === 'ended') throw new AppError('EXAM_CLOSED');
+      return this.createAttempts(tx, target, [participant.id], { now, deadlineAt });
+    });
     this.attemptsCreated(target, created, deadlineAt);
     return { created: created.length > 0, attempt: await this.read(participant, now) };
   }

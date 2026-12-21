@@ -128,6 +128,23 @@ describe('student join', () => {
       expect(res.body.error.code).toBe('CODE_NOT_FOUND');
     });
 
+    it('refuses a scheduled exam before it opens, saying when and which', async () => {
+      const opensAt = fromNow(2);
+      const session = await createSession({
+        mode: 'scheduled',
+        state: 'scheduled',
+        opensAt,
+        closesAt: fromNow(4),
+      });
+
+      const res = await lookup(session.joinCode).expect(409);
+
+      expect(res.body.error).toMatchObject({
+        code: 'EXAM_NOT_OPEN',
+        details: { opensAt: opensAt.toISOString(), examTitle: 'Data Structures' },
+      });
+    });
+
     it('says a session the teacher ended is closed, without counting a wrong code', async () => {
       await store.del(JOIN_ANOMALY_FLAG);
       await store.del(JOIN_WRONG_CODES_KEY);

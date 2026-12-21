@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   ERROR_MESSAGES,
   type JoinResponse,
@@ -262,6 +263,54 @@ describe('live classroom (lobby and roster)', () => {
       expect(Date.now() - secondAt).toBeLessThan(ROSTER_BATCH_MS + MARGIN_MS);
       expect(update.counts).toMatchObject({ joined: 2, waiting: 2 });
       expect(phoneA.connected && phoneB.connected).toBe(true);
+    });
+  });
+
+  describe('a scheduled exam', () => {
+    it('moves a student from waiting to answering to submitted as it happens', async () => {
+      const exam = await createExamSession(db.prisma);
+      const { id: sessionId, joinCode } = exam.session;
+      const owner = await connectSocket(url, tokens.signAccess(exam.teacher));
+      const watched = await emitAck(owner, 'live:watch', { sessionId });
+      expect(watched).toMatchObject({
+        ok: true,
+        data: {
+          session: { mode: 'scheduled', state: 'open', closesAt: exam.session.closesAt?.getTime() },
+          roster: [],
+        },
+      });
+      const seen = (match: (row: Payload<'roster:update'>['rows'][number]) => boolean) =>
+        waitFor(owner, 'roster:update', ({ rows }) => rows.some(match), 5_000);
+
+      const waiting = seen(({ status }) => status === 'waiting');
+      const ana = await join(joinCode, 'Ana Diop');
+      const socket = await studentSocket(ana);
+      expect((await waiting).counts).toMatchObject({ joined: 1, waiting: 1 });
+
+      const answering = seen(({ status }) => status === 'answering');
+      const headers = { Authorization: `Bearer ${ana.accessToken}` };
+      const started = await t.http().post('/api/student/attempt/start').set(headers).expect(201);
+      expect((await answering).counts).toMatchObject({ answering: 1, waiting: 0 });
+
+      const progress = seen(({ answered }) => answered === 1);
+      const saved = await emitAck(socket, 'answer:save', {
+        attemptId: started.body.attempt.id,
+        questionId: exam.snapshot.questions[1]?.id,
+        response: { value: true },
+        clientSeq: 1,
+        timeSpentMs: 0,
+      });
+      expect(saved.ok).toBe(true);
+      await progress;
+
+      const submitted = seen(({ status }) => status === 'submitted');
+      await t
+        .http()
+        .post('/api/student/attempt/submit')
+        .set(headers)
+        .send({ submitKey: randomUUID() })
+        .expect(200);
+      expect((await submitted).counts).toMatchObject({ submitted: 1, answering: 0 });
     });
   });
 

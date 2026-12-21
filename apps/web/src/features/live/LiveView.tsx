@@ -10,6 +10,7 @@ import { LoadError } from '@/components/common/LoadError';
 import { FocusHeader } from '@/components/layout/FocusHeader';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { shortDateTime } from '@/features/sessions/sessionDisplay';
 import { formatTime } from '@/lib/format';
 import { LiveLobby } from './LiveLobby';
 import { LiveControls, LiveEndedBanner, LiveStats } from './LiveRunning';
@@ -21,6 +22,15 @@ import { useLiveSession } from './useLiveSession';
 const JOINABLE: ReadonlySet<LiveSession['state']> = new Set(['lobby', 'scheduled', 'open']);
 /** A live exam under way: the stat row and Pause / End exam now. */
 const UNDER_WAY: ReadonlySet<LiveSession['state']> = new Set(['running', 'paused']);
+
+/** What the header says last: "Live classroom", or a scheduled exam's window. */
+function aboutOf({ mode, state, opensAt, closesAt }: LiveSession, now: Date): string {
+  if (mode === 'live') return LIVE.page;
+  const time = (ms: number) => shortDateTime(new Date(ms).toISOString(), now);
+  if (state === 'scheduled' && opensAt !== null) return LIVE.scheduled.opens(time(opensAt));
+  if (state === 'open' && closesAt !== null) return LIVE.scheduled.openUntil(time(closesAt));
+  return LIVE.scheduled.ended;
+}
 
 function Loading() {
   return (
@@ -41,6 +51,8 @@ export function LiveView({ sessionId }: { sessionId: string }) {
   const isReady = live.status === 'ready' && session && counts;
   const isLive = session?.mode === 'live';
   const isUnderWay = isLive && UNDER_WAY.has(session.state);
+  /** A scheduled exam can be ended early while its window is open. */
+  const canEnd = isUnderWay || (session?.mode === 'scheduled' && session.state === 'open');
   /** A Start, Pause or Resume that failed. End shows its error in its dialog. */
   const [commandError, setCommandError] = useState<string | null>(null);
 
@@ -63,7 +75,11 @@ export function LiveView({ sessionId }: { sessionId: string }) {
         title={session?.examTitle ?? LIVE.page}
         subtitle={
           session
-            ? LIVE.meta(session.questionCount, Math.round(session.timeLimitSec / 60))
+            ? LIVE.meta(
+                session.questionCount,
+                Math.round(session.timeLimitSec / 60),
+                aboutOf(session, new Date(live.clock.now())),
+              )
             : undefined
         }
       >
@@ -77,7 +93,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
             {LIVE.start}
           </Button>
         )}
-        {isUnderWay && (
+        {canEnd && (
           <LiveControls
             session={session}
             pending={live.pending}

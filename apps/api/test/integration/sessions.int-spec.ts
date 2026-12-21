@@ -8,6 +8,7 @@ import {
 } from '@gradify/shared';
 import type { Prisma } from '../../src/generated/prisma/client';
 import { TokensService } from '../../src/modules/auth/tokens';
+import { SessionCommandsService } from '../../src/modules/live/sessionCommands.service';
 import { DeadlineScheduler } from '../../src/realtime/deadlineScheduler';
 import { createTestApp, type TestApp } from '../support/app';
 import { createTestDatabase, type TestDatabase } from '../support/database';
@@ -387,7 +388,7 @@ describe('sessions (GET /api/sessions, POST /api/sessions/:id/duplicate)', () =>
       const owner = await teacherSocket(teacher);
       const heard = waitFor(owner, 'sessions:changed');
 
-      expect(await t.app.get(DeadlineScheduler).closeWindow(session.id)).toBe(true);
+      expect(await t.app.get(SessionCommandsService).closeWindow(session.id)).toBe(true);
 
       expect(await heard).toEqual({ sessionId: session.id });
     });

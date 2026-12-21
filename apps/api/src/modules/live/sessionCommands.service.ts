@@ -30,7 +30,8 @@ const SUBMIT_REASON = {
 } as const satisfies Record<EndReason, SubmitReason>;
 
 /**
- * The teacher's live commands and the live end timer (docs/ARCHITECTURE.md, Session state machine;
+ * The teacher's session commands, the live end timer and the scheduled window close
+ * (docs/ARCHITECTURE.md, Session state machine;
  * docs/SOCKET-EVENTS.md, Events: live classroom). Each runs under the session's lock, checks
  * ownership (NOT_FOUND otherwise) and makes its transition with one conditional UPDATE: no row
  * changed means INVALID_TRANSITION. Events go out after the commit.
@@ -48,9 +49,10 @@ export class SessionCommandsService implements OnModuleInit {
     private readonly hub: SocketHub,
   ) {}
 
-  /** The scheduler's live end timers end sessions through here; it can't import this module. */
+  /** The scheduler's session timers end sessions through here; it can't import this module. */
   onModuleInit(): void {
     this.scheduler.setLiveEnder((sessionId) => this.endIfDue(sessionId));
+    this.scheduler.setWindowCloser((sessionId) => this.closeWindow(sessionId));
   }
 
   /**
@@ -239,6 +241,44 @@ export class SessionCommandsService implements OnModuleInit {
         return;
       }
       await this.endLocked(sessionId, 'time', null, session.ownerId);
+    });
+  }
+
+  /**
+   * The scheduled window close (docs/ARCHITECTURE.md, The clock): ends the session with
+   * `window_closed` once `closesAt` has passed, unless it has already ended. `endedAt` is
+   * `closesAt`, however late this runs. Open attempts are left to their own timers: their
+   * deadline is never after `closesAt`, but their last saves still have the grace.
+   */
+  closeWindow(sessionId: string): Promise<boolean> {
+    return this.lock.run(`session:${sessionId}`, async () => {
+      const now = Date.now();
+      const closed = await this.prisma.transaction(async (tx) => {
+        const [row] = await tx.$queryRaw<{ owner_id: string }[]>`
+          UPDATE exam_sessions
+          SET state = 'ended', ended_reason = 'window_closed', ended_at = closes_at
+          WHERE id = ${sessionId}::uuid AND mode = 'scheduled'
+            AND state IN ('scheduled', 'open') AND closes_at <= ${new Date(now)}
+          RETURNING owner_id`;
+        if (!row) return null;
+        await this.audit.record(tx, {
+          actorType: 'system',
+          actorId: null,
+          action: 'session.ended',
+          targetType: 'session',
+          targetId: sessionId,
+          metadata: { reason: 'window_closed' },
+        });
+        return row;
+      });
+      if (!closed) return false;
+      this.scheduler.sessionEnded(sessionId);
+      this.broadcast(closed.owner_id, sessionId, 'session:ended', {
+        sessionId,
+        reason: 'window_closed',
+        serverNow: now,
+      });
+      return true;
     });
   }
 

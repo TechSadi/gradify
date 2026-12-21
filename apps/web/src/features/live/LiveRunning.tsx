@@ -119,7 +119,10 @@ interface LiveControlsProps {
   onError: (message: string | null) => void;
 }
 
-/** The header's actions while the exam runs: Pause or Resume, and End exam now (red). */
+/**
+ * The header's actions while the exam runs: Pause or Resume (live only; a scheduled exam has no
+ * shared clock), and End exam now (red).
+ */
 export function LiveControls({ session, pending, send, onError }: LiveControlsProps) {
   const [isEnding, setIsEnding] = useState(false);
   const [endError, setEndError] = useState<string | null>(null);
@@ -143,15 +146,17 @@ export function LiveControls({ session, pending, send, onError }: LiveControlsPr
 
   return (
     <div className="flex flex-wrap items-center gap-2.5">
-      <Button
-        variant="secondary"
-        onClick={() => void toggle()}
-        disabled={pending !== null}
-        aria-busy={pending === 'pause' || pending === 'resume'}
-      >
-        {isPaused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
-        {isPaused ? copy.resume : copy.pause}
-      </Button>
+      {session.mode === 'live' && (
+        <Button
+          variant="secondary"
+          onClick={() => void toggle()}
+          disabled={pending !== null}
+          aria-busy={pending === 'pause' || pending === 'resume'}
+        >
+          {isPaused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+          {isPaused ? copy.resume : copy.pause}
+        </Button>
+      )}
       <ConfirmDialog
         open={isEnding}
         onOpenChange={(open) => {

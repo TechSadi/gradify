@@ -45,7 +45,7 @@ export function FocusHeader({ title, parent, subtitle, status, children }: Focus
         ) : subtitle ? (
           <div className="min-w-0">
             <h1 className="truncate text-card-title">{title}</h1>
-            <p className="truncate text-[13px] text-muted-foreground">{subtitle}</p>
+            <p className="text-[13px] break-words text-muted-foreground">{subtitle}</p>
           </div>
         ) : (
           <h1 className="truncate text-card-title">{title}</h1>

@@ -1,7 +1,7 @@
 'use client';
 
 import { type StudentAttempt, studentAttemptSchema } from '@gradify/shared';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { messageOf } from '@/features/auth/formErrors';
 import type { JoinFailure } from '@/features/join/JoinErrorCard';
 import { getStudentToken, refreshStudentToken } from '@/features/join/studentApi';
@@ -67,6 +67,9 @@ export function useAttempt(
   const [round, setRound] = useState(0);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const isStarting = useRef(false);
+  /** The session ended while a start was under way: its answer decides. */
+  const hasClosed = useRef(false);
 
   const ready = useCallback(
     (data: StudentAttempt) => {
@@ -104,6 +107,7 @@ export function useAttempt(
   }, []);
 
   const start = useCallback(async () => {
+    isStarting.current = true;
     setStarting(true);
     setStartError(null);
     try {
@@ -116,13 +120,27 @@ export function useAttempt(
         setState({ status: 'failed', failure: { code: 'EXAM_NOT_OPEN', examTitle, opensAt } });
       } else if (isSignedOut(error)) {
         setState({ status: 'rejoin' });
+      } else if (hasClosed.current) {
+        setState({ status: 'failed', failure: { code: 'EXAM_CLOSED' } });
       } else {
         setStartError(messageOf(error));
       }
     } finally {
+      isStarting.current = false;
       setStarting(false);
     }
   }, [sessionId, token, examTitle, ready]);
 
-  return { state, retry, start, starting, startError };
+  /** The session ended before the student started: the closed card. */
+  const close = useCallback(() => {
+    hasClosed.current = true;
+    if (isStarting.current) return;
+    setState((before) =>
+      before.status === 'not_started'
+        ? { status: 'failed', failure: { code: 'EXAM_CLOSED' } }
+        : before,
+    );
+  }, []);
+
+  return { state, retry, start, close, starting, startError };
 }

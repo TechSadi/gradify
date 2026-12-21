@@ -54,6 +54,15 @@ describe('nextBoundary', () => {
     expect(nextBoundary(ended, NOW)).toBeNull();
   });
 
+  it('takes epoch milliseconds too, as the live view gets them', () => {
+    const opensAt = NOW + 60_000;
+    const closesAt = NOW + 120_000;
+    const item = { state: 'scheduled', opensAt, closesAt, endsAt: null } as const;
+    expect(nextBoundary(item, NOW)).toBe(opensAt);
+    expect(nextBoundary({ ...item, state: 'open' }, opensAt)).toBe(closesAt);
+    expect(nextBoundary({ ...item, state: 'open' }, closesAt)).toBeNull();
+  });
+
   it('picks the earliest time still ahead', () => {
     const item = { state: 'scheduled', opensAt: at(-1), closesAt: at(20), endsAt: null } as const;
     expect(nextBoundary(item, NOW)).toBe(NOW + 20 * 60_000);

@@ -17,12 +17,13 @@ import {
 import { KeyedLock } from '../lib/keyedLock';
 import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { SocketHub } from './socketHub';
 
 /** Options, a provider so tests can sweep more often. */
 export const SCHEDULER_OPTIONS = Symbol('SCHEDULER_OPTIONS');
 export interface SchedulerOptions {
   sweepIntervalMs?: number;
+  /** How long a failed window close or boot recovery waits before it is tried again. */
+  retryMs?: number;
   /** Epoch milliseconds. */
   now?: () => number;
   /** Off only in tests that run the app without a database. */
@@ -39,6 +40,12 @@ export type Finalizer = (attemptId: string, reason: SubmitReason) => Promise<unk
  */
 export type LiveEnder = (sessionId: string) => Promise<unknown>;
 
+/**
+ * Ends a scheduled session whose window has closed, with reason `window_closed`. Resolves with
+ * false when there was nothing to end. SessionCommandsService registers it.
+ */
+export type WindowCloser = (sessionId: string) => Promise<boolean>;
+
 /** Auto-submit without the browser (docs/ARCHITECTURE.md, The clock). */
 export interface Scheduler {
   /** One timeout per attempt at `dueAt` (its deadline plus the grace); arming again replaces it. */
@@ -50,7 +57,7 @@ export interface Scheduler {
    * again replaces it, so resume moves it. A pause leaves it: the ender finds nothing due.
    */
   armSessionEnd(sessionId: string, dueAt: number): void;
-  /** The session ended: its end timer goes. */
+  /** The session ended: its end timer and its window timer go. */
   sessionEnded(sessionId: string): void;
   /** An attempt started: the sweeper runs while at least one is open. */
   attemptOpened(): void;
@@ -60,6 +67,7 @@ export interface Scheduler {
   attemptClosed(attemptId?: string): void;
   setFinalizer(finalizer: Finalizer): void;
   setLiveEnder(ender: LiveEnder): void;
+  setWindowCloser(closer: WindowCloser): void;
   stop(): void;
 }
 
@@ -84,6 +92,7 @@ export class DeadlineScheduler
   private readonly sessionEndTimers: Timers = new Map();
   private readonly inFlight = new Set<Promise<unknown>>();
   private readonly sweepIntervalMs: number;
+  private readonly retryMs: number;
   private readonly now: () => number;
   private open = 0;
   private sweeper: NodeJS.Timeout | null = null;
@@ -91,17 +100,17 @@ export class DeadlineScheduler
   private recovered: Promise<void> = Promise.resolve();
   private finalizer: Finalizer | null = null;
   private liveEnder: LiveEnder | null = null;
+  private windowCloser: WindowCloser | null = null;
+  private recoveryRetry: NodeJS.Timeout | null = null;
   private stopped = false;
   private readonly bootRecovery: boolean;
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly lock: KeyedLock,
     @Optional() @Inject(SCHEDULER_OPTIONS) options: SchedulerOptions = {},
-    // Global and without dependencies, so no cycle. Missing in unit tests that don't need it.
-    @Optional() private readonly hub?: SocketHub,
   ) {
     this.sweepIntervalMs = options.sweepIntervalMs ?? SWEEP_INTERVAL_MS;
+    this.retryMs = options.retryMs ?? SWEEP_INTERVAL_MS;
     this.now = options.now ?? (() => Date.now());
     this.bootRecovery = options.bootRecovery ?? true;
   }
@@ -121,6 +130,10 @@ export class DeadlineScheduler
 
   setLiveEnder(ender: LiveEnder): void {
     this.liveEnder = ender;
+  }
+
+  setWindowCloser(closer: WindowCloser): void {
+    this.windowCloser = closer;
   }
 
   armAttempt(attemptId: string, dueAt: number): void {
@@ -143,6 +156,7 @@ export class DeadlineScheduler
 
   sessionEnded(sessionId: string): void {
     this.clear(this.sessionEndTimers, sessionId);
+    this.clear(this.windowTimers, sessionId);
   }
 
   attemptOpened(): void {
@@ -164,14 +178,15 @@ export class DeadlineScheduler
   /**
    * Boot recovery, in the background so the API starts while the database wakes up: counts the
    * open attempts, submits the overdue ones, arms the others and the scheduled windows, ends
-   * windows that closed while the process was down, and arms or ends running live sessions.
+   * windows that closed while the process was down, and arms or ends running live sessions. Tried
+   * again after `retryMs` when it fails (the database may still be waking up).
    */
   onApplicationBootstrap(): void {
     if (!this.bootRecovery) return;
     this.recovered = this.track(this.recover());
   }
 
-  /** Resolves when boot recovery has finished (or failed and logged). */
+  /** Resolves when the latest boot recovery has finished (or failed and logged). */
   whenRecovered(): Promise<void> {
     return this.recovered;
   }
@@ -185,6 +200,8 @@ export class DeadlineScheduler
   stop(): void {
     this.stopped = true;
     this.stopSweeper();
+    if (this.recoveryRetry) clearTimeout(this.recoveryRetry);
+    this.recoveryRetry = null;
     for (const timers of [this.attemptTimers, this.windowTimers, this.sessionEndTimers]) {
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
@@ -211,37 +228,6 @@ export class DeadlineScheduler
       })(),
     );
     return this.sweeping;
-  }
-
-  /**
-   * Ends a scheduled session whose window has closed. Under the session's lock, and only from a
-   * state that can end, so a teacher command at the same moment wins or loses cleanly.
-   */
-  async closeWindow(sessionId: string): Promise<boolean> {
-    const ended = await this.lock.run(`session:${sessionId}`, async () => {
-      const changed = await this.prisma.$executeRaw`
-        UPDATE exam_sessions
-        SET state = 'ended', ended_reason = 'window_closed', ended_at = closes_at
-        WHERE id = ${sessionId}::uuid AND mode = 'scheduled'
-          AND state IN ('scheduled', 'open') AND closes_at <= ${new Date(this.now())}`;
-      return changed > 0;
-    });
-    if (ended) await this.tellOwner(sessionId);
-    return ended;
-  }
-
-  /** sessions:changed to the owner's pages. The close stands even when this fails. */
-  private async tellOwner(sessionId: string): Promise<void> {
-    if (!this.hub) return;
-    try {
-      const session = await this.prisma.examSession.findUnique({
-        where: { id: sessionId },
-        select: { ownerId: true },
-      });
-      if (session) this.hub.toTeacher(session.ownerId).emit('sessions:changed', { sessionId });
-    } catch (error) {
-      this.logger.error({ err: error, sessionId }, 'Telling the owner about the close failed');
-    }
   }
 
   private async recover(): Promise<void> {
@@ -285,7 +271,18 @@ export class DeadlineScheduler
       this.startSweeper();
     } catch (error) {
       this.logger.error({ err: error }, 'Boot recovery failed');
+      this.retryRecovery();
     }
+  }
+
+  /** Recovery only sets counts, replaces timers and ends what is due, so it can run again. */
+  private retryRecovery(): void {
+    if (this.stopped) return;
+    this.recoveryRetry = setTimeout(() => {
+      this.recoveryRetry = null;
+      this.recovered = this.track(this.recover());
+    }, this.retryMs);
+    this.recoveryRetry.unref();
   }
 
   /** Attempts in progress with a deadline, across every process. */
@@ -360,10 +357,16 @@ export class DeadlineScheduler
   }
 
   private async closeWindowSafely(sessionId: string): Promise<boolean> {
+    if (!this.windowCloser) {
+      this.logger.error({ sessionId }, 'No window closer registered; the session is not ended');
+      return false;
+    }
     try {
-      return await this.closeWindow(sessionId);
+      return await this.windowCloser(sessionId);
     } catch (error) {
       this.logger.error({ err: error, sessionId }, 'Closing the window failed');
+      // No sweep looks at windows, so without this the session would stay open until a restart.
+      this.armWindowClose(sessionId, this.now() + this.retryMs);
       return false;
     }
   }

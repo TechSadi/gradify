@@ -186,6 +186,38 @@ describe('socket handler pipeline', () => {
     expect(run).toHaveBeenCalled();
   });
 
+  it('lets a shutdown wait for a running handler and its ack', async () => {
+    const { socket, deps, listeners } = setup();
+    const running: Promise<void>[] = [];
+    let finish: (data: unknown) => void = () => undefined;
+    const run = jest.fn(() => new Promise((resolve) => (finish = resolve)));
+    bindHandler(socket, watch(run), { ...deps, track: (promise) => running.push(promise) });
+    const ack = jest.fn();
+
+    listeners.get('attempt:watch')?.({ attemptId: ATTEMPT_ID }, ack);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(running).toHaveLength(1);
+    expect(ack).not.toHaveBeenCalled();
+    finish(DATA);
+    await running[0];
+
+    expect(ack).toHaveBeenCalledWith({ ok: true, data: DATA });
+  });
+
+  it('drops an event without an ack once the server is shutting down', async () => {
+    const { socket, deps, hit, listeners } = setup();
+    const run = jest.fn();
+    bindHandler(socket, watch(run), { ...deps, accepts: () => false });
+    const ack = jest.fn();
+
+    listeners.get('attempt:watch')?.({ attemptId: ATTEMPT_ID }, ack);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(hit).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(ack).not.toHaveBeenCalled();
+  });
+
   it('treats an ack callback sent as the only argument as a missing payload', async () => {
     const { socket, deps, emit } = setup();
     bindHandler(socket, defineHandler('clock:ping', { kinds: ['student'] }, jest.fn()), deps);

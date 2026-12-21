@@ -1,16 +1,20 @@
 'use client';
 
-import { CLIENT_EVENTS, type ServerToClientEvents } from '@gradify/shared';
+import { CLIENT_EVENTS, nextBoundary, type ServerToClientEvents } from '@gradify/shared';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { messageOf } from '@/features/auth/formErrors';
 import {
   createServerClock,
+  runAtServerTime,
   type ServerClock,
   startClockSync,
 } from '@/features/exam/useServerClock';
 import { AckTimeoutError, type AppSocket, createSocket } from '@/lib/socket';
 import { INITIAL_LIVE_STATE, liveReducer, type LiveState } from './liveReducer';
 import { LIVE } from './messages';
+
+/** After a window boundary, so the server already counts the new state. */
+const BOUNDARY_MARGIN_MS = 500;
 
 /** The teacher's session commands (docs/SOCKET-EVENTS.md, Events: live classroom). */
 export type LiveCommand = 'start' | 'pause' | 'resume' | 'end';
@@ -152,6 +156,16 @@ export function useLiveSession(sessionId: string): LiveSessionView {
       app.close();
     };
   }, [sessionId, clock]);
+
+  // A scheduled exam opens with no event, so ask again at the next opening or closing. Only
+  // times still ahead count: an answer that still shows the old state isn't asked for again.
+  const { session } = state;
+  useEffect(() => {
+    if (session?.mode !== 'scheduled') return;
+    const next = nextBoundary(session, clock.now());
+    if (next === null) return;
+    return runAtServerTime(next + BOUNDARY_MARGIN_MS, () => watchRef.current(), clock);
+  }, [session, clock]);
 
   const send = useCallback(
     async (command: LiveCommand): Promise<string | null> => {

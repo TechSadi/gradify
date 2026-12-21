@@ -8,8 +8,14 @@ import { formatCount } from '@/lib/format';
 export const LIVE = {
   page: 'Live classroom',
   /** "15 questions · 15 min · Live classroom" */
-  meta: (questions: number, minutes: number) =>
-    `${formatCount(questions, 'question')} · ${minutes} min · Live classroom`,
+  meta: (questions: number, minutes: number, about: string) =>
+    `${formatCount(questions, 'question')} · ${minutes} min · ${about}`,
+  /** The end of that line for a scheduled exam. Not in the mockups (step 3.5). */
+  scheduled: {
+    opens: (time: string) => `Opens ${time}`,
+    openUntil: (time: string) => `Open until ${time}`,
+    ended: 'Scheduled exam',
+  },
   start: 'Start exam',
   running: {
     timeLeft: 'Time left',

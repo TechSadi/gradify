@@ -2,7 +2,7 @@
 import type { Ack, LiveSession, RosterRow, SessionCounts } from '@gradify/shared';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AckTimeoutError } from '@/lib/socket';
 import { expectAccessible } from '@/test/axe';
 import { counts, LIVE_SESSION, rosterRow, SESSION_ID } from './liveFixtures';
@@ -443,6 +443,145 @@ describe('LiveView: running the exam', () => {
     for (const event of ['session:started', 'session:paused', 'session:resumed', 'session:ended']) {
       expect(listeners(event)).toBe(0);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Step 3.5: a scheduled exam
+// ---------------------------------------------------------------------------
+
+describe('LiveView: a scheduled exam', () => {
+  beforeEach(() => mocks.createSocket.mockReset());
+  afterEach(() => vi.useRealTimers());
+
+  const MINUTE = 60_000;
+  /** Noon on 12 December, in the teacher's own time zone. */
+  const NOW = new Date(2026, 11, 12, 12, 0).getTime();
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 0).getTime();
+  const scheduled = (changes: Partial<LiveSession> = {}): LiveSession => ({
+    ...LIVE_SESSION,
+    mode: 'scheduled',
+    state: 'open',
+    opensAt: at(12, 9),
+    closesAt: at(12, 18),
+    ...changes,
+  });
+  const setNow = () => vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+  const watches = (emit: ReturnType<typeof vi.fn>) =>
+    emit.mock.calls.filter(([event]) => event === 'live:watch').length;
+
+  it('shows until when it is open, with End exam now and no Pause or Start', async () => {
+    setNow();
+    const { container } = await renderLive(() => snapshot(undefined, scheduled()));
+    expect(screen.getByText('15 questions · 15 min · Open until 18:00')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'End exam now' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start exam' })).toBeNull();
+    // Students can still join, and there is no shared time left.
+    expect(screen.getByText('482 913')).toBeTruthy();
+    expect(screen.queryByTestId('live-time-left')).toBeNull();
+    vi.useRealTimers();
+    await expectAccessible(container);
+  });
+
+  it('names the day when it closes on another one', async () => {
+    setNow();
+    await renderLive(() => snapshot([], scheduled({ closesAt: at(14, 18) })));
+    expect(screen.getByText('15 questions · 15 min · Open until Mon 14 Dec, 18:00')).toBeTruthy();
+  });
+
+  it('says when an upcoming one opens, with nothing to end yet', async () => {
+    setNow();
+    await renderLive(() =>
+      snapshot([], scheduled({ state: 'scheduled', opensAt: at(13, 9), closesAt: at(13, 11) })),
+    );
+    expect(screen.getByText('15 questions · 15 min · Opens Sun 13 Dec, 09:00')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'End exam now' })).toBeNull();
+  });
+
+  it('ends early on confirm', async () => {
+    setNow();
+    const { emitWithAck } = await renderLive(
+      () => snapshot(undefined, scheduled()),
+      () => ({ ok: true, data: { submitted: 2 } }),
+    );
+    vi.useRealTimers();
+    const ue = userEvent.setup();
+    await ue.click(screen.getByRole('button', { name: 'End exam now' }));
+    const dialog = await screen.findByRole('dialog', { name: 'End the exam now?' });
+    expect(commandsSent(emitWithAck)).toEqual([]);
+    await ue.click(within(dialog).getByRole('button', { name: 'End exam now' }));
+
+    expect(commandsSent(emitWithAck)).toEqual(['session:end']);
+    expect(await screen.findByRole('heading', { name: 'Exam ended' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'End exam now' })).toBeNull();
+  });
+
+  it('shows Exam ended when the window closes, and still takes the last submits', async () => {
+    const { send, container } = await renderLive(() =>
+      snapshot([rosterRow(1, { status: 'answering' })], scheduled()),
+    );
+    await send('session:ended', {
+      sessionId: SESSION_ID,
+      reason: 'window_closed',
+      serverNow: Date.now(),
+    });
+    expect(screen.getByRole('heading', { name: 'Exam ended' })).toBeTruthy();
+    expect(screen.getByText('15 questions · 15 min · Scheduled exam')).toBeTruthy();
+    expect(screen.queryByText('482 913')).toBeNull();
+
+    await send('roster:update', {
+      sessionId: SESSION_ID,
+      counts: counts({ joined: 1, submitted: 1 }),
+      rows: [rosterRow(1, { status: 'submitted', submittedAt: Date.now() })],
+    });
+    expect(within(screen.getByRole('table')).getByText('Submitted')).toBeTruthy();
+    await expectAccessible(container);
+  });
+
+  it('opens by itself at the opening time, watching again once', async () => {
+    vi.useFakeTimers({ now: NOW });
+    let session = scheduled({ state: 'scheduled', opensAt: NOW + MINUTE });
+    const { emitWithAck } = await renderLive(() => snapshot([], session));
+    expect(screen.queryByRole('button', { name: 'End exam now' })).toBeNull();
+    session = { ...session, state: 'open' };
+
+    await act(() => vi.advanceTimersByTimeAsync(MINUTE - 1));
+    expect(watches(emitWithAck)).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(watches(emitWithAck)).toBe(2);
+    expect(screen.getByRole('button', { name: 'End exam now' })).toBeTruthy();
+    expect(screen.getByText('15 questions · 15 min · Open until 18:00')).toBeTruthy();
+  });
+
+  it('does not keep asking when the server still says it has not opened', async () => {
+    vi.useFakeTimers({ now: NOW });
+    const session = scheduled({ state: 'scheduled', opensAt: NOW + MINUTE });
+    const { emitWithAck } = await renderLive(() => snapshot([], session));
+    await act(() => vi.advanceTimersByTimeAsync(10 * MINUTE));
+    expect(watches(emitWithAck)).toBe(2);
+  });
+
+  it('waits for an opening further away than one timeout can', async () => {
+    vi.useFakeTimers({ now: NOW });
+    const day = 24 * 60 * MINUTE;
+    const session = scheduled({
+      state: 'scheduled',
+      opensAt: NOW + 30 * day,
+      closesAt: NOW + 31 * day,
+    });
+    const { emitWithAck } = await renderLive(() => snapshot([], session));
+    await act(() => vi.advanceTimersByTimeAsync(MINUTE));
+    expect(watches(emitWithAck)).toBe(1);
+  });
+
+  it('stops the timer when the page closes', async () => {
+    vi.useFakeTimers({ now: NOW });
+    const session = scheduled({ state: 'scheduled', opensAt: NOW + MINUTE });
+    const { emitWithAck, unmount } = await renderLive(() => snapshot([], session));
+    unmount();
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(watches(emitWithAck)).toBe(1);
   });
 });
 

@@ -30,7 +30,7 @@ import { useAnswer, type WatchData } from './useAnswer';
 import { useAttempt } from './useAttempt';
 import { useFlags } from './useFlags';
 import { useSubmit } from './useSubmit';
-import { serverClock, useClockSync } from './useServerClock';
+import { runAtServerTime, serverClock, useClockSync } from './useServerClock';
 import { useStudentSession } from './useStudentSession';
 
 // Loaded when first opened: students' phones download as little as possible.
@@ -137,7 +137,7 @@ function AttemptGate({
   token: string;
 }) {
   const router = useRouter();
-  const { state, retry, start, starting, startError } = useAttempt(
+  const { state, retry, start, close, starting, startError } = useAttempt(
     info.sessionId,
     token,
     info.examTitle,
@@ -164,14 +164,14 @@ function AttemptGate({
       // Live: the teacher's Start makes the attempts.
       if (info.mode === 'live') return <ToLobby code={code} />;
       return (
-        <Stage homeLink>
-          <StartScreen
-            info={info}
-            onStart={() => void start()}
-            starting={starting}
-            error={startError}
-          />
-        </Stage>
+        <ScheduledStart
+          code={code}
+          info={info}
+          onStart={() => void start()}
+          onClosed={close}
+          starting={starting}
+          error={startError}
+        />
       );
     case 'ready':
       return <LiveExam info={info} data={state.data} code={code} token={token} />;
@@ -202,6 +202,53 @@ function useStudentSocket(sessionId: string) {
     };
   }, [sessionId]);
   return { socket, fatal };
+}
+
+/**
+ * The Start screen with its socket: the teacher's roster shows the student as waiting, and the
+ * page closes when the session ends, by the teacher or at the closing time.
+ */
+function ScheduledStart({
+  code,
+  info,
+  onClosed,
+  ...start
+}: {
+  code: string;
+  info: StudentSessionInfo;
+  onStart: () => void;
+  onClosed: () => void;
+  starting: boolean;
+  error: string | null;
+}) {
+  const { sessionId, closesAt } = info;
+  const { socket, fatal } = useStudentSocket(sessionId);
+  useClockSync(socket);
+
+  useEffect(() => {
+    if (!socket) return;
+    const onEnded: ServerToClientEvents['session:ended'] = (payload) => {
+      if (payload.sessionId === sessionId) onClosed();
+    };
+    socket.socket.on(SERVER_EVENTS.SESSION_ENDED, onEnded);
+    return () => {
+      socket.socket.off(SERVER_EVENTS.SESSION_ENDED, onEnded);
+    };
+  }, [socket, sessionId, onClosed]);
+
+  // The event may be missed (offline, a restart): the closing time is known anyway.
+  useEffect(
+    () => (closesAt ? runAtServerTime(Date.parse(closesAt), onClosed) : undefined),
+    [closesAt, onClosed],
+  );
+
+  if (fatal === 'PARTICIPANT_REPLACED') return <Replaced />;
+  if (fatal === 'UNAUTHENTICATED') return <Rejoin code={code} />;
+  return (
+    <Stage homeLink>
+      <StartScreen info={info} {...start} />
+    </Stage>
+  );
 }
 
 /** N/P/F, except while typing in a text box (docs/ARCHITECTURE.md, Web client). */
@@ -310,11 +357,13 @@ function LiveExam({
       setDeadlineAt(payload.endsAt);
       setPausedAt(null);
     };
-    // Every attempt is already finalized: the done screen loads the score.
+    // Ended by the teacher or the live timer, every attempt is already finalized: the done
+    // screen loads the score. When a scheduled window closes they are not yet: this page's own
+    // timer sends the last answers and submits, or attempt:submitted follows.
     const onEnded: ServerToClientEvents['session:ended'] = (payload) => {
       if (!mine(payload.sessionId)) return;
       serverClock.sample(payload.serverNow);
-      showResult();
+      if (payload.reason !== 'window_closed') showResult();
     };
     socket.socket.on(SERVER_EVENTS.SESSION_PAUSED, onPausedEvent);
     socket.socket.on(SERVER_EVENTS.SESSION_RESUMED, onResumed);

@@ -29,6 +29,13 @@ export interface SocketHandler<E extends ClientEventName = ClientEventName> {
 export interface HandlerDeps {
   limiter: Pick<SocketRateLimiter, 'hit'>;
   logger: Pick<Logger, 'error'>;
+  /**
+   * False once the server is shutting down: the event is dropped without an ack, so the client
+   * keeps it and sends it to the next instance.
+   */
+  accepts?(): boolean;
+  /** Told of every running handler, its ack included, so a shutdown can wait for them. */
+  track?(running: Promise<void>): void;
 }
 
 /**
@@ -55,17 +62,19 @@ export function bindHandler<E extends ClientEventName>(
   deps: HandlerDeps,
 ): void {
   const listener = (...args: unknown[]) => {
+    if (deps.accepts?.() === false) return;
     const last = args.at(-1);
     const ack = typeof last === 'function' ? (last as AckFn) : undefined;
     // socket.emit(event, ack) sends no payload: the callback comes first.
     const payload = ack && args.length === 1 ? undefined : args[0];
-    void handle(socket, handler, payload, deps).then((response) => {
+    const running = handle(socket, handler, payload, deps).then((response) => {
       try {
         ack?.(response);
       } catch {
         // The client went away; nothing to tell it.
       }
     });
+    deps.track?.(running);
   };
   // The typed Socket wants one exact listener per event; the pipeline checks the payload itself.
   (socket.on as (event: string, listener: (...args: unknown[]) => void) => void)(

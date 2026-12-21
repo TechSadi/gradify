@@ -186,7 +186,7 @@ gradify/
 │           └── golden/               # expected drafts per fixture
 └── e2e/                              # @gradify/e2e — Playwright tests (own workspace package)
     ├── playwright.config.ts          # desktop Chromium + mobile WebKit (390 px)
-    ├── tests/                        # smoke, auth, builder, publish, join, live, exam, done, student-flow, a11y … (*.spec.ts) + shared helpers
+    ├── tests/                        # smoke, auth, builder, publish, join, live, exam, done, scheduled, student-flow, a11y … (*.spec.ts) + shared helpers
     └── load/                         # k6 scripts: live-150.js, autosave-burst.js
 ```
 

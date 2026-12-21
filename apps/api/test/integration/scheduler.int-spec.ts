@@ -2,6 +2,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { ERROR_MESSAGES, GRACE_SEC, studentAttemptSchema } from '@gradify/shared';
 import type { Prisma } from '../../src/generated/prisma/client';
 import { TokensService } from '../../src/modules/auth/tokens';
+import { SessionCommandsService } from '../../src/modules/live/sessionCommands.service';
+import { PrismaService } from '../../src/prisma/prisma.service';
 import { DeadlineScheduler, SCHEDULER_OPTIONS } from '../../src/realtime/deadlineScheduler';
 import { createTestApp, type TestApp } from '../support/app';
 import { createTestDatabase, type TestDatabase } from '../support/database';
@@ -11,7 +13,14 @@ import {
   createParticipant,
   DEFAULT_SESSION_SETTINGS,
 } from '../support/factories';
-import { closeSockets, connectSocket, emitAck, listenTestApp } from '../support/socket';
+import {
+  closeSockets,
+  connectSocket,
+  emitAck,
+  listenTestApp,
+  record,
+  waitFor,
+} from '../support/socket';
 
 const HOUR_MS = 3_600_000;
 const NO_GRACE = { ...DEFAULT_SESSION_SETTINGS, graceSec: 0 };
@@ -79,7 +88,9 @@ describe('deadline scheduler: timers and lazy enforcement', () => {
     db = await createTestDatabase();
     // The sweeper never runs during these tests, so only timers and requests submit.
     t = await createTestApp(db, {
-      overrides: [{ provide: SCHEDULER_OPTIONS, useValue: { sweepIntervalMs: HOUR_MS } }],
+      overrides: [
+        { provide: SCHEDULER_OPTIONS, useValue: { sweepIntervalMs: HOUR_MS, retryMs: 200 } },
+      ],
     });
     url = await listenTestApp(t);
     scheduler = t.app.get(DeadlineScheduler);
@@ -93,9 +104,9 @@ describe('deadline scheduler: timers and lazy enforcement', () => {
   });
 
   it('submits a closed tab when its time is up, with no call from the browser', async () => {
-    // The window closes in 1.5 s, so the deadline Start gives is then too.
+    // The window closes in 3 s, so the deadline Start gives is then too.
     const s = await joined(t, db, {
-      closesAt: new Date(Date.now() + 1_500),
+      closesAt: new Date(Date.now() + 3_000),
       settings: NO_GRACE,
     });
     const socket = await connectSocket(url, s.token);
@@ -239,6 +250,83 @@ describe('deadline scheduler: timers and lazy enforcement', () => {
     const ended = await eventually(() =>
       db.prisma.examSession.findFirst({ where: { id: session.id, state: 'ended' } }),
     );
+    expect(ended).toMatchObject({ endedReason: 'window_closed', endedAt: closesAt });
+  });
+
+  it('tells the student, the watching teacher and the owner’s pages when a window closes', async () => {
+    const closesAt = new Date(Date.now() + 3_000);
+    const s = await joined(t, db, { closesAt });
+    const { id: sessionId } = s.session;
+    const token = t.app.get(TokensService).signAccess(s.teacher);
+    const student = await connectSocket(url, s.token);
+    const watching = await connectSocket(url, token);
+    const elsewhere = await connectSocket(url, token);
+    await emitAck(watching, 'live:watch', { sessionId });
+    const heard = [record(student, 'session:ended'), record(watching, 'session:ended')];
+    const changed = record(elsewhere, 'sessions:changed');
+
+    const told = [waitFor(student, 'session:ended'), waitFor(watching, 'session:ended')];
+    scheduler.armWindowClose(sessionId, closesAt.getTime());
+    await Promise.all(told);
+    // Closing again finds nothing to end and says nothing.
+    expect(await t.app.get(SessionCommandsService).closeWindow(sessionId)).toBe(false);
+    await sleep(200);
+
+    for (const events of heard) {
+      expect(events).toEqual([
+        { sessionId, reason: 'window_closed', serverNow: expect.any(Number) },
+      ]);
+      expect(events[0]?.serverNow).toBeGreaterThanOrEqual(closesAt.getTime());
+    }
+    expect(changed).toEqual([{ sessionId }]);
+    expect(
+      await db.prisma.auditLog.findMany({
+        where: { targetId: sessionId, action: 'session.ended' },
+        select: { actorType: true, actorId: true, metadata: true },
+      }),
+    ).toEqual([{ actorType: 'system', actorId: null, metadata: { reason: 'window_closed' } }]);
+  });
+
+  it('still takes a last answer inside the grace after the window closed, and counts it', async () => {
+    const closesAt = new Date(Date.now() + 3_000);
+    const s = await joined(t, db, {
+      closesAt,
+      settings: { ...DEFAULT_SESSION_SETTINGS, graceSec: 2 },
+    });
+    const attemptId = await startAttempt(t, s.token);
+    const socket = await connectSocket(url, s.token);
+    const ended = waitFor(socket, 'session:ended');
+    const submitted = waitFor(socket, 'attempt:submitted', undefined, 10_000);
+    scheduler.armWindowClose(s.session.id, closesAt.getTime());
+
+    await ended;
+    const ack = await emitAck(socket, 'answer:save', {
+      attemptId,
+      questionId: s.snapshot.questions[0]?.id,
+      response: { optionId: 'o2' },
+      clientSeq: 1,
+      timeSpentMs: 0,
+    });
+
+    expect(ack.ok).toBe(true);
+    expect(await submitted).toMatchObject({ attemptId, reason: 'time_up', score: 2 });
+  });
+
+  it('closes the window on a later try when the first one fails', async () => {
+    const closesAt = new Date(Date.now() + 300);
+    const { session } = await joined(t, db, { closesAt });
+    const transaction = jest
+      .spyOn(t.app.get(PrismaService), 'transaction')
+      .mockRejectedValueOnce(new Error('the database is asleep'));
+
+    scheduler.armWindowClose(session.id, closesAt.getTime());
+    const ended = await eventually(() =>
+      db.prisma.examSession.findFirst({ where: { id: session.id, state: 'ended' } }),
+    );
+    const tries = transaction.mock.calls.length;
+    transaction.mockRestore();
+
+    expect(tries).toBe(2);
     expect(ended).toMatchObject({ endedReason: 'window_closed', endedAt: closesAt });
   });
 });

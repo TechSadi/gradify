@@ -584,6 +584,34 @@ describe('live session commands (start, pause, resume, end)', () => {
     });
   });
 
+  describe('ending a scheduled exam early', () => {
+    it('submits everyone, tells both rooms, and the window close then changes nothing', async () => {
+      const closesAt = new Date(Date.now() + 3_000);
+      const exam = await createExamSession(db.prisma, { closesAt });
+      const { id: sessionId } = exam.session;
+      t.app.get(DeadlineScheduler).armWindowClose(sessionId, closesAt.getTime());
+      const owner = await connectSocket(url, tokens.signAccess(exam.teacher));
+      okData(await emitAck(owner, 'live:watch', { sessionId }));
+      const ana = await onlineStudent(sessionId);
+      await t.http().post('/api/student/attempt/start').set(auth(ana.token)).expect(201);
+      const ended = [record(owner, 'session:ended'), record(ana.socket, 'session:ended')];
+      const submitted = waitFor(ana.socket, 'attempt:submitted');
+
+      expect(okData(await command(owner, 'session:end', sessionId))).toEqual({ submitted: 1 });
+      expect(await submitted).toMatchObject({ reason: 'teacher_ended' });
+      const early = await sessionOf(sessionId);
+      expect(early).toMatchObject({ state: 'ended', endedReason: 'teacher' });
+      expect(early.endedAt?.getTime()).toBeLessThan(closesAt.getTime());
+
+      await sleep(closesAt.getTime() - Date.now() + MARGIN_MS);
+
+      expect(await sessionOf(sessionId)).toEqual(early);
+      for (const events of ended) {
+        expect(events).toEqual([expect.objectContaining({ sessionId, reason: 'teacher' })]);
+      }
+    });
+  });
+
   describe('the endsAt timer', () => {
     it('is armed by start at endsAt plus the grace, and moved by resume', async () => {
       const arm = jest.spyOn(t.app.get(DeadlineScheduler), 'armSessionEnd');

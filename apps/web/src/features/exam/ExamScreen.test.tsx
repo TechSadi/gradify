@@ -148,6 +148,7 @@ function fakeSocket(session: StudentAttempt['session'] = { state: 'open', paused
   };
   mocks.createSocket.mockReturnValue(app);
   return {
+    app,
     sent,
     saves: () => sent.filter(({ event }) => event === 'answer:save'),
     /** A server event arriving on the socket. */
@@ -223,6 +224,122 @@ describe('ExamScreen', () => {
     render(<ExamScreen code={CODE} />);
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Start exam' }));
     expect(await screen.findByRole('heading', { name: 'This exam is closed' })).toBeDefined();
+  });
+
+  describe('while the student is on the Start screen', () => {
+    const OPEN_INFO = (closesInMs = 3_600_000): StudentSessionInfo => ({
+      ...INFO,
+      closesAt: new Date(Date.now() + closesInMs).toISOString(),
+    });
+    const ended = (reason: 'teacher' | 'window_closed') => ({
+      sessionId: INFO.sessionId,
+      reason,
+      serverNow: Date.now(),
+    });
+    const closedCard = () => screen.findByRole('heading', { name: 'This exam is closed' });
+
+    async function openStart(info: StudentSessionInfo, start: () => Response | Promise<Response>) {
+      joined(info);
+      const socket = fakeSocket();
+      stubApi({ [GET]: () => errorResponse(404, 'NOT_FOUND'), [START]: start });
+      const view = render(<ExamScreen code={CODE} />);
+      await screen.findByRole('button', { name: 'Start exam' });
+      return { ...socket, ...view };
+    }
+    const started = () => jsonResponse(201, attemptPayload());
+
+    it('is connected, so the teacher sees them waiting, and hands over to the exam', async () => {
+      const { app } = await openStart(OPEN_INFO(), started);
+      expect(mocks.createSocket).toHaveBeenCalledTimes(1);
+      expect(app.close).not.toHaveBeenCalled();
+      await userEvent.setup().click(button('Start exam'));
+      await screen.findByRole('heading', { level: 1, name: 'Which structure is LIFO?' });
+      expect(mocks.createSocket).toHaveBeenCalledTimes(2);
+      expect(app.close).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['window_closed', 'teacher'] as const)(
+      'shows the closed card when the session ends (%s)',
+      async (reason) => {
+        const { serverSends, app, container } = await openStart(OPEN_INFO(), started);
+        await serverSends('session:ended', ended(reason));
+        await closedCard();
+        expect(screen.queryByRole('button', { name: 'Start exam' })).toBeNull();
+        expect(app.close).toHaveBeenCalled();
+        await expectAccessible(container);
+      },
+    );
+
+    it('ignores the end of another session', async () => {
+      const { serverSends } = await openStart(OPEN_INFO(), started);
+      await serverSends('session:ended', {
+        ...ended('teacher'),
+        sessionId: '0193b3c4-5d6e-7f80-8a9b-0000000000ff',
+      });
+      expect(button('Start exam')).toBeDefined();
+    });
+
+    it('shows the closed card at the closing time, without an event', async () => {
+      await openStart(OPEN_INFO(400), started);
+      await closedCard();
+    });
+
+    it('lets a start that is under way win over the closing', async () => {
+      let answer: (response: Response) => void = () => {};
+      const { serverSends } = await openStart(
+        OPEN_INFO(),
+        () => new Promise<Response>((resolve) => (answer = resolve)),
+      );
+      await userEvent.setup().click(button('Start exam'));
+      await serverSends('session:ended', ended('window_closed'));
+      expect(screen.queryByRole('heading', { name: 'This exam is closed' })).toBeNull();
+      await act(async () => answer(started()));
+      await screen.findByRole('heading', { level: 1, name: 'Which structure is LIFO?' });
+    });
+
+    it('shows the closed card when that start fails', async () => {
+      let answer: (response: Response) => void = () => {};
+      const { serverSends } = await openStart(
+        OPEN_INFO(),
+        () => new Promise<Response>((resolve) => (answer = resolve)),
+      );
+      await userEvent.setup().click(button('Start exam'));
+      await serverSends('session:ended', ended('window_closed'));
+      await act(async () => answer(errorResponse(500, 'INTERNAL_ERROR')));
+      await closedCard();
+    });
+
+    it('closes the tab when the student moved to another device', async () => {
+      await openStart(OPEN_INFO(), started);
+      const [, options] = mocks.createSocket.mock.calls[0] as [
+        unknown,
+        { onFatal: (code: string) => void },
+      ];
+      act(() => options.onFatal('PARTICIPANT_REPLACED'));
+      expect(screen.getByRole('heading', { name: 'This tab is closed' })).toBeDefined();
+    });
+  });
+
+  it('stays in the exam when the window closes: its own timer sends the last answers', async () => {
+    const { serverSends } = await openExam();
+    await serverSends('session:ended', {
+      sessionId: INFO.sessionId,
+      reason: 'window_closed',
+      serverNow: Date.now(),
+    });
+    expect(mocks.replace).not.toHaveBeenCalled();
+    await serverSends('attempt:submitted', { ...RESULT, reason: 'time_up' });
+    expect(mocks.replace).toHaveBeenCalledWith(`/exam/${CODE}/done`);
+  });
+
+  it('goes to the done screen when the teacher ends a scheduled exam early', async () => {
+    const { serverSends } = await openExam();
+    await serverSends('session:ended', {
+      sessionId: INFO.sessionId,
+      reason: 'teacher',
+      serverNow: Date.now(),
+    });
+    expect(mocks.replace).toHaveBeenCalledWith(`/exam/${CODE}/done`);
   });
 
   it('renews an expired token once and loads the attempt', async () => {

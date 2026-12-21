@@ -57,6 +57,8 @@ Codes every event can return: `VALIDATION_ERROR` (message names the first proble
 
 Clients wait up to 8 s for an ack (`emitWithAck` timeout, `SOCKET_ACK_TIMEOUT_MS`). A refusal resolves like any ack (`{ ok: false, error }`); no ack in time rejects with `AckTimeoutError` (a `NetworkError`, in `apps/web/src/lib/socket.ts`). On timeout, `answer:save` and `integrity:event` go back into the offline queue; commands show "That didn't go through. Try again."
 
+While the server shuts down (after `server:restarting`) a new event is dropped without an ack, never refused, so the client treats it like a timeout or a lost connection and sends it again to the next instance (step 3.5).
+
 ## Events: live classroom (teacher)
 
 | Event | Direction | Payload | Who may send it | Response |
@@ -90,9 +92,9 @@ Clients wait up to 8 s for an ack (`emitWithAck` timeout, `SOCKET_ACK_TIMEOUT_MS
 | `session:started` | server → both rooms | `{ sessionId, endsAt, serverNow }` | Server only | Students in the lobby load `GET /api/student/attempt` and go to `/exam/[code]` (the lobby also checks on opening and on every reconnect, so a student who missed the event still moves). Teacher: Running state |
 | `session:paused` | server → both rooms | `{ sessionId, pausedAt, serverNow }` | Server only | Students: freeze timer, block input, show "Paused by your teacher". Saves are refused with `SESSION_PAUSED` until resume |
 | `session:resumed` | server → both rooms | `{ sessionId, endsAt, serverNow }` | Server only | Students: new deadline = `endsAt` (live). Unfreeze, then resend the answers kept while paused |
-| `session:ended` | server → both rooms | `{ sessionId, reason: 'teacher'\|'time'\|'window_closed', serverNow }` | Server only. Sent by `session:end` (`teacher`) and the live end timer (`time`); the scheduled window close doesn't send `session:ended` yet (it does send `sessions:changed` to the teacher, below) | Students: their attempt is already finalized; go to `/exam/[code]/done`, which loads the score. Teacher: banner "Exam ended" with a link to results |
+| `session:ended` | server → both rooms | `{ sessionId, reason: 'teacher'\|'time'\|'window_closed', serverNow }` | Server only. Sent by `session:end` (`teacher`), the live end timer (`time`) and the scheduled window close (`window_closed`, at `closesAt`) | Students in the exam: with `teacher` or `time` their attempt is already finalized; go to `/exam/[code]/done`, which loads the score. With `window_closed` it isn't yet (saves count until the grace ends), so they stay: their own timer submits, or `attempt:submitted` moves them on. Students on the Start screen: "This exam is closed", whatever the reason. Teacher: banner "Exam ended" with a link to results |
 | `lobby:count` | server → `session:<id>:students` | `{ sessionId, waiting }` | Server only. Live sessions in state `lobby` only (never scheduled). Sent after a roster change, at most once every 2 s (`LOBBY_COUNT_INTERVAL_MS`); a change inside the 2 s gets one trailing emit with the latest value. `waiting` is `SessionCounts.waiting` (connected students who haven't started) | Waiting room shows "38 students waiting" once the first count arrives |
-| `server:restarting` | server → all sockets | `{}` | Server only, on graceful shutdown (`RealtimeGateway.beforeApplicationShutdown`, before Socket.IO closes) | Clients show "Reconnecting…" quietly (not the red offline state) for up to 90 s before escalating, because Render may take ~1 min to come back |
+| `server:restarting` | server → all sockets | `{}` | Server only, on graceful shutdown (`RealtimeGateway.beforeApplicationShutdown`, before Socket.IO closes). From then on new events are dropped without an ack, and handlers already running finish and ack (at most 3 s) | Not handled in the browser yet (left for the reconnect banner step): for now a restart looks like any drop, and Socket.IO reconnects by itself. Then: clients show "Reconnecting…" quietly (not the red offline state) for up to 90 s before escalating, because Render may take ~1 min to come back |
 
 ## Events: taking the exam (student)
 
@@ -111,7 +113,7 @@ Clients wait up to 8 s for an ack (`emitWithAck` timeout, `SOCKET_ACK_TIMEOUT_MS
 
 | Event | Direction | Payload | Who may send it | Response |
 | --- | --- | --- | --- | --- |
-| `sessions:changed` | server → `teacher:<userId>` (the session's owner) | `{ sessionId }` | Server only, after the commit. Sent by publish (`PublishService`), Run again (`SessionsService.duplicate`), `session:start`, `session:pause`, `session:resume`, `session:end` and the live end timer (all through `SessionCommandsService.broadcast`), and the scheduled window close (`DeadlineScheduler.closeWindow`, after its UPDATE). Carries no session data: the client reads it from `GET /api/sessions` | The Sessions page and the dashboard refetch the sessions list (and the dashboard's stat cards), so a session moves between Live now, Upcoming and Past and the LIVE NOW banners follow without a reload. A scheduled window that opens is marked by no write, so the client also sets one timeout at the next `opensAt`, `closesAt` or `endsAt` still ahead (`nextBoundary`); there is no polling. Decided in step 3.4 |
+| `sessions:changed` | server → `teacher:<userId>` (the session's owner) | `{ sessionId }` | Server only, after the commit. Sent by publish (`PublishService`), Run again (`SessionsService.duplicate`), `session:start`, `session:pause`, `session:resume`, `session:end`, the live end timer and the scheduled window close (`SessionCommandsService.closeWindow`), these six through `SessionCommandsService.broadcast`. Carries no session data: the client reads it from `GET /api/sessions` | The Sessions page and the dashboard refetch the sessions list (and the dashboard's stat cards), so a session moves between Live now, Upcoming and Past and the LIVE NOW banners follow without a reload. A scheduled window that opens is marked by no write, so the client also sets one timeout at the next `opensAt`, `closesAt` or `endsAt` still ahead (`nextBoundary`); there is no polling. Decided in step 3.4 |
 
 ## Events: teacher import progress
 
@@ -146,5 +148,6 @@ REST rate limits (join, auth, exports) are in `docs/SECURITY.md` › Rate limits
 | Socket reconnects | `attempt:watch` → if `submitted`, go to result; else replay the queue in `clientSeq` order (10/s), then resume normal saves |
 | Deadline passes while offline | At zero the UI locks and shows "Submitting your answers…"; the server auto-submits with what it has; on reconnect `attempt:watch` returns `submitted` and the score shows. Answers queued after the deadline are dropped, and the result screen says "Some answers were not saved because the connection was lost after time ran out." if any were dropped |
 | Teacher's live view reconnects | Re-sends `live:watch` and replaces its state with the snapshot |
+| A scheduled session's window opens or closes while the live view is open | Re-sends `live:watch` 500 ms after the boundary, once (step 3.5) |
 | Sessions page or dashboard reconnects | Refetches the sessions list (and the dashboard's numbers), since a `sessions:changed` may have been missed while offline (step 3.4) |
-| Render restart (`server:restarting`) | As a drop, with the quiet banner; boot recovery on the server auto-submits anything that expired while it was down |
+| Render restart (`server:restarting`) | As a drop, with the quiet banner (left for the reconnect banner step); boot recovery on the server auto-submits anything that expired while it was down |

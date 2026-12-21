@@ -17,7 +17,7 @@ const isSameDay = (a: string, b: string) =>
   new Date(a).toDateString() === new Date(b).toDateString();
 
 /** "18:00" today, else "Fri 11 Dec, 18:00". */
-const shortDateTime = (iso: string, now: Date) =>
+export const shortDateTime = (iso: string, now: Date) =>
   isSameDay(iso, now.toISOString()) ? timeOf(iso) : formatDateTime(iso, now);
 
 /**

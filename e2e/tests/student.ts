@@ -20,6 +20,16 @@ export function localDateTime(date: Date): string {
   )}:${two(date.getMinutes())}`;
 }
 
+export interface ExamWindow {
+  opens: Date;
+  closes: Date;
+}
+
+const openNow = (): ExamWindow => ({
+  opens: new Date(Date.now() - 60 * 60_000),
+  closes: new Date(Date.now() + 3 * 60 * 60_000),
+});
+
 /** A teacher publishes a scheduled exam, open from an hour ago to three hours from now. */
 export async function publishScheduledExam(browser: Browser, minutes: number): Promise<string> {
   const context = await browser.newContext({ baseURL: WEB_URL });
@@ -32,10 +42,15 @@ export async function publishScheduledExam(browser: Browser, minutes: number): P
 
 /**
  * On a signed-in teacher's page: builds the 3-question exam (multiple choice, true/false, fill
- * in the blank), publishes it Scheduled from an hour ago to three hours from now, and answers
- * its join code.
+ * in the blank), publishes it Scheduled, by default from an hour ago to three hours from now, and
+ * answers its join code. `windowOf` runs once the exam is built, so a window a minute away isn't
+ * spent on building. The form takes whole minutes.
  */
-export async function buildAndPublishScheduledExam(page: Page, minutes: number): Promise<string> {
+export async function buildAndPublishScheduledExam(
+  page: Page,
+  minutes: number,
+  windowOf: () => ExamWindow = openNow,
+): Promise<string> {
   await buildExam(page, EXAM, MCQ, 'Queue', { minutes, instructions: INSTRUCTIONS });
 
   await button(page, 'Add question').click();
@@ -52,9 +67,9 @@ export async function buildAndPublishScheduledExam(page: Page, minutes: number):
 
   await page.getByRole('link', { name: 'Publish', exact: true }).click();
   await choose(page, 'Scheduled (homework or exam window)');
-  const now = Date.now();
-  await page.getByLabel('Opens').fill(localDateTime(new Date(now - 60 * 60_000)));
-  await page.getByLabel('Closes').fill(localDateTime(new Date(now + 3 * 60 * 60_000)));
+  const { opens, closes } = windowOf();
+  await page.getByLabel('Opens').fill(localDateTime(opens));
+  await page.getByLabel('Closes').fill(localDateTime(closes));
   await button(page, 'Publish exam').click();
   await expect(publishedCard(page)).toBeFocused();
   return readCode(page);
