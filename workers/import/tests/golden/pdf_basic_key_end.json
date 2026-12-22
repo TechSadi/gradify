@@ -1,0 +1,287 @@
+{
+  "fixture": "pdf_basic_key_end.pdf",
+  "kind": "pdf",
+  "pageCount": 2,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which organelle produces most of the cell's ATP?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Nucleus"
+        },
+        {
+          "id": "o2",
+          "text": "Mitochondrion"
+        },
+        {
+          "id": "o3",
+          "text": "Ribosome"
+        },
+        {
+          "id": "o4",
+          "text": "Golgi apparatus"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What is the basic unit of life?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Atom"
+        },
+        {
+          "id": "o2",
+          "text": "Molecule"
+        },
+        {
+          "id": "o3",
+          "text": "Cell"
+        },
+        {
+          "id": "o4",
+          "text": "Organ"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which molecule carries genetic information?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "DNA"
+        },
+        {
+          "id": "o2",
+          "text": "Glucose"
+        },
+        {
+          "id": "o3",
+          "text": "Lipid"
+        },
+        {
+          "id": "o4",
+          "text": "Water"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": []
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Where does photosynthesis take place?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Mitochondria"
+        },
+        {
+          "id": "o2",
+          "text": "Chloroplasts"
+        },
+        {
+          "id": "o3",
+          "text": "Vacuoles"
+        },
+        {
+          "id": "o4",
+          "text": "Lysosomes"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 5,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which process makes two identical daughter cells?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Meiosis"
+        },
+        {
+          "id": "o2",
+          "text": "Fertilization"
+        },
+        {
+          "id": "o3",
+          "text": "Mitosis"
+        },
+        {
+          "id": "o4",
+          "text": "Osmosis"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 6,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What do red blood cells carry?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Oxygen"
+        },
+        {
+          "id": "o2",
+          "text": "Hormones"
+        },
+        {
+          "id": "o3",
+          "text": "Antibodies"
+        },
+        {
+          "id": "o4",
+          "text": "Enzymes"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": []
+    },
+    {
+      "position": 7,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "Which gas do plants take in for photosynthesis?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Oxygen"
+        },
+        {
+          "id": "o2",
+          "text": "Nitrogen"
+        },
+        {
+          "id": "o3",
+          "text": "Hydrogen"
+        },
+        {
+          "id": "o4",
+          "text": "Carbon dioxide"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o4"
+      },
+      "flags": []
+    },
+    {
+      "position": 8,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "What is the main function of the cell membrane?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Store DNA"
+        },
+        {
+          "id": "o2",
+          "text": "Control what enters and leaves the cell"
+        },
+        {
+          "id": "o3",
+          "text": "Make proteins"
+        },
+        {
+          "id": "o4",
+          "text": "Produce energy"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 9,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "Which blood vessels carry blood away from the heart?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Veins"
+        },
+        {
+          "id": "o2",
+          "text": "Capillaries"
+        },
+        {
+          "id": "o3",
+          "text": "Arteries"
+        },
+        {
+          "id": "o4",
+          "text": "Lymph vessels"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 10,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "Which part of the plant absorbs water from the soil?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Roots"
+        },
+        {
+          "id": "o2",
+          "text": "Leaves"
+        },
+        {
+          "id": "o3",
+          "text": "Flowers"
+        },
+        {
+          "id": "o4",
+          "text": "Stem"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": []
+    }
+  ]
+}

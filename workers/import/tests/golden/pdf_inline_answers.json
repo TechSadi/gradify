@@ -1,0 +1,120 @@
+{
+  "fixture": "pdf_inline_answers.pdf",
+  "kind": "pdf",
+  "pageCount": 1,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which language is mainly spoken in Brazil?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Spanish"
+        },
+        {
+          "id": "o2",
+          "text": "Portuguese"
+        },
+        {
+          "id": "o3",
+          "text": "French"
+        },
+        {
+          "id": "o4",
+          "text": "English"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Mount Kilimanjaro is in Tanzania.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": []
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "The author of Things Fall Apart is ________.",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["Chinua Achebe"]
+      },
+      "flags": []
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which planet is closest to the Sun?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Venus"
+        },
+        {
+          "id": "o2",
+          "text": "Mercury"
+        },
+        {
+          "id": "o3",
+          "text": "Earth"
+        },
+        {
+          "id": "o4",
+          "text": "Mars"
+        }
+      ],
+      "proposedCorrect": null,
+      "flags": ["no_answer"]
+    },
+    {
+      "position": 5,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What is the largest organ of the human body?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Heart"
+        },
+        {
+          "id": "o2",
+          "text": "Liver"
+        },
+        {
+          "id": "o3",
+          "text": "Skin"
+        },
+        {
+          "id": "o4",
+          "text": "Lungs"
+        }
+      ],
+      "proposedCorrect": null,
+      "flags": ["no_answer"]
+    },
+    {
+      "position": 6,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "12 divided by 4 equals ____.",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["3"]
+      },
+      "flags": []
+    }
+  ]
+}

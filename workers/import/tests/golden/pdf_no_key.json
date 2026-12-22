@@ -1,0 +1,164 @@
+{
+  "fixture": "pdf_no_key.pdf",
+  "kind": "pdf",
+  "pageCount": 1,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which planet is known as the Red Planet?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Venus"
+        },
+        {
+          "id": "o2",
+          "text": "Mars"
+        },
+        {
+          "id": "o3",
+          "text": "Jupiter"
+        },
+        {
+          "id": "o4",
+          "text": "Saturn"
+        }
+      ],
+      "proposedCorrect": null,
+      "flags": ["no_answer"]
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "How many continents are there?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Five"
+        },
+        {
+          "id": "o2",
+          "text": "Six"
+        },
+        {
+          "id": "o3",
+          "text": "Seven"
+        },
+        {
+          "id": "o4",
+          "text": "Eight"
+        }
+      ],
+      "proposedCorrect": null,
+      "flags": ["no_answer"]
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "The Moon produces its own light.",
+      "options": [true, false],
+      "proposedCorrect": null,
+      "flags": ["no_answer"]
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which instrument measures temperature?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Barometer"
+        },
+        {
+          "id": "o2",
+          "text": "Thermometer"
+        },
+        {
+          "id": "o3",
+          "text": "Ruler"
+        },
+        {
+          "id": "o4",
+          "text": "Scale"
+        }
+      ],
+      "proposedCorrect": null,
+      "flags": ["no_answer"]
+    },
+    {
+      "position": 5,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "The chemical formula for water is ________.",
+      "options": [],
+      "proposedCorrect": null,
+      "flags": ["no_answer"]
+    },
+    {
+      "position": 6,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which animal is a mammal?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Shark"
+        },
+        {
+          "id": "o2",
+          "text": "Frog"
+        },
+        {
+          "id": "o3",
+          "text": "Dolphin"
+        },
+        {
+          "id": "o4",
+          "text": "Eagle"
+        }
+      ],
+      "proposedCorrect": null,
+      "flags": ["no_answer"]
+    },
+    {
+      "position": 7,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Lightning is a form of electricity.",
+      "options": [true, false],
+      "proposedCorrect": null,
+      "flags": ["no_answer"]
+    },
+    {
+      "position": 8,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which layer of the Earth is the hottest?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Crust"
+        },
+        {
+          "id": "o2",
+          "text": "Mantle"
+        },
+        {
+          "id": "o3",
+          "text": "Outer core"
+        },
+        {
+          "id": "o4",
+          "text": "Inner core"
+        }
+      ],
+      "proposedCorrect": null,
+      "flags": ["no_answer"]
+    }
+  ]
+}

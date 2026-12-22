@@ -3,9 +3,22 @@ import {
   IMPORT_CONTENT_TYPES,
   IMPORT_EXTENSIONS,
   IMPORT_MAX_BYTES,
+  MAX_ACCEPTED_ANSWERS,
+  MAX_MCQ_OPTIONS,
+  MAX_OPTION_LENGTH,
+  MAX_STEM_LENGTH,
+  MIN_MCQ_OPTIONS,
   type ImportContentType,
 } from '../constants';
 import type { ImportStage } from '../types/realtime';
+import {
+  acceptedAnswerSchema,
+  blankOptionsSchema,
+  choiceAnswerSchema,
+  trueFalseAnswerSchema,
+  trueFalseOptionsSchema,
+} from './question';
+import { hasNoNul, limitedText, NUL_MESSAGE } from './text';
 
 // Uploads for the PDF/Word import (docs/ARCHITECTURE.md, Import and OCR pipeline).
 
@@ -107,3 +120,122 @@ export const importJobViewSchema = z.strictObject({
   createdAt: z.iso.datetime(),
 });
 export type ImportJobView = z.infer<typeof importJobViewSchema>;
+
+// The import worker's output (workers/import): one JSON object per stdout line.
+
+/** Flags a draft can carry (`import_drafts.flags`). */
+export const IMPORT_DRAFT_FLAGS = [
+  'ocr',
+  'low_confidence',
+  'no_answer',
+  'ambiguous_type',
+  'duplicate',
+  'duplicate_options',
+  'too_long',
+] as const;
+export type ImportDraftFlag = (typeof IMPORT_DRAFT_FLAGS)[number];
+
+/** Why the worker gave up on a file. It prints the error line, then exits with 1. */
+export const IMPORT_WORKER_ERROR_CODES = ['unreadable', 'empty', 'too_large'] as const;
+export type ImportWorkerErrorCode = (typeof IMPORT_WORKER_ERROR_CODES)[number];
+
+const pageSchema = z.int().min(1);
+const bboxSchema = z.tuple([z.number(), z.number(), z.number(), z.number()]).nullable();
+
+const draftCommon = {
+  position: z.int().min(1),
+  /** 1-based; always 1 for DOCX. */
+  page: pageSchema,
+  /** [x0, y0, x1, y1] in PDF points, or null (DOCX). */
+  bbox: bboxSchema,
+  rawText: z.string().refine(hasNoNul, NUL_MESSAGE),
+  stem: limitedText(MAX_STEM_LENGTH),
+  confidence: z.number().min(0).max(1),
+  flags: z
+    .array(z.enum(IMPORT_DRAFT_FLAGS))
+    .max(IMPORT_DRAFT_FLAGS.length)
+    .refine((flags) => new Set(flags).size === flags.length, 'Flags must be unique.'),
+};
+
+/** The worker numbers options o1..o6 in the order of their labels. */
+const importOptionSchema = z.strictObject({
+  id: z.string().regex(/^o[1-6]$/),
+  text: limitedText(MAX_OPTION_LENGTH),
+});
+
+const importMcqDraftSchema = z
+  .strictObject({
+    ...draftCommon,
+    proposedType: z.literal('mcq'),
+    options: z
+      .array(importOptionSchema)
+      .min(MIN_MCQ_OPTIONS)
+      .max(MAX_MCQ_OPTIONS)
+      .refine(
+        (options) => options.every(({ id }, index) => id === `o${index + 1}`),
+        'Option ids must be o1, o2, … in order.',
+      ),
+    proposedCorrect: choiceAnswerSchema.nullable(),
+  })
+  .refine(
+    ({ options, proposedCorrect }) =>
+      proposedCorrect === null || options.some(({ id }) => id === proposedCorrect.optionId),
+    { path: ['proposedCorrect'], message: 'The answer must be one of the options.' },
+  );
+
+const importTrueFalseDraftSchema = z.strictObject({
+  ...draftCommon,
+  proposedType: z.literal('true_false'),
+  options: trueFalseOptionsSchema,
+  proposedCorrect: trueFalseAnswerSchema.nullable(),
+});
+
+const importBlankDraftSchema = z.strictObject({
+  ...draftCommon,
+  proposedType: z.literal('fill_blank'),
+  options: blankOptionsSchema,
+  proposedCorrect: z
+    .strictObject({
+      accepted: z.array(acceptedAnswerSchema.min(1)).min(1).max(MAX_ACCEPTED_ANSWERS),
+    })
+    .nullable(),
+});
+
+/**
+ * One question the worker found. `proposedCorrect` comes only from an answer key in the file;
+ * without one it is null and the draft is flagged `no_answer`.
+ */
+export const importDraftSchema = z.discriminatedUnion('proposedType', [
+  importMcqDraftSchema,
+  importTrueFalseDraftSchema,
+  importBlankDraftSchema,
+]);
+export type ImportDraft = z.infer<typeof importDraftSchema>;
+
+const progressLineSchema = z.strictObject({
+  stage: z.enum(IMPORT_STAGES),
+  progress: z.int().min(0).max(100),
+  page: pageSchema.optional(),
+  pageCount: pageSchema.optional(),
+});
+
+const doneLineSchema = z.strictObject({
+  stage: z.literal('done'),
+  pageCount: pageSchema,
+  /** Pages with almost no text layer: they need OCR. */
+  scannedPages: z.array(pageSchema),
+  drafts: z.array(importDraftSchema),
+});
+
+const errorLineSchema = z.strictObject({
+  stage: z.literal('error'),
+  code: z.enum(IMPORT_WORKER_ERROR_CODES),
+});
+
+/** One line of the worker's stdout: progress, then done or error. */
+export const importWorkerLineSchema = z.discriminatedUnion('stage', [
+  progressLineSchema,
+  doneLineSchema,
+  errorLineSchema,
+]);
+export type ImportWorkerLine = z.infer<typeof importWorkerLineSchema>;

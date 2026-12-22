@@ -177,13 +177,21 @@ gradify/
 │       ├── pyproject.toml            # pymupdf, python-docx, pytesseract, pillow; pytest, ruff
 │       ├── gradify_import/
 │       │   ├── __main__.py           # CLI: --in, --max-ocr-pages, --render-page; JSON lines to stdout
+│       │   ├── model.py              # Line, Extracted, UnreadableFile (shared by extractors and parser)
 │       │   ├── extract_pdf.py
 │       │   ├── extract_docx.py
 │       │   ├── ocr.py                # one page at a time
 │       │   ├── parse.py              # numbering, options, TF, blanks, answer key
-│       │   └── flags.py              # confidence, duplicates
+│       │   ├── flags.py              # confidence, duplicates
+│       │   ├── output.py             # draft and done/error records, text limits
+│       │   └── pipeline.py           # process(path): extract, parse, flag; the done record
 │       └── tests/
-│           ├── fixtures/             # 50+ real papers (PDF, DOCX, scans)
+│           ├── fixture_specs.py      # each fixture as data: printed lines and expected drafts
+│           ├── make_fixtures.py      # run by hand: renders fixtures/ and golden/ from the specs
+│           ├── accuracy.py           # golden scoring (6 fields per draft) and contract checks
+│           ├── conftest.py           # prints the accuracy table after every pytest run
+│           ├── test_golden.py        # per-fixture and overall accuracy, no invented answers
+│           ├── fixtures/             # generated papers (PDF, DOCX); real papers and scans later
 │           └── golden/               # expected drafts per fixture
 └── e2e/                              # @gradify/e2e — Playwright tests (own workspace package)
     ├── playwright.config.ts          # desktop Chromium + mobile WebKit (390 px)

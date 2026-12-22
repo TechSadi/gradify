@@ -1,0 +1,163 @@
+{
+  "fixture": "pdf_two_column.pdf",
+  "kind": "pdf",
+  "pageCount": 1,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What is 7 x 8?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "54"
+        },
+        {
+          "id": "o2",
+          "text": "56"
+        },
+        {
+          "id": "o3",
+          "text": "58"
+        },
+        {
+          "id": "o4",
+          "text": "64"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "81 is a perfect square.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": []
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which number is prime?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "9"
+        },
+        {
+          "id": "o2",
+          "text": "15"
+        },
+        {
+          "id": "o3",
+          "text": "17"
+        },
+        {
+          "id": "o4",
+          "text": "21"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "A triangle has four sides.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": false
+      },
+      "flags": []
+    },
+    {
+      "position": 5,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What is 15% of 200?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "15"
+        },
+        {
+          "id": "o2",
+          "text": "20"
+        },
+        {
+          "id": "o3",
+          "text": "30"
+        },
+        {
+          "id": "o4",
+          "text": "45"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 6,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Every square is a rectangle.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": []
+    },
+    {
+      "position": 7,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What is 2 to the power 5?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "10"
+        },
+        {
+          "id": "o2",
+          "text": "16"
+        },
+        {
+          "id": "o3",
+          "text": "32"
+        },
+        {
+          "id": "o4",
+          "text": "64"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 8,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Zero is an odd number.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": false
+      },
+      "flags": []
+    }
+  ]
+}

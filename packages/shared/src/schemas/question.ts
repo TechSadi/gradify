@@ -48,12 +48,12 @@ const mcqOptionsSchema = z
   .array(optionSchema)
   .max(MAX_MCQ_OPTIONS)
   .refine(hasUniqueIds, 'Option ids must be unique.');
-const trueFalseOptionsSchema = z.tuple([z.literal(true), z.literal(false)]);
-const blankOptionsSchema = z.tuple([]);
+export const trueFalseOptionsSchema = z.tuple([z.literal(true), z.literal(false)]);
+export const blankOptionsSchema = z.tuple([]);
 
-const choiceAnswerSchema = z.strictObject({ optionId: optionIdSchema });
-const trueFalseAnswerSchema = z.strictObject({ value: z.boolean() });
-const acceptedAnswerSchema = limitedText(MAX_ACCEPTED_ANSWER_LENGTH);
+export const choiceAnswerSchema = z.strictObject({ optionId: optionIdSchema });
+export const trueFalseAnswerSchema = z.strictObject({ value: z.boolean() });
+export const acceptedAnswerSchema = limitedText(MAX_ACCEPTED_ANSWER_LENGTH);
 
 const pointsSchema = z.int().min(MIN_QUESTION_POINTS).max(MAX_QUESTION_POINTS);
 

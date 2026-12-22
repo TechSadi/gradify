@@ -1,0 +1,141 @@
+{
+  "fixture": "docx_numbered_lists.docx",
+  "kind": "docx",
+  "pageCount": 1,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "In which year did World War II end?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "1918"
+        },
+        {
+          "id": "o2",
+          "text": "1939"
+        },
+        {
+          "id": "o3",
+          "text": "1945"
+        },
+        {
+          "id": "o4",
+          "text": "1950"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Who was the first President of the United States?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Abraham Lincoln"
+        },
+        {
+          "id": "o2",
+          "text": "George Washington"
+        },
+        {
+          "id": "o3",
+          "text": "Thomas Jefferson"
+        },
+        {
+          "id": "o4",
+          "text": "John Adams"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which empire built Machu Picchu?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Aztec"
+        },
+        {
+          "id": "o2",
+          "text": "Maya"
+        },
+        {
+          "id": "o3",
+          "text": "Inca"
+        },
+        {
+          "id": "o4",
+          "text": "Roman"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Nelson Mandela became President of South Africa in 1994.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": []
+    },
+    {
+      "position": 5,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "The Great Wall is in ________.",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["China"]
+      },
+      "flags": []
+    },
+    {
+      "position": 6,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which ancient civilization built the pyramids of Giza?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Greeks"
+        },
+        {
+          "id": "o2",
+          "text": "Egyptians"
+        },
+        {
+          "id": "o3",
+          "text": "Romans"
+        },
+        {
+          "id": "o4",
+          "text": "Persians"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    }
+  ]
+}

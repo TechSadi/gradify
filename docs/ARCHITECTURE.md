@@ -491,8 +491,8 @@ Teacher browser                     API (Node)                                  
   │                                 ZIP checks; SHA-256; one transaction: job status=queued
   │                                 + storageBytes; jobQueue.wake()
   │                                 ── spawn `python -m gradify_import --in /tmp/x --max-ocr-pages N` ─▶ extract, OCR, parse
-  │ ◀── socket import:progress ──── reads JSON lines from stdout (stage, progress)  ◀── {"stage":"ocr","page":2,"of":4}
-  │                                 final JSON → import_drafts rows; status=review ◀── {"stage":"done","drafts":[...]}
+  │ ◀── socket import:progress ──── reads JSON lines from stdout (stage, progress)  ◀── {"stage":"ocr","progress":40,"page":2,"pageCount":4}
+  │                                 final JSON → import_drafts rows; status=review ◀── {"stage":"done","pageCount":4,"scannedPages":[],"drafts":[...]}
   │ ◀── socket import:done ─────────
   │ GET /api/imports/:id/drafts ───▶ drafts + signed page-image URLs (rendered on demand, see below)
   │ PATCH draft / approve / remove ▶ approved drafts → questions (source=import)
@@ -510,7 +510,14 @@ Teacher browser                     API (Node)                                  
   - PDF: PyMuPDF (`fitz`) text with positions per page. A page with < 20 characters of text is treated as scanned: rendered at 200 DPI to grayscale PNG, OCR'd with Tesseract (`pytesseract`, `--oem 1 --psm 6`, `eng`), **one page at a time**, image freed before the next.
   - DOCX: `python-docx` paragraphs, numbering and tables; images inside DOCX are ignored in v1.
 - **Parsing** (`gradify_import/parse.py`, golden-file tested): splits on question numbering (`1.`, `1)`, `Q1`, `Question 1`), detects options (`A.`/`a)`/`(a)`/`i.`–`iv.` lines or inline), True/False patterns, blanks (`____`, `……`, `[blank]`), and an answer key section (`Answers`, `Answer key`, `1. B` lists) to fill `proposedCorrect`. Each draft gets `confidence` (0–1) and `flags`. **No correct answer is ever guessed**: without an answer key, `proposedCorrect` is null and the draft is flagged `no_answer`.
-- **Duplicates:** drafts whose normalized stem matches another draft or an existing question in the exam get `duplicate`.
+- **Worker output (JSON lines, step 4.2):** one JSON object per stdout line, validated by the API with `importWorkerLineSchema` (`packages/shared/src/schemas/import.ts`).
+  - Progress: `{ stage: "reading" | "ocr" | "finding_questions" | "matching_key", progress: 0-100, page?, pageCount? }`.
+  - Done (last line, exit 0): `{ stage: "done", pageCount, scannedPages: number[], drafts: ImportDraft[] }`. `scannedPages` lists the 1-based pages with almost no text layer (< 20 characters); OCR of those pages comes in a later step, and `--max-ocr-pages N` is already accepted.
+  - Error: `{ stage: "error", code: "unreadable" | "empty" | "too_large" }`, then exit 1.
+  - Draft (`importDraftSchema`): `position` (1-based), `page` (1-based; always 1 for DOCX), `bbox` (`[x0, y0, x1, y1]` in PDF points, or null for DOCX), `rawText`, `proposedType` (`mcq` / `true_false` / `fill_blank`), `stem`, `options` (mcq: 2-6 `{ id: "o1".."o6", text }` in label order; true/false: `[true, false]`; blank: `[]`), `proposedCorrect` (`{ optionId }`, `{ value }`, `{ accepted: string[] }` (1-10, each up to 100 characters) or null), `confidence` (0-1), `flags` (sorted, unique).
+  - Text limits are the question limits: a stem over 2,000 characters or an option over 500 is cut and the draft flagged `too_long`; NUL characters are removed. A question with more than 6 options keeps the first 6 and is flagged `ambiguous_type`.
+- **Duplicates:** the worker flags `duplicate` on drafts of the same file whose normalized stems match (case, punctuation and spacing ignored) and `duplicate_options` on an MCQ with two equal options. The API adds `duplicate` when a draft matches an existing question in the exam (a later step).
+- **Golden tests:** `workers/import/tests/fixtures` holds generated PDF and DOCX papers (`tests/make_fixtures.py` renders them from `tests/fixture_specs.py`), `tests/golden` the drafts a careful reader expects. `pnpm py:test` prints field accuracy per fixture; each fixture must reach 80 % and all of them 95 %, and a draft with an answer the golden file doesn't have fails its fixture.
 - **Review screen:** original page on the left (page images rendered by the worker on demand: `GET /api/imports/:id/pages/:n.png` spawns a quick render, caches the PNG in B2 under the job, signed URL 10 min), drafts on the right with flags, Edit / Remove, "Approve all remaining", "Add N questions to exam". Approving validates the draft like any question. Nothing is published by importing.
 - **Failure:** a crash, timeout or unreadable file sets `status = failed` with a teacher-readable `error` ("We couldn't read this file. Try exporting it again as PDF."). The job and drafts stay listed; nothing disappears. A failed job can be retried once.
 - **Original file privacy:** only the owner can get its signed URL; students never see it. Files are deleted from B2 30 days after the job finishes (lifecycle rule) or when the exam is deleted.

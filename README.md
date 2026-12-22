@@ -99,6 +99,13 @@ Then run its tests from the root of the repo. The environment doesn't need to be
 pnpm py:test
 ```
 
+After pulling changes to `workers/import/pyproject.toml`, install again with
+`.venv\Scripts\python -m pip install -e ".[dev]"` (from `workers/import`).
+
+The test papers in `workers/import/tests/fixtures` and their expected drafts in `tests/golden` are
+generated from `tests/fixture_specs.py`. After changing a spec, regenerate both from `workers/import`
+with `.venv\Scripts\python tests/make_fixtures.py`, run `pnpm format` and commit the results.
+
 ### End-to-end tests
 
 Download the test browsers once, and again whenever Playwright is updated:

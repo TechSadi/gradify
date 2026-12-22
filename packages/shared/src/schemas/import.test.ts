@@ -1,10 +1,13 @@
+/// <reference types="vite/client" />
 import { describe, expect, it } from 'vitest';
 import { IMPORT_MAX_BYTES } from '../constants';
 import {
   createImportRequestSchema,
+  importDraftSchema,
   importJobViewSchema,
   importUploadUrlRequestSchema,
   importUploadUrlResponseSchema,
+  importWorkerLineSchema,
 } from './import';
 
 const EXAM_ID = '0192f0c4-5b7e-7c3a-9d1e-2f4a6b8c0d1e';
@@ -119,5 +122,161 @@ describe('importJobViewSchema', () => {
 
   it('never carries the storage key', () => {
     expect(importJobViewSchema.safeParse({ ...view, fileKey: 'imports/x' }).success).toBe(false);
+  });
+});
+
+describe('importDraftSchema', () => {
+  const common = {
+    position: 1,
+    page: 2,
+    bbox: [56, 120.5, 539, 180],
+    rawText: '1. What is 7 x 8?\nA. 54\nB. 56',
+    stem: 'What is 7 x 8?',
+    confidence: 0.92,
+    flags: [],
+  };
+  const mcq = {
+    ...common,
+    proposedType: 'mcq',
+    options: [
+      { id: 'o1', text: '54' },
+      { id: 'o2', text: '56' },
+    ],
+    proposedCorrect: { optionId: 'o2' },
+  };
+  const trueFalse = {
+    ...common,
+    bbox: null,
+    proposedType: 'true_false',
+    options: [true, false],
+    proposedCorrect: null,
+    flags: ['no_answer'],
+  };
+  const blank = {
+    ...common,
+    proposedType: 'fill_blank',
+    options: [],
+    proposedCorrect: { accepted: ['Paris', 'paris'] },
+  };
+
+  it('accepts a draft of each type', () => {
+    expect(importDraftSchema.parse(mcq)).toEqual(mcq);
+    expect(importDraftSchema.parse(trueFalse)).toEqual(trueFalse);
+    expect(importDraftSchema.parse(blank)).toEqual(blank);
+    expect(importDraftSchema.parse({ ...mcq, proposedCorrect: null }).proposedCorrect).toBeNull();
+  });
+
+  it.each([
+    ['an answer that names no option', { ...mcq, proposedCorrect: { optionId: 'o3' } }],
+    ['one option', { ...mcq, options: [{ id: 'o1', text: '54' }] }],
+    [
+      'seven options',
+      {
+        ...mcq,
+        options: Array.from({ length: 7 }, (_, i) => ({ id: `o${i + 1}`, text: `${i}` })),
+      },
+    ],
+    [
+      'ids out of order',
+      {
+        ...mcq,
+        options: [
+          { id: 'o2', text: '54' },
+          { id: 'o1', text: '56' },
+        ],
+      },
+    ],
+    [
+      'another id',
+      {
+        ...mcq,
+        options: [
+          { id: 'a', text: '54' },
+          { id: 'o2', text: '56' },
+        ],
+      },
+    ],
+    [
+      'an option over 500 characters',
+      { ...mcq, options: [mcq.options[0], { id: 'o2', text: 'x'.repeat(501) }] },
+    ],
+    ['a stem over 2,000 characters', { ...mcq, stem: 'x'.repeat(2001) }],
+    ['a NUL in the stem', { ...mcq, stem: 'a\u0000b' }],
+    ['a NUL in the raw text', { ...mcq, rawText: 'a\u0000b' }],
+    ['a confidence above 1', { ...mcq, confidence: 1.5 }],
+    ['a negative confidence', { ...mcq, confidence: -0.1 }],
+    ['page 0', { ...mcq, page: 0 }],
+    ['position 0', { ...mcq, position: 0 }],
+    ['a fractional page', { ...mcq, page: 1.5 }],
+    ['a bbox of 3 numbers', { ...mcq, bbox: [1, 2, 3] }],
+    ['a bbox with Infinity', { ...mcq, bbox: [1, 2, 3, Infinity] }],
+    ['an unknown flag', { ...mcq, flags: ['guessed'] }],
+    ['a repeated flag', { ...mcq, flags: ['duplicate', 'duplicate'] }],
+    ['unknown keys', { ...mcq, correct: { optionId: 'o2' } }],
+    ['a true/false answer that is not a bool', { ...trueFalse, proposedCorrect: { value: 'T' } }],
+    ['true/false options in another order', { ...trueFalse, options: [false, true] }],
+    ['blank options', { ...blank, options: ['Paris'] }],
+    ['no accepted answers', { ...blank, proposedCorrect: { accepted: [] } }],
+    ['an empty accepted answer', { ...blank, proposedCorrect: { accepted: ['  '] } }],
+    ['11 accepted answers', { ...blank, proposedCorrect: { accepted: Array(11).fill('a') } }],
+    [
+      'an accepted answer over 100 characters',
+      { ...blank, proposedCorrect: { accepted: ['x'.repeat(101)] } },
+    ],
+    ['another type', { ...blank, proposedType: 'essay' }],
+  ])('refuses %s', (_name, draft) => {
+    expect(importDraftSchema.safeParse(draft).success).toBe(false);
+  });
+
+  // The worker's golden files (workers/import/tests/golden) hold drafts without rawText, bbox
+  // and confidence; with those added, every one must be a draft the API accepts.
+  const goldens = import.meta.glob<{ drafts: Record<string, unknown>[] }>(
+    '../../../../workers/import/tests/golden/*.json',
+    { eager: true, import: 'default' },
+  );
+
+  it('accepts every draft in the worker golden files', () => {
+    const files = Object.entries(goldens);
+    expect(files.length).toBeGreaterThanOrEqual(12);
+    for (const [file, golden] of files) {
+      expect(golden.drafts.length, file).toBeGreaterThan(0);
+      for (const draft of golden.drafts) {
+        const result = importDraftSchema.safeParse({
+          ...draft,
+          rawText: '',
+          bbox: null,
+          confidence: 1,
+        });
+        expect(result.error, `${file} #${String(draft['position'])}`).toBeUndefined();
+      }
+    }
+  });
+});
+
+describe('importWorkerLineSchema', () => {
+  it('accepts progress, done and error lines', () => {
+    const lines = [
+      { stage: 'reading', progress: 10, page: 1, pageCount: 4 },
+      { stage: 'ocr', progress: 40, page: 2, pageCount: 4 },
+      { stage: 'finding_questions', progress: 70 },
+      { stage: 'matching_key', progress: 90 },
+      { stage: 'done', pageCount: 4, scannedPages: [2], drafts: [] },
+      { stage: 'error', code: 'unreadable' },
+    ];
+    for (const line of lines) expect(importWorkerLineSchema.parse(line)).toEqual(line);
+  });
+
+  it.each([
+    ['progress over 100', { stage: 'reading', progress: 101 }],
+    ['fractional progress', { stage: 'reading', progress: 1.5 }],
+    ['an unknown stage', { stage: 'parsing', progress: 1 }],
+    ['an unknown error code', { stage: 'error', code: 'crashed' }],
+    ['a done line without pageCount', { stage: 'done', scannedPages: [], drafts: [] }],
+    ['scanned page 0', { stage: 'done', pageCount: 1, scannedPages: [0], drafts: [] }],
+    ['an invalid draft', { stage: 'done', pageCount: 1, scannedPages: [], drafts: [{}] }],
+    ['unknown keys', { stage: 'error', code: 'empty', message: 'x' }],
+    ['the old "of" key', { stage: 'ocr', progress: 1, page: 2, of: 4 }],
+  ])('refuses %s', (_name, line) => {
+    expect(importWorkerLineSchema.safeParse(line).success).toBe(false);
   });
 });
