@@ -1,0 +1,130 @@
+{
+  "fixture": "pdf_scanned_limit.pdf",
+  "kind": "pdf",
+  "pageCount": 3,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What is seven times eight?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Fifty"
+        },
+        {
+          "id": "o2",
+          "text": "Fifty-six"
+        },
+        {
+          "id": "o3",
+          "text": "Sixty"
+        },
+        {
+          "id": "o4",
+          "text": "Sixty-four"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "How many sides does a hexagon have?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Five"
+        },
+        {
+          "id": "o2",
+          "text": "Six"
+        },
+        {
+          "id": "o3",
+          "text": "Seven"
+        },
+        {
+          "id": "o4",
+          "text": "Eight"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 3,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "What is half of ninety?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Thirty"
+        },
+        {
+          "id": "o2",
+          "text": "Forty"
+        },
+        {
+          "id": "o3",
+          "text": "Forty-five"
+        },
+        {
+          "id": "o4",
+          "text": "Fifty"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 4,
+      "page": 2,
+      "proposedType": "true_false",
+      "stem": "A square has four equal sides.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 5,
+      "page": 3,
+      "proposedType": "mcq",
+      "stem": "Which number is a prime?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Four"
+        },
+        {
+          "id": "o2",
+          "text": "Six"
+        },
+        {
+          "id": "o3",
+          "text": "Seven"
+        },
+        {
+          "id": "o4",
+          "text": "Nine"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": ["ocr"]
+    }
+  ]
+}

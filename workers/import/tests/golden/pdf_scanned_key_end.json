@@ -1,0 +1,169 @@
+{
+  "fixture": "pdf_scanned_key_end.pdf",
+  "kind": "pdf",
+  "pageCount": 2,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which ocean is the biggest?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Atlantic"
+        },
+        {
+          "id": "o2",
+          "text": "Pacific"
+        },
+        {
+          "id": "o3",
+          "text": "Indian"
+        },
+        {
+          "id": "o4",
+          "text": "Arctic"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What is the capital of Kenya?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Nairobi"
+        },
+        {
+          "id": "o2",
+          "text": "Mombasa"
+        },
+        {
+          "id": "o3",
+          "text": "Kisumu"
+        },
+        {
+          "id": "o4",
+          "text": "Nakuru"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "The Nile is a river in Africa.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which desert is the biggest hot desert?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Gobi"
+        },
+        {
+          "id": "o2",
+          "text": "Sahara"
+        },
+        {
+          "id": "o3",
+          "text": "Kalahari"
+        },
+        {
+          "id": "o4",
+          "text": "Namib"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 5,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "Which country has the most people?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Brazil"
+        },
+        {
+          "id": "o2",
+          "text": "India"
+        },
+        {
+          "id": "o3",
+          "text": "Canada"
+        },
+        {
+          "id": "o4",
+          "text": "Spain"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 6,
+      "page": 2,
+      "proposedType": "true_false",
+      "stem": "Mount Everest is in South America.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": false
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 7,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "On which continent is Senegal?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Africa"
+        },
+        {
+          "id": "o2",
+          "text": "Asia"
+        },
+        {
+          "id": "o3",
+          "text": "Europe"
+        },
+        {
+          "id": "o4",
+          "text": "Antarctica"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": ["ocr"]
+    }
+  ]
+}

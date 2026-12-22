@@ -618,3 +618,42 @@ def test_duplicate_stems_are_flagged_on_every_member() -> None:
     assert "duplicate" in drafts[0].flags
     assert "duplicate" in drafts[1].flags
     assert "duplicate" not in drafts[2].flags
+
+
+# --- OCR --------------------------------------------------------------------------------
+
+
+def test_a_draft_with_an_ocr_line_is_flagged_ocr_with_the_mean_confidence() -> None:
+    drafts = parse(
+        [
+            Line(1, "1. What is 2 + 2?"),
+            Line(1, "A. 3"),
+            Line(1, "B. 4"),
+            Line(2, "2. Which is a colour?", ocr=True, ocr_conf=0.9),
+            Line(2, "A. Red", ocr=True, ocr_conf=0.7),
+            Line(2, "B. Run", ocr=True, ocr_conf=0.8),
+        ]
+    )
+    assert "ocr" not in drafts[0].flags
+    assert drafts[0].ocr_confidence is None
+    assert "ocr" in drafts[1].flags
+    assert drafts[1].ocr_confidence == pytest.approx(0.8)
+    assert drafts[1].options == ["Red", "Run"]
+
+
+def test_a_question_running_onto_an_ocr_page_is_flagged_ocr() -> None:
+    drafts = parse(
+        [
+            Line(1, "1. Which is a colour?"),
+            Line(1, "A. Red"),
+            Line(2, "B. Run", ocr=True, ocr_conf=0.6),
+        ]
+    )
+    assert "ocr" in drafts[0].flags
+    assert drafts[0].ocr_confidence == pytest.approx(0.6)
+
+
+def test_cleaning_keeps_the_ocr_fields() -> None:
+    drafts = parse([Line(1, "1. Wh\x00at is ____?", ocr=True, ocr_conf=0.5)])
+    assert drafts[0].stem == "What is ____?"
+    assert "ocr" in drafts[0].flags

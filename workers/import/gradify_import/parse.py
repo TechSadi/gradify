@@ -8,7 +8,7 @@ answer written in the file, and only when it names exactly one option or value.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from gradify_import.flags import has_duplicate_options, mark_duplicates
 from gradify_import.model import BBox, Line
@@ -57,6 +57,7 @@ class Draft:
 
     options holds the MCQ option texts in label order (empty for other types).
     proposed_correct is {"optionId"}, {"value"}, {"accepted"} or None.
+    ocr_confidence is the mean Tesseract confidence of its OCR lines (None without any).
     """
 
     position: int
@@ -69,6 +70,7 @@ class Draft:
     options: list[str] = field(default_factory=list)
     proposed_correct: dict | None = None
     flags: set[str] = field(default_factory=set)
+    ocr_confidence: float | None = None
 
 
 @dataclass(slots=True)
@@ -98,7 +100,7 @@ def collapse(text: str) -> str:
 
 
 def parse(lines: list[Line]) -> list[Draft]:
-    lines = [Line(line.page, clean(line.text), line.bbox) for line in lines]
+    lines = [replace(line, text=clean(line.text)) for line in lines]
     body, key = _split_key(lines)
     drafts = [_draft(position, block, key) for position, block in enumerate(_blocks(body), 1)]
     mark_duplicates(drafts)
@@ -347,6 +349,9 @@ def _draft(position: int, block: _Block, key: dict[int, str]) -> Draft:
         correct = None
     if correct is None:
         flags.add("no_answer")
+    ocr_scores = [line.ocr_conf for line in block.lines if line.ocr and line.ocr_conf is not None]
+    if any(line.ocr for line in block.lines):
+        flags.add("ocr")
 
     return Draft(
         position=position,
@@ -359,6 +364,7 @@ def _draft(position: int, block: _Block, key: dict[int, str]) -> Draft:
         options=texts,
         proposed_correct=correct,
         flags=flags,
+        ocr_confidence=sum(ocr_scores) / len(ocr_scores) if ocr_scores else None,
     )
 
 

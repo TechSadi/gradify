@@ -1,0 +1,68 @@
+{
+  "fixture": "pdf_scanned_no_key.pdf",
+  "kind": "pdf",
+  "pageCount": 1,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Who was the first president of Senegal?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Senghor"
+        },
+        {
+          "id": "o2",
+          "text": "Diouf"
+        },
+        {
+          "id": "o3",
+          "text": "Wade"
+        },
+        {
+          "id": "o4",
+          "text": "Sall"
+        }
+      ],
+      "proposedCorrect": null,
+      "flags": ["no_answer", "ocr"]
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "In which city is the Great Mosque of Touba?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Dakar"
+        },
+        {
+          "id": "o2",
+          "text": "Touba"
+        },
+        {
+          "id": "o3",
+          "text": "Thies"
+        },
+        {
+          "id": "o4",
+          "text": "Kaolack"
+        }
+      ],
+      "proposedCorrect": null,
+      "flags": ["no_answer", "ocr"]
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "The pyramids of Giza are in Egypt.",
+      "options": [true, false],
+      "proposedCorrect": null,
+      "flags": ["no_answer", "ocr"]
+    }
+  ]
+}

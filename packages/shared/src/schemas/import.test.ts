@@ -260,7 +260,22 @@ describe('importWorkerLineSchema', () => {
       { stage: 'ocr', progress: 40, page: 2, pageCount: 4 },
       { stage: 'finding_questions', progress: 70 },
       { stage: 'matching_key', progress: 90 },
-      { stage: 'done', pageCount: 4, scannedPages: [2], drafts: [] },
+      {
+        stage: 'done',
+        pageCount: 4,
+        scannedPages: [2],
+        ocrPages: [2],
+        skippedPages: [],
+        drafts: [],
+      },
+      {
+        stage: 'done',
+        pageCount: 3,
+        scannedPages: [1, 2, 3],
+        ocrPages: [1],
+        skippedPages: [2, 3],
+        drafts: [],
+      },
       { stage: 'error', code: 'unreadable' },
     ];
     for (const line of lines) expect(importWorkerLineSchema.parse(line)).toEqual(line);
@@ -271,9 +286,85 @@ describe('importWorkerLineSchema', () => {
     ['fractional progress', { stage: 'reading', progress: 1.5 }],
     ['an unknown stage', { stage: 'parsing', progress: 1 }],
     ['an unknown error code', { stage: 'error', code: 'crashed' }],
-    ['a done line without pageCount', { stage: 'done', scannedPages: [], drafts: [] }],
-    ['scanned page 0', { stage: 'done', pageCount: 1, scannedPages: [0], drafts: [] }],
-    ['an invalid draft', { stage: 'done', pageCount: 1, scannedPages: [], drafts: [{}] }],
+    [
+      'a done line without pageCount',
+      { stage: 'done', scannedPages: [], ocrPages: [], skippedPages: [], drafts: [] },
+    ],
+    [
+      'scanned page 0',
+      {
+        stage: 'done',
+        pageCount: 1,
+        scannedPages: [0],
+        ocrPages: [],
+        skippedPages: [],
+        drafts: [],
+      },
+    ],
+    [
+      'an invalid draft',
+      {
+        stage: 'done',
+        pageCount: 1,
+        scannedPages: [],
+        ocrPages: [],
+        skippedPages: [],
+        drafts: [{}],
+      },
+    ],
+    [
+      'a done line without ocrPages',
+      { stage: 'done', pageCount: 1, scannedPages: [], skippedPages: [], drafts: [] },
+    ],
+    [
+      'a done line without skippedPages',
+      { stage: 'done', pageCount: 1, scannedPages: [], ocrPages: [], drafts: [] },
+    ],
+    [
+      'a done line with an extra key',
+      {
+        stage: 'done',
+        pageCount: 1,
+        scannedPages: [],
+        ocrPages: [],
+        skippedPages: [],
+        drafts: [],
+        ocrLimit: 5,
+      },
+    ],
+    [
+      'a page both read and skipped',
+      {
+        stage: 'done',
+        pageCount: 2,
+        scannedPages: [2],
+        ocrPages: [2],
+        skippedPages: [2],
+        drafts: [],
+      },
+    ],
+    [
+      'read and skipped pages that are not the scanned pages',
+      {
+        stage: 'done',
+        pageCount: 3,
+        scannedPages: [2, 3],
+        ocrPages: [2],
+        skippedPages: [],
+        drafts: [],
+      },
+    ],
+    [
+      'OCR page 0',
+      {
+        stage: 'done',
+        pageCount: 1,
+        scannedPages: [],
+        ocrPages: [0],
+        skippedPages: [],
+        drafts: [],
+      },
+    ],
     ['unknown keys', { stage: 'error', code: 'empty', message: 'x' }],
     ['the old "of" key', { stage: 'ocr', progress: 1, page: 2, of: 4 }],
   ])('refuses %s', (_name, line) => {

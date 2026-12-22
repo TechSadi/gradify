@@ -144,11 +144,22 @@ def test_sanitize_keeps_newline_and_tab() -> None:
 
 def test_done_record() -> None:
     drafts = parse([Line(1, "1. What is 2 + 2?"), Line(1, "A. 3"), Line(1, "B. 4")])
-    record = done_record(page_count=3, scanned_pages=[2], drafts=drafts)
-    assert list(record) == ["stage", "pageCount", "scannedPages", "drafts"]
+    record = done_record(
+        page_count=3, scanned_pages=[2, 3], ocr_pages=[2], skipped_pages=[3], drafts=drafts
+    )
+    assert list(record) == [
+        "stage",
+        "pageCount",
+        "scannedPages",
+        "ocrPages",
+        "skippedPages",
+        "drafts",
+    ]
     assert record["stage"] == "done"
     assert record["pageCount"] == 3
-    assert record["scannedPages"] == [2]
+    assert record["scannedPages"] == [2, 3]
+    assert record["ocrPages"] == [2]
+    assert record["skippedPages"] == [3]
     assert len(record["drafts"]) == 1
     assert record["drafts"][0]["proposedCorrect"] is None
     assert record["drafts"][0]["flags"] == ["no_answer"]
@@ -157,6 +168,7 @@ def test_done_record() -> None:
 
 def test_every_parsed_draft_is_valid_json_with_allowed_flags() -> None:
     allowed = {
+        "ocr",
         "low_confidence",
         "no_answer",
         "ambiguous_type",
@@ -173,10 +185,21 @@ def test_every_parsed_draft_is_valid_json_with_allowed_flags() -> None:
             Line(1, "4. Sky is blue (T/F)"),
         ]
     )
-    record = done_record(page_count=1, scanned_pages=[], drafts=drafts)
+    record = done_record(
+        page_count=1, scanned_pages=[], ocr_pages=[], skipped_pages=[], drafts=drafts
+    )
     for item in record["drafts"]:
         assert list(item) == DRAFT_KEYS
         assert set(item["flags"]) <= allowed
         assert item["flags"] == sorted(set(item["flags"]))
         assert 0.0 <= item["confidence"] <= 1.0
     assert json.loads(json.dumps(record)) == record
+
+
+def test_ocr_draft_confidence_uses_its_ocr_confidence() -> None:
+    clear = draft_to_dict(mcq(flags={"ocr"}, ocr_confidence=0.95))
+    assert clear["confidence"] == 0.9
+    assert clear["flags"] == ["ocr"]
+    blurry = draft_to_dict(mcq(flags={"ocr"}, ocr_confidence=0.4))
+    assert blurry["confidence"] == 0.5
+    assert blurry["flags"] == ["low_confidence", "ocr"]

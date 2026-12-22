@@ -1,8 +1,26 @@
-"""Prints the golden-file accuracy table at the end of every pytest run."""
+"""Checks that Tesseract is installed, and prints the golden-file accuracy table after every run."""
 
 from __future__ import annotations
 
+import shutil
+
 import accuracy
+import pytest
+
+TESSERACT_HELP = """Tesseract OCR is not installed or not on PATH. The OCR tests need it.
+Install it, then open a new terminal:
+  Windows: winget install UB-Mannheim.TesseractOCR (adds C:\\Program Files\\Tesseract-OCR;
+           add that folder to PATH if `tesseract --version` still fails)
+  macOS:   brew install tesseract
+  Linux:   sudo apt-get install tesseract-ocr tesseract-ocr-eng
+See README, "Import worker (Python)"."""
+
+
+@pytest.fixture(scope="session", autouse=True)
+def tesseract_installed() -> None:
+    """Fails (never skips) every test when Tesseract is missing, so CI can't pass without OCR."""
+    if shutil.which("tesseract") is None:
+        pytest.fail(TESSERACT_HELP, pytrace=False)
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config) -> None:  # noqa: ARG001

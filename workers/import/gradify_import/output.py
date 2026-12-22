@@ -58,7 +58,7 @@ def draft_to_dict(draft: Draft) -> dict[str, Any]:
     else:
         options = []
     correct = _correct(draft, flags)
-    score, flag_list = finalize(flags, stem)
+    score, flag_list = finalize(flags, stem, draft.ocr_confidence)
     bbox = None if draft.bbox is None else [round(float(v), 2) for v in draft.bbox]
     return {
         "position": draft.position,
@@ -74,10 +74,19 @@ def draft_to_dict(draft: Draft) -> dict[str, Any]:
     }
 
 
-def done_record(page_count: int, scanned_pages: list[int], drafts: list[Draft]) -> dict[str, Any]:
+def done_record(
+    page_count: int,
+    scanned_pages: list[int],
+    ocr_pages: list[int],
+    skipped_pages: list[int],
+    drafts: list[Draft],
+) -> dict[str, Any]:
+    """The last stdout line. ocr_pages and skipped_pages split scanned_pages between them."""
     return {
         "stage": "done",
         "pageCount": page_count,
         "scannedPages": list(scanned_pages),
+        "ocrPages": list(ocr_pages),
+        "skippedPages": list(skipped_pages),
         "drafts": [draft_to_dict(d) for d in drafts],
     }

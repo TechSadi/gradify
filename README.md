@@ -93,6 +93,18 @@ cd ../..
 
 On macOS and Linux, use `python3 -m venv .venv` and `.venv/bin/python` instead.
 
+The worker reads scanned pages with Tesseract OCR 5, which is installed separately, with its
+English (`eng`) data:
+
+- Windows: run the UB Mannheim installer (`winget install UB-Mannheim.TesseractOCR`, or download it
+  from github.com/UB-Mannheim/tesseract/wiki), then add `C:\Program Files\Tesseract-OCR` to `PATH`
+  and open a new terminal.
+- macOS: `brew install tesseract`
+- Linux (Debian, Ubuntu): `sudo apt-get install tesseract-ocr tesseract-ocr-eng`
+
+Check it with `tesseract --version`. The worker tests fail (they don't skip) when Tesseract isn't
+on `PATH`.
+
 Then run its tests from the root of the repo. The environment doesn't need to be activated.
 
 ```sh

@@ -1,0 +1,102 @@
+{
+  "fixture": "pdf_scanned_mixed.pdf",
+  "kind": "pdf",
+  "pageCount": 2,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which planet is nearest the Sun?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Venus"
+        },
+        {
+          "id": "o2",
+          "text": "Mercury"
+        },
+        {
+          "id": "o3",
+          "text": "Earth"
+        },
+        {
+          "id": "o4",
+          "text": "Mars"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What gas do humans breathe out?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Oxygen"
+        },
+        {
+          "id": "o2",
+          "text": "Helium"
+        },
+        {
+          "id": "o3",
+          "text": "Carbon dioxide"
+        },
+        {
+          "id": "o4",
+          "text": "Argon"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 3,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "Which part of a plant makes seeds?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Root"
+        },
+        {
+          "id": "o2",
+          "text": "Stem"
+        },
+        {
+          "id": "o3",
+          "text": "Flower"
+        },
+        {
+          "id": "o4",
+          "text": "Bark"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 4,
+      "page": 2,
+      "proposedType": "true_false",
+      "stem": "Sound travels faster than light.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": false
+      },
+      "flags": ["ocr"]
+    }
+  ]
+}

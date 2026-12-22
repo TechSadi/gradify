@@ -176,7 +176,7 @@ DRAFT_KEYS = {
     "position", "page", "bbox", "rawText", "proposedType", "stem", "options",
     "proposedCorrect", "confidence", "flags",
 }
-DONE_KEYS = {"stage", "pageCount", "scannedPages", "drafts"}
+DONE_KEYS = {"stage", "pageCount", "scannedPages", "ocrPages", "skippedPages", "drafts"}
 WORKER_FLAGS = {
     "ocr", "low_confidence", "no_answer", "ambiguous_type", "duplicate", "duplicate_options",
     "too_long",
@@ -225,6 +225,21 @@ def contract_errors(record: dict[str, Any]) -> list[str]:
         _is_int(p) and 1 <= p <= page_count for p in scanned
     ) or scanned != sorted(set(scanned)):
         errors.append("scannedPages: not sorted unique pages")
+        scanned = []
+    ocr_pages = record.get("ocrPages")
+    skipped = record.get("skippedPages")
+    for name, pages in (("ocrPages", ocr_pages), ("skippedPages", skipped)):
+        if not isinstance(pages, list) or not all(_is_int(p) for p in pages) or pages != sorted(
+            set(pages)
+        ):
+            errors.append(f"{name}: not sorted unique pages")
+    if isinstance(ocr_pages, list) and isinstance(skipped, list):
+        if set(ocr_pages) & set(skipped):
+            errors.append("ocrPages and skippedPages overlap")
+        if sorted([*ocr_pages, *skipped]) != scanned:
+            errors.append("ocrPages and skippedPages together must equal scannedPages")
+    else:
+        ocr_pages = []
     drafts = record.get("drafts")
     if not isinstance(drafts, list):
         return [*errors, "drafts: not a list"]
@@ -258,6 +273,8 @@ def contract_errors(record: dict[str, Any]) -> list[str]:
             errors.append(f"{where}: flags {flags!r}")
         elif (draft["proposedCorrect"] is None) != ("no_answer" in flags):
             errors.append(f"{where}: no_answer must be flagged exactly when there is no answer")
+        elif draft["page"] in ocr_pages and "ocr" not in flags:
+            errors.append(f"{where}: on an OCR page but not flagged ocr")
         errors += _typed_errors(where, draft)
     return errors
 

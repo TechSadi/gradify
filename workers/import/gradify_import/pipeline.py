@@ -8,7 +8,8 @@ from typing import Any
 
 from gradify_import.extract_docx import extract_docx
 from gradify_import.extract_pdf import extract_pdf
-from gradify_import.model import Extracted, UnreadableFile
+from gradify_import.model import Extracted, Line, UnreadableFile
+from gradify_import.ocr import ocr_pages
 from gradify_import.output import done_record
 from gradify_import.parse import parse
 
@@ -25,24 +26,12 @@ class WorkerError(Exception):
         self.code = code
 
 
-def _extractor(head: bytes) -> Callable[[Path], Extracted]:
-    if head.startswith(b"%PDF-"):
-        return extract_pdf
-    if head.startswith(b"PK\x03\x04"):
-        return extract_docx
-    raise WorkerError("unreadable")
+PDF_MAGIC = b"%PDF-"
+DOCX_MAGIC = b"PK\x03\x04"
 
 
-def process(
-    path: Path,
-    max_ocr_pages: int | None = None,
-    on_progress: Progress | None = None,
-) -> dict[str, Any]:
-    """Extract, parse and build the done record. Raises WorkerError.
-
-    max_ocr_pages is accepted for the OCR step and not used yet.
-    """
-    report: Progress = on_progress or (lambda _record: None)
+def check_file(path: Path) -> bytes:
+    """Size checks, then the file's first bytes (for its magic number). Raises WorkerError."""
     try:
         size = path.stat().st_size
         if size == 0:
@@ -50,18 +39,62 @@ def process(
         if size > MAX_BYTES:
             raise WorkerError("too_large")
         with path.open("rb") as file:
-            head = file.read(8)
+            return file.read(8)
     except OSError as error:
         raise WorkerError("unreadable") from error
 
-    extract = _extractor(head)
+
+def _extractor(head: bytes) -> Callable[[Path], Extracted]:
+    if head.startswith(PDF_MAGIC):
+        return extract_pdf
+    if head.startswith(DOCX_MAGIC):
+        return extract_docx
+    raise WorkerError("unreadable")
+
+
+def _merge(text_lines: list[Line], ocr_lines: list[Line], read: list[int]) -> list[Line]:
+    """OCR lines replace the few text-layer lines of the pages they come from, in page order."""
+    replaced = set(read)
+    kept = [line for line in text_lines if line.page not in replaced]
+    return sorted([*kept, *ocr_lines], key=lambda line: line.page)  # stable within a page
+
+
+def process(
+    path: Path,
+    max_ocr_pages: int | None = None,
+    on_progress: Progress | None = None,
+) -> dict[str, Any]:
+    """Extract, OCR the scanned PDF pages, parse and build the done record.
+
+    max_ocr_pages caps how many scanned pages are read with OCR (None: no cap). The rest are
+    reported in skippedPages. Raises WorkerError.
+    """
+    report: Progress = on_progress or (lambda _record: None)
+    extract = _extractor(check_file(path))
     try:
         extracted = extract(path)
     except UnreadableFile as error:
         raise WorkerError("unreadable") from error
 
-    report({"stage": "reading", "progress": 10, "pageCount": extracted.page_count})
+    total = extracted.page_count
+    report({"stage": "reading", "progress": 10, "pageCount": total})
+    lines = extracted.lines
+    if extract is extract_pdf and extracted.scanned_pages:
+        scanned = extracted.scanned_pages
+        reading = len(scanned) if max_ocr_pages is None else min(len(scanned), max_ocr_pages)
+
+        def on_page(index: int, page: int) -> None:
+            # 10 up toward 50, one line as each page starts.
+            progress = int(10 + 40 * index / reading)
+            report({"stage": "ocr", "progress": progress, "page": page, "pageCount": total})
+
+        ocr_lines, extracted.ocr_pages, extracted.skipped_pages = ocr_pages(
+            path, scanned, max_ocr_pages, on_page
+        )
+        lines = _merge(lines, ocr_lines, extracted.ocr_pages)
     report({"stage": "finding_questions", "progress": 50})
-    drafts = parse(extracted.lines)
+    drafts = parse(lines)
     report({"stage": "matching_key", "progress": 80})
-    return done_record(extracted.page_count, extracted.scanned_pages, drafts)
+    return done_record(
+        total, extracted.scanned_pages, extracted.ocr_pages, extracted.skipped_pages, drafts
+    )

@@ -14,6 +14,7 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -40,6 +41,7 @@ QUESTION_GAP = 9
 SECTION_GAP = 18
 FONT_SIZE = 11
 TITLE_SIZE = 13
+SCAN_DPI = 200  # scanned pages are rendered at this resolution, then written as images
 
 FIXED_PDF_DATE = "D:20260101000000Z"
 FIXED_DOCX_DATE = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
@@ -52,8 +54,9 @@ FIXED_ZIP_DATE = (2026, 1, 1, 0, 0, 0)
 class PdfWriter:
     """Places lines top to bottom; breaks pages only where the spec says so."""
 
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, size: float = FONT_SIZE) -> None:
         self.name = name
+        self.size = size
         self.doc = pymupdf.open()
         self.regular = pymupdf.Font("helv")
         self.bold = pymupdf.Font("hebo")
@@ -69,7 +72,8 @@ class PdfWriter:
         self.y = float(TOP)
 
     def line(self, text: str, x0: float, x1: float, *, bold: bool = False,
-             size: float = FONT_SIZE) -> None:
+             size: float | None = None) -> None:
+        size = self.size if size is None else size
         if text == PAGE_BREAK:
             self.new_page()
             return
@@ -96,6 +100,27 @@ class PdfWriter:
             self.line(text, x0, x1)
         self.y += QUESTION_GAP
 
+    def scan(self, pages: tuple[int, ...]) -> None:
+        """Replace each listed page with a grayscale image of itself (no text layer)."""
+        if not pages:
+            return  # leave text-only fixtures exactly as drawn
+        for number in pages:
+            if not 1 <= number <= self.doc.page_count:
+                raise ValueError(f"{self.name}: scanned page {number} does not exist")
+        source = self.doc
+        scanned = pymupdf.open()
+        for index in range(source.page_count):
+            if index + 1 not in pages:
+                scanned.insert_pdf(source, from_page=index, to_page=index)
+                continue
+            page = source.load_page(index)
+            pixmap = page.get_pixmap(dpi=SCAN_DPI, colorspace=pymupdf.csGRAY, annots=False)
+            target = scanned.new_page(width=page.rect.width, height=page.rect.height)
+            target.insert_image(target.rect, pixmap=pixmap)
+            _fix_image_name(scanned, target)
+        source.close()
+        self.doc = scanned
+
     def save(self, path: Path) -> None:
         self.doc.set_metadata({
             "title": self.name,
@@ -111,8 +136,17 @@ class PdfWriter:
         self.doc.close()
 
 
+def _fix_image_name(doc: pymupdf.Document, page: pymupdf.Page) -> None:
+    """PyMuPDF names an inserted image randomly; use a fixed name so the bytes repeat."""
+    (image, *_), = page.get_images()
+    doc.xref_set_key(page.xref, "Resources", f"<</XObject<</Scan {image} 0 R>>>>")
+    for xref in page.get_contents():
+        stream = doc.xref_stream(xref)
+        doc.update_stream(xref, re.sub(rb"/fzImg-[^\s/]+", b"/Scan", stream))
+
+
 def render_pdf(fixture: Fixture, path: Path) -> None:
-    out = PdfWriter(fixture.name)
+    out = PdfWriter(fixture.name, fixture.font_size)
     title, *rest = fixture.preamble
     out.line(title, LEFT, RIGHT, bold=True, size=TITLE_SIZE)
     for text in rest:
@@ -143,6 +177,7 @@ def render_pdf(fixture: Fixture, path: Path) -> None:
             out.line(text, LEFT, RIGHT)
     if out.page_number != fixture.page_count:
         raise ValueError(f"{fixture.name}: {out.page_number} pages, spec says {fixture.page_count}")
+    out.scan(fixture.scanned_pages)
     out.save(path)
 
 
@@ -246,6 +281,12 @@ def expected_draft(position: int, item: Item, kind: str) -> dict[str, object]:
 
 
 def golden(fixture: Fixture) -> dict[str, object]:
+    for item in fixture.items:
+        if ("ocr" in item.flags) != (item.page in fixture.scanned_pages):
+            raise ValueError(f"{fixture.name}: {item.printed[0]!r} must list the ocr flag "
+                             "exactly when it is on a scanned page")
+    if fixture.scanned_pages and fixture.kind != "pdf":
+        raise ValueError(f"{fixture.name}: only PDF fixtures have scanned pages")
     return {
         "fixture": f"{fixture.name}.{fixture.kind}",
         "kind": fixture.kind,

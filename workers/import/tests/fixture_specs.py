@@ -12,6 +12,11 @@ Printed lines:
 - DOCX: one string per paragraph. In the numbered_list layout the first paragraph of a question
   is written in the "List Number" style, so Word prints its number.
 
+Scanned pages: the pages listed in scanned_pages are drawn as text, then rendered at 200 DPI and
+written back as image-only pages, so the worker must read them with OCR. Their text is 12 pt
+Helvetica and avoids characters OCR confuses (l and 1, O and 0, underscores). Every question on
+a scanned page lists the ocr flag; no other question does.
+
 Expected answers: mcq gives the 1-based number of the correct option (2 means o2); true_false a
 bool; fill_blank a tuple of accepted answers; None when the file gives no usable answer, which
 also means the flag no_answer. Other flags are listed explicitly (never low_confidence).
@@ -48,6 +53,15 @@ class Fixture:
     layout: str = "single"
     left_column: int = 0  # two_column: how many items go in the left column
     key_rows: tuple[tuple[str, str], ...] = field(default=())  # table_key: rows after the header
+    scanned_pages: tuple[int, ...] = ()  # PDF pages written as images only (read with OCR)
+    font_size: float = 11
+
+
+def true_false(number: str, stem: str, correct: bool | None, *, page: int = 1,
+               flags: tuple[str, ...] = ()) -> Item:
+    """A true/false question printed on one line with "(True/False)" after the stem."""
+    return Item(printed=(f"{number}. {stem} (True/False)",), type="true_false", stem=stem,
+                options=(True, False), correct=correct, flags=flags, page=page)
 
 
 def mcq(number: str, stem: str, options: tuple[str, ...], correct: int | None, *,
@@ -83,6 +97,7 @@ def mcq(number: str, stem: str, options: tuple[str, ...], correct: int | None, *
 
 
 ROMAN = ("i", "ii", "iii", "iv", "v", "vi")
+OCR = ("ocr",)
 
 FIXTURES: tuple[Fixture, ...] = (
     # Ten stacked MCQs over two pages, key under a heading at the end.
@@ -441,5 +456,89 @@ FIXTURES: tuple[Fixture, ...] = (
         ),
         key_heading="Answer Key:",
         key=("1. B   2. E   3. F   4. B", "6. C   7. True   8. B", "9. gravity   10. D   11. A"),
+    ),
+
+    # --- Scanned (image-only) pages, read with OCR -------------------------------------------
+    # Every page scanned, answer key at the end of the last page.
+    Fixture(
+        name="pdf_scanned_key_end",
+        kind="pdf",
+        page_count=2,
+        preamble=("Scanned Geography Quiz", "Choose the best answer for each question."),
+        items=(
+            mcq("1", "Which ocean is the biggest?", ("Atlantic", "Pacific", "Indian", "Arctic"),
+                2, flags=OCR),
+            mcq("2", "What is the capital of Kenya?", ("Nairobi", "Mombasa", "Kisumu", "Nakuru"),
+                1, flags=OCR),
+            true_false("3", "The Nile is a river in Africa.", True, flags=OCR),
+            mcq("4", "Which desert is the biggest hot desert?",
+                ("Gobi", "Sahara", "Kalahari", "Namib"), 2, flags=OCR),
+            mcq("5", "Which country has the most people?", ("Brazil", "India", "Canada", "Spain"),
+                2, flags=OCR, page=2),
+            true_false("6", "Mount Everest is in South America.", False, flags=OCR, page=2),
+            mcq("7", "On which continent is Senegal?",
+                ("Africa", "Asia", "Europe", "Antarctica"), 1, flags=OCR, page=2),
+        ),
+        key_heading="Answer Key",
+        key=("1. B   2. A   3. True   4. B", "5. B   6. False   7. A"),
+        scanned_pages=(1, 2),
+        font_size=12,
+    ),
+    # Page 1 has a text layer, page 2 is scanned: OCR runs on page 2 only.
+    Fixture(
+        name="pdf_scanned_mixed",
+        kind="pdf",
+        page_count=2,
+        preamble=("Science Review", "Answer every question."),
+        items=(
+            mcq("1", "Which planet is nearest the Sun?", ("Venus", "Mercury", "Earth", "Mars"), 2),
+            mcq("2", "What gas do humans breathe out?",
+                ("Oxygen", "Helium", "Carbon dioxide", "Argon"), 3),
+            mcq("3", "Which part of a plant makes seeds?", ("Root", "Stem", "Flower", "Bark"), 3,
+                flags=OCR, page=2),
+            true_false("4", "Sound travels faster than light.", False, flags=OCR, page=2),
+        ),
+        key_heading="Answer Key",
+        key=("1. B   2. C   3. C   4. False",),
+        scanned_pages=(2,),
+        font_size=12,
+    ),
+    # One scanned page with no answer key: every draft is ocr and no_answer.
+    Fixture(
+        name="pdf_scanned_no_key",
+        kind="pdf",
+        page_count=1,
+        preamble=("Scanned History Quiz", "Answer every question."),
+        items=(
+            mcq("1", "Who was the first president of Senegal?",
+                ("Senghor", "Diouf", "Wade", "Sall"), None, flags=OCR),
+            mcq("2", "In which city is the Great Mosque of Touba?",
+                ("Dakar", "Touba", "Thies", "Kaolack"), None, flags=OCR),
+            true_false("3", "The pyramids of Giza are in Egypt.", None, flags=OCR),
+        ),
+        scanned_pages=(1,),
+        font_size=12,
+    ),
+    # Three scanned pages, used by the OCR page-limit test. The key is on page 3.
+    Fixture(
+        name="pdf_scanned_limit",
+        kind="pdf",
+        page_count=3,
+        preamble=("Scanned Maths Quiz", "Choose the best answer for each question."),
+        items=(
+            mcq("1", "What is seven times eight?", ("Fifty", "Fifty-six", "Sixty", "Sixty-four"),
+                2, flags=OCR),
+            mcq("2", "How many sides does a hexagon have?", ("Five", "Six", "Seven", "Eight"), 2,
+                flags=OCR),
+            mcq("3", "What is half of ninety?", ("Thirty", "Forty", "Forty-five", "Fifty"), 3,
+                flags=OCR, page=2),
+            true_false("4", "A square has four equal sides.", True, flags=OCR, page=2),
+            mcq("5", "Which number is a prime?", ("Four", "Six", "Seven", "Nine"), 3, flags=OCR,
+                page=3),
+        ),
+        key_heading="Answer Key",
+        key=("1. B   2. B   3. C", "4. True   5. C"),
+        scanned_pages=(1, 2, 3),
+        font_size=12,
     ),
 )

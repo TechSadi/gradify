@@ -219,13 +219,31 @@ const progressLineSchema = z.strictObject({
   pageCount: pageSchema.optional(),
 });
 
-const doneLineSchema = z.strictObject({
-  stage: z.literal('done'),
-  pageCount: pageSchema,
-  /** Pages with almost no text layer: they need OCR. */
-  scannedPages: z.array(pageSchema),
-  drafts: z.array(importDraftSchema),
-});
+const doneLineSchema = z
+  .strictObject({
+    stage: z.literal('done'),
+    pageCount: pageSchema,
+    /** Pages with almost no text layer: they need OCR. */
+    scannedPages: z.array(pageSchema),
+    /** Scanned pages the worker read with OCR (added to the monthly OCR page count). */
+    ocrPages: z.array(pageSchema),
+    /** Scanned pages over the OCR limit: "Not read: monthly scan limit reached". */
+    skippedPages: z.array(pageSchema),
+    drafts: z.array(importDraftSchema),
+  })
+  .refine(
+    ({ scannedPages, ocrPages, skippedPages }) => {
+      const read = new Set(ocrPages);
+      const both = [...ocrPages, ...skippedPages];
+      return (
+        !skippedPages.some((page) => read.has(page)) &&
+        new Set(both).size === both.length &&
+        both.length === new Set(scannedPages).size &&
+        both.every((page) => scannedPages.includes(page))
+      );
+    },
+    { message: 'OCR and skipped pages must split the scanned pages.' },
+  );
 
 const errorLineSchema = z.strictObject({
   stage: z.literal('error'),

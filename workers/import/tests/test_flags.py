@@ -28,10 +28,34 @@ def draft(stem: str, position: int = 1) -> Draft:
         (set(), "Short", 0.9),
         ({"duplicate"}, "A long enough stem", 1.0),
         ({"no_answer", "ambiguous_type", "duplicate_options", "too_long"}, "x", 0.0),
+        ({"ocr"}, "A long enough stem", 0.9),
+        ({"ocr", "no_answer"}, "A long enough stem", 0.6),
     ],
 )
 def test_confidence(flags: set[str], stem: str, expected: float) -> None:
     assert confidence(flags, stem) == expected
+
+
+@pytest.mark.parametrize(
+    ("ocr_conf", "expected"),
+    [(None, 0.9), (1.0, 0.9), (0.8, 0.9), (0.75, 0.85), (0.5, 0.6), (0.0, 0.1)],
+)
+def test_ocr_confidence_below_0_8_lowers_the_score(ocr_conf: float | None, expected: float) -> None:
+    assert confidence({"ocr"}, "A long enough stem", ocr_conf) == expected
+
+
+def test_ocr_confidence_is_ignored_without_the_ocr_flag() -> None:
+    assert confidence(set(), "A long enough stem", 0.1) == 1.0
+
+
+def test_ocr_confidence_never_goes_below_zero() -> None:
+    assert confidence({"ocr", "no_answer", "ambiguous_type"}, "x", 0.0) == 0.0
+
+
+def test_low_ocr_confidence_adds_low_confidence() -> None:
+    score, flags = finalize({"ocr"}, "A long enough stem", 0.45)
+    assert score == 0.55
+    assert flags == ["low_confidence", "ocr"]
 
 
 def test_confidence_is_rounded_to_two_places() -> None:
