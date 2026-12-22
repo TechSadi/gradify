@@ -145,6 +145,26 @@ export function loadMigrationUrl(): string | undefined {
   return process.env['DIRECT_DATABASE_URL']?.trim() || undefined;
 }
 
+/** The operating-system variables a child process needs to start. Neither is a secret. */
+export interface HostEnv {
+  PATH?: string;
+  /** Windows only: many programs fail to start without it. */
+  SYSTEMROOT?: string;
+}
+
+/**
+ * PATH (Windows spells it Path) and SYSTEMROOT, for the import worker. Nothing else from the
+ * environment reaches a child process (lib/importProcess.ts, docs/SECURITY.md).
+ */
+export function readHostEnv(): HostEnv {
+  const path = process.env['PATH'] ?? process.env['Path'];
+  const systemRoot = process.env['SYSTEMROOT'] ?? process.env['SystemRoot'];
+  return {
+    ...(path !== undefined && { PATH: path }),
+    ...(systemRoot !== undefined && { SYSTEMROOT: systemRoot }),
+  };
+}
+
 function readEnvFile(): void {
   const file = resolve('.env');
   // Variables that are already set win over the file.

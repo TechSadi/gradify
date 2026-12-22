@@ -18,6 +18,7 @@ import request from 'supertest';
 import { z } from 'zod';
 import { AppModule } from './app.module';
 import { SCHEDULER_OPTIONS } from './realtime/deadlineScheduler';
+import { JOB_RUNNER_OPTIONS } from './modules/jobs/jobRunner';
 import { configureApp } from './app.setup';
 import { Public } from './common/decorators/public.decorator';
 import { AppError } from './common/errors/appError';
@@ -137,6 +138,8 @@ describe('HTTP setup', () => {
     })
       // No database here, so nothing to recover on boot.
       .overrideProvider(SCHEDULER_OPTIONS)
+      .useValue({ bootRecovery: false })
+      .overrideProvider(JOB_RUNNER_OPTIONS)
       .useValue({ bootRecovery: false })
       .compile();
     app = module.createNestApplication<NestExpressApplication>({

@@ -55,6 +55,7 @@ export const ERROR_MESSAGES = {
   IMPORT_FILE_INVALID: 'Upload a PDF or Word (.docx) file up to 20 MB.',
   IMPORT_FAILED: 'We couldn’t read this file. Try exporting it again as PDF.',
   STORAGE_UNAVAILABLE: 'File uploads aren’t available right now. Try again later.',
+  IMPORT_NOT_RETRYABLE: 'This import can’t be retried. Upload the file again.',
 } as const satisfies Record<string, string>;
 
 export type ErrorCode = keyof typeof ERROR_MESSAGES;

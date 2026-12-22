@@ -124,8 +124,8 @@ While the server shuts down (after `server:restarting`) a new event is dropped w
 
 | Event | Direction | Payload | Who may send it | Response |
 | --- | --- | --- | --- | --- |
-| `import:progress` | server → `teacher:<userId>` | `{ jobId, examId, stage: 'reading'\|'ocr'\|'finding_questions'\|'matching_key', progress: 0–100, page?: number, pageCount?: number }` | Server only. At most every 500 ms per job | Processing screen updates its step list and bar ("Reading scanned pages (OCR)") |
-| `import:done` | server → `teacher:<userId>` | `{ jobId, examId, status: 'review'\|'failed', draftCount?, needsAttention?, error? }` | Server only | Moves to the review step, or shows the failure message with Retry. Also triggers the optional email |
+| `import:progress` | server → `teacher:<userId>` | `{ jobId, examId, stage: 'reading'\|'ocr'\|'finding_questions'\|'matching_key', progress: 0–100, page?: number, pageCount?: number }` | Server only (`JobRunner`), after the progress is written to the job. A new stage is sent at once; the same stage at most every 500 ms per job (`IMPORT_PROGRESS_INTERVAL_MS`), keeping only the latest line | Processing screen updates its step list and bar ("Reading scanned pages (OCR)"); an `ocr` event also shows the OCR row |
+| `import:done` | server → `teacher:<userId>` | `{ jobId, examId, status: 'review'\|'failed', draftCount?, needsAttention?, error? }`. On `review`, `draftCount` and `needsAttention` (the drafts with at least one flag) are set. On `failed`, `error` is an `ImportJobErrorCode` (`IMPORT_FILE_INVALID` or `IMPORT_FAILED`), never text; the client shows `ERROR_MESSAGES[error]` | Server only (`JobRunner`), after the commit: at the end of a run, and from boot recovery when a stuck job runs out of attempts (`failed`, `IMPORT_FAILED`) | Moves to the review step, or shows the failure message with Retry (while the job can still be retried; the client refetches the job for `canRetry`). The optional email is a later step |
 
 Import progress is also readable with `GET /api/imports/:id`, so a teacher who reloads or leaves and comes back sees the current state ("You can leave this page.").
 

@@ -111,6 +111,15 @@ Then run its tests from the root of the repo. The environment doesn't need to be
 pnpm py:test
 ```
 
+For the API to run imports in `pnpm dev`, point `IMPORT_PYTHON_BIN` in `apps/api/.env` at this
+venv's Python, as an absolute path (the worker runs in a temp folder, so a relative path doesn't
+work), then restart `pnpm dev`:
+
+- Windows: `IMPORT_PYTHON_BIN=C:/path/to/repo/workers/import/.venv/Scripts/python.exe`
+- macOS and Linux: `IMPORT_PYTHON_BIN=/path/to/repo/workers/import/.venv/bin/python`
+
+The Docker image has its own venv at `/opt/venv` and sets `IMPORT_PYTHON_BIN` itself.
+
 After pulling changes to `workers/import/pyproject.toml`, install again with
 `.venv\Scripts\python -m pip install -e ".[dev]"` (from `workers/import`).
 
@@ -243,7 +252,7 @@ run this again **before** you push to `main`.
 | `RESEND_API_KEY`           | Resend API key                                                                     |
 | `EMAIL_FROM`               | `onboarding@resend.dev`, or `no-reply@<your domain>` once Resend has verified it   |
 | `SENTRY_DSN`               | Optional: DSN of a Sentry project for the API                                      |
-| `IMPORT_PYTHON_BIN`        | `/opt/venv/bin/python` (not used until the import worker is in the image)          |
+| `IMPORT_PYTHON_BIN`        | `/opt/venv/bin/python` (the image sets it too)                                     |
 | `IMPORT_MAX_MEMORY_KB`     | `300000`                                                                           |
 | `LOG_LEVEL`                | `info`                                                                             |
 

@@ -83,6 +83,22 @@ describe('/api/imports', () => {
       .post('/api/imports')
       .send({ examId: who.exam.id, ...body });
 
+  /** One draft per entry, with those flags. */
+  const addDrafts = (jobId: string, flags: string[][]) =>
+    db.prisma.importDraft.createMany({
+      data: flags.map((list, index) => ({
+        jobId,
+        position: index + 1,
+        page: 1,
+        rawText: 'Water is wet.',
+        proposedType: 'true_false' as const,
+        stem: 'Water is wet.',
+        options: [true, false],
+        confidence: 1,
+        flags: list,
+      })),
+    });
+
   const storedBytes = async (userId: string) => {
     const { _sum } = await db.prisma.usageCounter.aggregate({
       where: { userId },
@@ -352,6 +368,166 @@ describe('/api/imports', () => {
       expect(JSON.stringify(res.body)).not.toContain(key);
       await other.api().get(`/api/imports/${UNKNOWN_ID}`).expect(404);
       await other.api().get('/api/imports/not-a-uuid').expect(400);
+    });
+  });
+
+  describe('GET /:id view', () => {
+    it('counts the drafts and those that need attention', async () => {
+      const who = await signedIn();
+      const { key, name } = await upload(who, minimalPdf());
+      const created = await create(who, { key, name }).expect(201);
+      expect(created.body).toMatchObject({
+        pageCount: null,
+        scanned: false,
+        draftCount: 0,
+        needsAttention: 0,
+        canRetry: false,
+      });
+      await db.prisma.importJob.update({
+        where: { id: created.body.id },
+        data: { status: 'review', progress: 100, pageCount: 3, scannedPages: [2] },
+      });
+      await addDrafts(created.body.id, [[], ['ocr', 'low_confidence'], ['no_answer']]);
+
+      const res = await who.api().get(`/api/imports/${created.body.id}`).expect(200);
+
+      expect(importJobViewSchema.parse(res.body)).toEqual(res.body);
+      expect(res.body).toMatchObject({
+        status: 'review',
+        pageCount: 3,
+        scanned: true,
+        draftCount: 3,
+        needsAttention: 2,
+        canRetry: false,
+      });
+    });
+  });
+
+  describe('POST /:id/retry', () => {
+    /** A job of `who` that failed after writing a draft. */
+    const failedJob = async (who: Teacher) => {
+      const { key, name } = await upload(who, minimalPdf());
+      const created = await create(who, { key, name }).expect(201);
+      const id = created.body.id as string;
+      await db.prisma.importJob.update({
+        where: { id },
+        data: {
+          status: 'failed',
+          error: 'IMPORT_FAILED',
+          stage: 'ocr',
+          progress: 40,
+          attempts: 2,
+          pageCount: 2,
+          scannedPages: [2],
+          startedAt: new Date(),
+          finishedAt: new Date(),
+        },
+      });
+      await addDrafts(id, [[]]);
+      return { id, key };
+    };
+
+    it('queues a failed job again once, and wakes the runner', async () => {
+      const who = await signedIn();
+      const { id, key } = await failedJob(who);
+      const wakes = queue.wakes;
+
+      const res = await who.api().post(`/api/imports/${id}/retry`).expect(200);
+
+      expect(importJobViewSchema.parse(res.body)).toEqual(res.body);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.body).toMatchObject({
+        id,
+        status: 'queued',
+        stage: null,
+        progress: 0,
+        errorCode: null,
+        draftCount: 0,
+        needsAttention: 0,
+        canRetry: false,
+      });
+      const job = await db.prisma.importJob.findUniqueOrThrow({ where: { id } });
+      expect(job).toMatchObject({
+        status: 'queued',
+        attempts: 0,
+        error: null,
+        startedAt: null,
+        finishedAt: null,
+      });
+      expect(job.retriedAt).toBeInstanceOf(Date);
+      expect(await db.prisma.importDraft.count({ where: { jobId: id } })).toBe(0);
+      expect(queue.wakes).toBe(wakes + 1);
+      // The same upload is used again.
+      expect(storage.versionCount(key)).toBe(1);
+    });
+
+    it('refuses a second retry with 409', async () => {
+      const who = await signedIn();
+      const { id } = await failedJob(who);
+      await who.api().post(`/api/imports/${id}/retry`).expect(200);
+      // It failed again.
+      await db.prisma.importJob.update({
+        where: { id },
+        data: { status: 'failed', error: 'IMPORT_FAILED' },
+      });
+      const view = await who.api().get(`/api/imports/${id}`).expect(200);
+      expect(view.body.canRetry).toBe(false);
+
+      const res = await who.api().post(`/api/imports/${id}/retry`).expect(409);
+
+      expect(res.body.error).toMatchObject({
+        code: 'IMPORT_NOT_RETRYABLE',
+        message: 'This import can’t be retried. Upload the file again.',
+      });
+      expect((await db.prisma.importJob.findUniqueOrThrow({ where: { id } })).status).toBe(
+        'failed',
+      );
+    });
+
+    it.each(['queued', 'processing', 'review'] as const)(
+      'refuses a %s job with 409',
+      async (status) => {
+        const who = await signedIn();
+        const { id } = await failedJob(who);
+        await db.prisma.importJob.update({ where: { id }, data: { status, error: null } });
+
+        const res = await who.api().post(`/api/imports/${id}/retry`).expect(409);
+
+        expect(res.body.error.code).toBe('IMPORT_NOT_RETRYABLE');
+        expect((await db.prisma.importJob.findUniqueOrThrow({ where: { id } })).status).toBe(
+          status,
+        );
+      },
+    );
+
+    it('answers 404 for another teacher’s job and leaves it alone', async () => {
+      const owner = await signedIn();
+      const other = await signedIn();
+      const { id } = await failedJob(owner);
+
+      const res = await other.api().post(`/api/imports/${id}/retry`).expect(404);
+
+      expect(res.body.error.code).toBe('NOT_FOUND');
+      const job = await db.prisma.importJob.findUniqueOrThrow({ where: { id } });
+      expect(job).toMatchObject({ status: 'failed', retriedAt: null });
+      expect(await db.prisma.importDraft.count({ where: { jobId: id } })).toBe(1);
+      await other.api().post(`/api/imports/${UNKNOWN_ID}/retry`).expect(404);
+      await other.api().post('/api/imports/not-a-uuid/retry').expect(400);
+    });
+
+    it('needs a signed-in teacher', async () => {
+      await t.http().post(`/api/imports/${UNKNOWN_ID}/retry`).expect(401);
+    });
+
+    it('shares the imports rate limit', async () => {
+      const who = await signedIn();
+      const { id } = await failedJob(who);
+      // failedJob used 2 of the 10 calls.
+      for (let i = 0; i < 8; i++) await uploadUrl(who).expect(200);
+
+      const res = await who.api().post(`/api/imports/${id}/retry`).expect(429);
+
+      expect(res.body.error.code).toBe('RATE_LIMITED');
     });
   });
 

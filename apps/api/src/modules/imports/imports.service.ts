@@ -120,7 +120,49 @@ export class ImportsService {
       select: IMPORT_JOB_SELECT,
     });
     if (!job) throw new AppError('NOT_FOUND');
-    return toImportJobView(job);
+    const [draftCount, needsAttention] = await Promise.all([
+      this.prisma.importDraft.count({ where: { jobId: id } }),
+      this.prisma.importDraft.count({ where: { jobId: id, NOT: { flags: { isEmpty: true } } } }),
+    ]);
+    return toImportJobView(job, { draftCount, needsAttention });
+  }
+
+  /**
+   * A failed job goes back to the queue, once (docs/ARCHITECTURE.md › Import and OCR pipeline):
+   * the same upload, a fresh run. Its drafts, if any, go.
+   */
+  async retry(ownerId: string, id: string): Promise<ImportJobView> {
+    await this.countRequest(ownerId);
+    const owned = await this.prisma.importJob.findFirst({
+      where: { id, ownerId },
+      select: { id: true },
+    });
+    if (!owned) throw new AppError('NOT_FOUND');
+
+    await this.prisma.transaction(async (tx) => {
+      const { count } = await tx.importJob.updateMany({
+        where: { id, ownerId, status: 'failed', retriedAt: null },
+        data: {
+          status: 'queued',
+          retriedAt: new Date(),
+          attempts: 0,
+          error: null,
+          stage: null,
+          progress: 0,
+          pageCount: null,
+          ocrPages: 0,
+          scannedPages: [],
+          skippedPages: [],
+          startedAt: null,
+          finishedAt: null,
+        },
+      });
+      if (count === 0) throw new AppError('IMPORT_NOT_RETRYABLE');
+      await tx.importDraft.deleteMany({ where: { jobId: id } });
+    });
+
+    this.queue.wake();
+    return this.get(ownerId, id);
   }
 
   /**
@@ -161,7 +203,7 @@ export class ImportsService {
     }
   }
 
-  /** One bucket for both POSTs: 10 an hour per teacher. */
+  /** One bucket for every POST (upload URL, create, retry): 10 an hour per teacher. */
   private async countRequest(ownerId: string): Promise<void> {
     const { max, windowMs } = IMPORT_RATE_LIMIT;
     refuseIfOver(await this.store.hit(rateLimitKey('imports', ownerId), max, windowMs));

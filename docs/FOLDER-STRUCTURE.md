@@ -55,7 +55,7 @@ gradify/
 │               └── deadline.ts       # deadline maths incl. pause/resume
 ├── apps/
 │   ├── api/                          # @gradify/api — NestJS 11
-│   │   ├── Dockerfile                # node 22 slim, built from the repo root; tesseract + python venv (workers/import) from phase 4
+│   │   ├── Dockerfile                # node:22-trixie-slim (Python 3.13), built from the repo root; python venv at /opt/venv (workers/import), build, runtime with tesseract
 │   │   ├── jest.config.js            # unit tests; jest.int.config.js for integration tests
 │   │   ├── webpack.config.js         # nest build: bundles packages/shared into dist/main.js
 │   │   ├── render.yaml               # Render Blueprint: one free web service, every env var listed without its value
@@ -88,7 +88,7 @@ gradify/
 │   │       │   ├── exams/
 │   │       │   ├── questions/
 │   │       │   ├── dashboard/        #   the stat cards
-│   │       │   ├── imports/          #   upload URL, create (inspect.ts: magic bytes, ZIP limits, SHA-256), get
+│   │       │   ├── imports/          #   upload URL, create (inspect.ts: magic bytes, ZIP limits, SHA-256), get, retry
 │   │       │   ├── sessions/
 │   │       │   ├── student/          #   join, token, attempt read/start/submit/result
 │   │       │   ├── attempts/         #   start, read, watch, saveAnswer, finalize; responseFit.ts (response fits the question)
@@ -101,7 +101,7 @@ gradify/
 │   │       │   ├── limits/           #   LimitsService: check, consume (usage_counters)
 │   │       │   ├── audit/
 │   │       │   ├── email/            #   EmailService, transports/ (SMTP, Resend), templates/*.tsx
-│   │       │   └── jobs/             #   JobQueue (jobQueue.ts), JobRunner, MaintenanceService
+│   │       │   └── jobs/             #   jobQueue.ts (JobQueue), jobRunner.ts (JobRunner), jobs.module.ts; MaintenanceService later
 │   │       ├── realtime/
 │   │       │   ├── realtime.module.ts # RealtimeModule: provides the gateway (imports LiveModule)
 │   │       │   ├── gateway.ts        # Socket.IO setup on Nest's HTTP server, registers handlers
@@ -122,7 +122,7 @@ gradify/
 │   │           ├── keyedLock.ts      # in-memory mutex per key (attempt:<id>, session:<id>)
 │   │           ├── storage/          # B2 client, presign, keys, StorageService (deletes every version), cors.ts
 │   │           ├── redis.ts          # Upstash client with in-memory fallback
-│   │           ├── importProcess.ts  # spawns the Python worker with limits
+│   │           ├── importProcess.ts  # spawns the Python worker: python -I, env allow-list, prlimit (Linux), timeout, stdout cap
 │   │           └── ids.ts            # join codes, uuidv7 (ids needed before the insert)
 │   └── web/                          # @gradify/web — Next.js 15 App Router
 │       ├── next.config.ts            # rewrites /api/* → API_ORIGIN, security headers, CSP

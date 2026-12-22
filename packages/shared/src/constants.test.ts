@@ -119,6 +119,14 @@ describe('constants', () => {
     expect(constants.IMPORT_RATE_LIMIT).toEqual({ max: 10, windowMs: 3_600_000 });
   });
 
+  it('match the import runner limits in ARCHITECTURE.md and SOCKET-EVENTS.md', () => {
+    expect(constants.IMPORT_PROGRESS_INTERVAL_MS).toBe(500);
+    expect(constants.IMPORT_STUCK_AFTER_MS).toBe(10 * 60_000);
+    expect(constants.IMPORT_TIMEOUT_MS).toBe(5 * 60_000);
+    expect(constants.IMPORT_CPU_SECONDS).toBe(240);
+    expect(constants.IMPORT_STDOUT_MAX_BYTES).toBe(5 * 1024 * 1024);
+  });
+
   it('match the live classroom timings in SOCKET-EVENTS.md and ARCHITECTURE.md', () => {
     expect(constants.ROSTER_BATCH_MS).toBe(1_000);
     expect(constants.LOBBY_COUNT_INTERVAL_MS).toBe(2_000);

@@ -491,24 +491,32 @@ model SessionStats {
 
 /// Also the job queue.
 model ImportJob {
-  id         String       @id @default(uuid(7)) @db.Uuid
-  ownerId    String       @map("owner_id") @db.Uuid
-  examId     String       @map("exam_id") @db.Uuid
-  fileKey    String       @map("file_key")
-  fileName   String       @map("file_name")
-  fileHash   String       @map("file_hash")
-  fileSize   Int          @map("file_size")
-  mime       String
-  status     ImportStatus @default(uploaded)
-  stage      ImportStage?
-  progress   Int          @default(0)
-  pageCount  Int?         @map("page_count")
-  ocrPages   Int          @default(0) @map("ocr_pages")
-  error      String?
-  attempts   Int          @default(0)
-  startedAt  DateTime?    @map("started_at") @db.Timestamptz(3)
-  finishedAt DateTime?    @map("finished_at") @db.Timestamptz(3)
-  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  id           String       @id @default(uuid(7)) @db.Uuid
+  ownerId      String       @map("owner_id") @db.Uuid
+  examId       String       @map("exam_id") @db.Uuid
+  fileKey      String       @map("file_key")
+  fileName     String       @map("file_name")
+  fileHash     String       @map("file_hash")
+  fileSize     Int          @map("file_size")
+  mime         String
+  status       ImportStatus @default(uploaded)
+  stage        ImportStage?
+  progress     Int          @default(0)
+  pageCount    Int?         @map("page_count")
+  ocrPages     Int          @default(0) @map("ocr_pages")
+  /// Pages with almost no text layer, from the worker's done line (1-based).
+  scannedPages Int[]        @default([]) @map("scanned_pages")
+  /// Scanned pages not read because of the monthly OCR limit: "Not read".
+  skippedPages Int[]        @default([]) @map("skipped_pages")
+  /// An error code (IMPORT_FAILED, IMPORT_FILE_INVALID), never free text.
+  error        String?
+  /// Claims of this job; a stuck job is requeued at boot only while below 2.
+  attempts     Int          @default(0)
+  startedAt    DateTime?    @map("started_at") @db.Timestamptz(3)
+  finishedAt   DateTime?    @map("finished_at") @db.Timestamptz(3)
+  /// Set by the one retry a failed job is allowed.
+  retriedAt    DateTime?    @map("retried_at") @db.Timestamptz(3)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
 
   owner  User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   exam   Exam          @relation(fields: [examId], references: [id], onDelete: Cascade)

@@ -81,6 +81,11 @@ const JOB: ImportJobView = {
   progress: 0,
   errorCode: null,
   createdAt: '2026-12-22T10:00:00.000Z',
+  pageCount: null,
+  scanned: false,
+  draftCount: 0,
+  needsAttention: 0,
+  canRetry: false,
 };
 
 const pdf = (name = 'paper.pdf') => new File(['%PDF-1.7\n'], name, { type: 'application/pdf' });

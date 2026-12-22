@@ -41,6 +41,7 @@ const DOCUMENTED_CODES = [
   'IMPORT_FILE_INVALID',
   'IMPORT_FAILED',
   'STORAGE_UNAVAILABLE',
+  'IMPORT_NOT_RETRYABLE',
 ];
 
 describe('errors', () => {
@@ -50,6 +51,12 @@ describe('errors', () => {
 
   it.each(ERROR_CODES)('%s has a default message', (code) => {
     expect(ERROR_MESSAGES[code].trim()).not.toBe('');
+  });
+
+  it('tells the teacher to upload again when an import can’t be retried', () => {
+    expect(ERROR_MESSAGES.IMPORT_NOT_RETRYABLE).toBe(
+      'This import can’t be retried. Upload the file again.',
+    );
   });
 
   it('never explains an internal error', () => {

@@ -36,6 +36,17 @@ export class ImportsController {
     return this.imports.create(user.id, body);
   }
 
+  /** A failed job, queued again; allowed once. */
+  @Post(':id/retry')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  retry(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', uuidParam) id: string,
+  ): Promise<ImportJobView> {
+    return this.imports.retry(user.id, id);
+  }
+
   @Get(':id')
   @Header('Cache-Control', 'no-store')
   get(

@@ -18,6 +18,7 @@ services:
       paths:
         - apps/api/**
         - packages/shared/**
+        - workers/import/**
         - package.json
         - pnpm-lock.yaml
         - pnpm-workspace.yaml
@@ -26,6 +27,7 @@ services:
       ignoredPaths:
         - apps/api/test/**
         - apps/api/**/*.spec.ts
+        - workers/import/tests/**
     # `sync: false`: the value is set in the Render dashboard, never here. Render asks for them
     # when the Blueprint is created; add variables that come later in the dashboard by hand.
     # Not listed: PORT and RENDER_GIT_COMMIT (set by Render), SMTP_* (development only).

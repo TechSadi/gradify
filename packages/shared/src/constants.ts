@@ -124,6 +124,18 @@ export const PRESIGN_GET_TTL_S = 600;
 export const ZIP_MAX_UNCOMPRESSED = 100 * MB;
 export const ZIP_MAX_ENTRIES = 1_000;
 
+// Running imports (docs/ARCHITECTURE.md, Background work and Import and OCR pipeline)
+/** import:progress goes to the teacher, and progress is written, at most once per this per job. */
+export const IMPORT_PROGRESS_INTERVAL_MS = 500;
+/** A job still `processing` this long after it started is stuck: at boot it is requeued once. */
+export const IMPORT_STUCK_AFTER_MS = 10 * 60_000;
+/** Wall-clock limit of one worker run. */
+export const IMPORT_TIMEOUT_MS = 5 * 60_000;
+/** CPU-time limit of one worker run (`prlimit --cpu`). */
+export const IMPORT_CPU_SECONDS = 240;
+/** The worker's stdout is cut off, and the run failed, past this. */
+export const IMPORT_STDOUT_MAX_BYTES = 5 * MB;
+
 // Sockets
 export const SOCKET_ACK_TIMEOUT_MS = 8_000;
 /** session:end submits every open attempt before its ack, so a large class takes longer. */

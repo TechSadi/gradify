@@ -106,6 +106,11 @@ describe('importJobViewSchema', () => {
     progress: 0,
     errorCode: null,
     createdAt: '2026-12-22T10:00:00.000Z',
+    pageCount: null,
+    scanned: false,
+    draftCount: 0,
+    needsAttention: 0,
+    canRetry: false,
   };
 
   it('describes a job', () => {
@@ -116,8 +121,31 @@ describe('importJobViewSchema', () => {
       stage: 'ocr',
       progress: 40,
       errorCode: 'IMPORT_FAILED',
+      canRetry: true,
     };
     expect(importJobViewSchema.parse(failed)).toEqual(failed);
+    const review = {
+      ...view,
+      status: 'review',
+      progress: 100,
+      pageCount: 4,
+      scanned: true,
+      draftCount: 12,
+      needsAttention: 3,
+    };
+    expect(importJobViewSchema.parse(review)).toEqual(review);
+  });
+
+  it.each([
+    ['a missing draft count', { draftCount: undefined }],
+    ['a negative draft count', { draftCount: -1 }],
+    ['a fractional attention count', { needsAttention: 1.5 }],
+    ['a page count of 0', { pageCount: 0 }],
+    ['scanned as a string', { scanned: 'yes' }],
+    ['a missing canRetry', { canRetry: undefined }],
+    ['an unknown error code', { status: 'failed', errorCode: 'IMPORT_NOT_RETRYABLE' }],
+  ])('refuses %s', (_name, change) => {
+    expect(importJobViewSchema.safeParse({ ...view, ...change }).success).toBe(false);
   });
 
   it('never carries the storage key', () => {

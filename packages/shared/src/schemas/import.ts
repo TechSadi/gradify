@@ -118,6 +118,15 @@ export const importJobViewSchema = z.strictObject({
   progress: z.int().min(0).max(100),
   errorCode: z.enum(IMPORT_JOB_ERROR_CODES).nullable(),
   createdAt: z.iso.datetime(),
+  /** Known once the worker has read the file. */
+  pageCount: z.int().min(1).nullable(),
+  /** True when any page had no text layer (read with OCR, or skipped over the monthly limit). */
+  scanned: z.boolean(),
+  draftCount: z.int().min(0),
+  /** Drafts with at least one flag. */
+  needsAttention: z.int().min(0),
+  /** A failed job that was not retried yet (POST /api/imports/:id/retry, once). */
+  canRetry: z.boolean(),
 });
 export type ImportJobView = z.infer<typeof importJobViewSchema>;
 

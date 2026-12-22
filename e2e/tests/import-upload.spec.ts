@@ -88,6 +88,11 @@ async function fakeStorage(page: Page) {
         stage: null,
         progress: 0,
         errorCode: null,
+        pageCount: null,
+        scanned: false,
+        draftCount: 0,
+        needsAttention: 0,
+        canRetry: false,
         createdAt: new Date().toISOString(),
       },
     });

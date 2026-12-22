@@ -12,6 +12,7 @@ function fakeDb(storedBytes: bigint | null = 0n) {
     usageCounter: {
       aggregate: jest.fn().mockResolvedValue({ _sum: { storageBytes: storedBytes } }),
       upsert: jest.fn().mockResolvedValue({}),
+      findUnique: jest.fn().mockResolvedValue(null),
     },
   };
 }
@@ -76,6 +77,55 @@ describe('LimitsService', () => {
         create: { userId: USER, period: '2026-12', storageBytes: 1_234n },
         update: { storageBytes: { increment: 1_234n } },
       });
+    });
+  });
+
+  describe('ocrPages', () => {
+    it('adds OCR pages as a whole number to the current month', async () => {
+      const db = fakeDb();
+      const now = new Date('2026-12-22T10:00:00Z');
+
+      await service(db).consume(db as unknown as Tx, USER, 'ocrPages', 3, now);
+
+      expect(db.usageCounter.upsert).toHaveBeenCalledWith({
+        where: { userId_period: { userId: USER, period: '2026-12' } },
+        create: { userId: USER, period: '2026-12', ocrPages: 3 },
+        update: { ocrPages: { increment: 3 } },
+      });
+    });
+
+    it('gives the OCR pages left this month on the teacher’s plan', async () => {
+      const db = fakeDb();
+      db.usageCounter.findUnique.mockResolvedValue({ ocrPages: 12 });
+      const now = new Date('2026-12-22T10:00:00Z');
+
+      await expect(service(db).remaining(USER, 'ocrPages', now)).resolves.toBe(
+        PLANS.free.ocrPagesPerMonth - 12,
+      );
+      expect(db.usageCounter.findUnique).toHaveBeenCalledWith({
+        where: { userId_period: { userId: USER, period: '2026-12' } },
+        select: { ocrPages: true },
+      });
+    });
+
+    it('gives the whole allowance when nothing was counted this month', async () => {
+      await expect(service(fakeDb()).remaining(USER, 'ocrPages')).resolves.toBe(
+        PLANS.free.ocrPagesPerMonth,
+      );
+    });
+
+    it('never gives fewer than 0 pages', async () => {
+      const db = fakeDb();
+      db.usageCounter.findUnique.mockResolvedValue({ ocrPages: PLANS.free.ocrPagesPerMonth + 7 });
+
+      await expect(service(db).remaining(USER, 'ocrPages')).resolves.toBe(0);
+    });
+
+    it('gives 0 for a teacher who no longer exists', async () => {
+      const db = fakeDb();
+      db.user.findUnique.mockResolvedValue(null);
+
+      await expect(service(db).remaining(USER, 'ocrPages')).resolves.toBe(0);
     });
   });
 

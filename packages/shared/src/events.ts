@@ -6,6 +6,7 @@ import {
   MAX_TIME_SPENT_MS,
 } from './constants';
 import type { ErrorPayload } from './errors';
+import type { ImportJobErrorCode } from './schemas/import';
 // Type only: schemas/student.ts imports this file at runtime.
 import type { AttemptResult } from './schemas/student';
 import { CLIENT_INTEGRITY_EVENT_TYPES } from './types/realtime';
@@ -156,9 +157,12 @@ export interface ServerEventPayloads {
     jobId: string;
     examId: string;
     status: 'review' | 'failed';
+    /** Set when `status` is `review`. */
     draftCount?: number;
+    /** Drafts with at least one flag; set when `status` is `review`. */
     needsAttention?: number;
-    error?: string;
+    /** Set when `status` is `failed`; the client shows its ERROR_MESSAGES text. */
+    error?: ImportJobErrorCode;
   };
   /** Only the id: the teacher's pages refetch what they show (GET /api/sessions, the dashboard). */
   'sessions:changed': { sessionId: string };

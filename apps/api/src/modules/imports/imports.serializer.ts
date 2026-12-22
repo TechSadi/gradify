@@ -16,11 +16,26 @@ export const IMPORT_JOB_SELECT = {
   progress: true,
   error: true,
   createdAt: true,
+  pageCount: true,
+  scannedPages: true,
+  retriedAt: true,
 } as const satisfies Prisma.ImportJobSelect;
 
 export type ImportJobRow = Prisma.ImportJobGetPayload<{ select: typeof IMPORT_JOB_SELECT }>;
 
-export function toImportJobView(job: ImportJobRow): ImportJobView {
+/** Counted by the caller from import_drafts; a job without drafts has none of either. */
+export interface ImportDraftCounts {
+  draftCount: number;
+  /** Drafts with at least one flag. */
+  needsAttention: number;
+}
+
+const NO_DRAFTS: ImportDraftCounts = { draftCount: 0, needsAttention: 0 };
+
+export function toImportJobView(
+  job: ImportJobRow,
+  counts: ImportDraftCounts = NO_DRAFTS,
+): ImportJobView {
   return {
     id: job.id,
     examId: job.examId,
@@ -31,6 +46,12 @@ export function toImportJobView(job: ImportJobRow): ImportJobView {
     progress: job.progress,
     errorCode: errorCodeOf(job),
     createdAt: job.createdAt.toISOString(),
+    pageCount: job.pageCount,
+    scanned: job.scannedPages.length > 0,
+    draftCount: counts.draftCount,
+    needsAttention: counts.needsAttention,
+    // Once: retry sets retriedAt (POST /api/imports/:id/retry).
+    canRetry: job.status === 'failed' && job.retriedAt === null,
   };
 }
 

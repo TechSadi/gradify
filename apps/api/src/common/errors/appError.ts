@@ -47,6 +47,7 @@ const HTTP_STATUS: Record<ErrorCode, number> = {
   IMPORT_FAILED: 422,
   // S3_* not set (only allowed outside production).
   STORAGE_UNAVAILABLE: 503,
+  IMPORT_NOT_RETRYABLE: 409,
 };
 
 export interface AppErrorOptions {
