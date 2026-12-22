@@ -100,6 +100,30 @@ export const ONE_MINUTE_WARNING_MS = 60_000;
 /** Seconds left at which the timer's aria-live region speaks (DESIGN-NOTES §11). */
 export const TIMER_ANNOUNCE_AT_SEC = [300, 60, 0] as const;
 
+// Import uploads (docs/ARCHITECTURE.md, Import and OCR pipeline and File storage)
+const MB = 1024 * 1024;
+/** Largest file a teacher may upload. The same as PLANS.free.uploadMaxBytes. */
+export const IMPORT_MAX_BYTES = 20 * MB;
+/** The file types an import accepts, as sent in Content-Type. */
+export const IMPORT_CONTENT_TYPES = [
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+] as const;
+export type ImportContentType = (typeof IMPORT_CONTENT_TYPES)[number];
+/** The file extension (without the dot) of each accepted type. */
+export const IMPORT_EXTENSIONS = {
+  'application/pdf': 'pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+} as const satisfies Record<ImportContentType, string>;
+export type ImportExtension = (typeof IMPORT_EXTENSIONS)[ImportContentType];
+/** How long a presigned upload (PUT) URL works. */
+export const PRESIGN_PUT_TTL_S = 300;
+/** How long a presigned download (GET) URL works. */
+export const PRESIGN_GET_TTL_S = 600;
+/** Zip-bomb guard for .docx files: total uncompressed size and number of entries. */
+export const ZIP_MAX_UNCOMPRESSED = 100 * MB;
+export const ZIP_MAX_ENTRIES = 1_000;
+
 // Sockets
 export const SOCKET_ACK_TIMEOUT_MS = 8_000;
 /** session:end submits every open attempt before its ack, so a large class takes longer. */
@@ -151,6 +175,8 @@ export const JOIN_ANOMALY = { maxWrongCodes: 200, windowMs: 60_000, flagMs: 15 *
 export const VERIFY_EMAIL_RATE_LIMIT: RateLimit = { max: 10, windowMs: 15 * 60_000 };
 /** POST /api/exams/:id/publish and POST /api/sessions/:id/duplicate, one bucket. */
 export const PUBLISH_RATE_LIMIT: RateLimit = { max: 30, windowMs: 3_600_000 };
+/** POST /api/imports/upload-url and POST /api/imports, one bucket. */
+export const IMPORT_RATE_LIMIT: RateLimit = { max: 10, windowMs: 3_600_000 };
 
 // REST, per participant
 /** POST /api/student/attempt/submit. Retries send the same key, so a few are plenty. */

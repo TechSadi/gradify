@@ -1,0 +1,86 @@
+import { PLANS } from '@gradify/shared';
+import type { PrismaService, Tx } from '../../prisma/prisma.service';
+import { LimitsService, usagePeriod } from './limits.service';
+
+const USER = '0192f0c4-5b7e-7c3a-9d1e-2f4a6b8c0d1e';
+const MB = 1024 * 1024;
+
+/** A database holding one free teacher whose counters add up to `storedBytes`. */
+function fakeDb(storedBytes: bigint | null = 0n) {
+  return {
+    user: { findUnique: jest.fn().mockResolvedValue({ plan: 'free' }) },
+    usageCounter: {
+      aggregate: jest.fn().mockResolvedValue({ _sum: { storageBytes: storedBytes } }),
+      upsert: jest.fn().mockResolvedValue({}),
+    },
+  };
+}
+
+const service = (db: ReturnType<typeof fakeDb>) =>
+  new LimitsService(db as unknown as PrismaService);
+
+describe('LimitsService', () => {
+  describe('check', () => {
+    it('allows a file up to the plan’s upload size', async () => {
+      const db = fakeDb();
+
+      await expect(
+        service(db).check(USER, 'uploadMaxBytes', PLANS.free.uploadMaxBytes),
+      ).resolves.toBeUndefined();
+      await expect(
+        service(db).check(USER, 'uploadMaxBytes', PLANS.free.uploadMaxBytes + 1),
+      ).rejects.toMatchObject({ code: 'LIMIT_REACHED', details: { limit: 'uploadMaxBytes' } });
+    });
+
+    it('adds up storage across every period, since files stay', async () => {
+      const db = fakeDb(BigInt(490 * MB));
+
+      await expect(service(db).check(USER, 'storageBytes', 10 * MB)).resolves.toBeUndefined();
+      await expect(service(db).check(USER, 'storageBytes', 10 * MB + 1)).rejects.toMatchObject({
+        code: 'LIMIT_REACHED',
+        details: { limit: 'storageBytes' },
+      });
+      expect(db.usageCounter.aggregate).toHaveBeenCalledWith({
+        where: { userId: USER },
+        _sum: { storageBytes: true },
+      });
+    });
+
+    it('counts a teacher without counters as having used nothing', async () => {
+      await expect(
+        service(fakeDb(null)).check(USER, 'storageBytes', PLANS.free.storageBytes),
+      ).resolves.toBeUndefined();
+    });
+
+    it('refuses a teacher who no longer exists', async () => {
+      const db = fakeDb();
+      db.user.findUnique.mockResolvedValue(null);
+
+      await expect(service(db).check(USER, 'storageBytes', 1)).rejects.toMatchObject({
+        code: 'UNAUTHENTICATED',
+      });
+    });
+  });
+
+  describe('consume', () => {
+    it('adds to the current UTC month’s row, inside the caller’s transaction', async () => {
+      const db = fakeDb();
+      const tx = fakeDb();
+      const now = new Date('2026-12-31T23:59:59Z');
+
+      await service(db).consume(tx as unknown as Tx, USER, 'storageBytes', 1_234, now);
+
+      expect(db.usageCounter.upsert).not.toHaveBeenCalled();
+      expect(tx.usageCounter.upsert).toHaveBeenCalledWith({
+        where: { userId_period: { userId: USER, period: '2026-12' } },
+        create: { userId: USER, period: '2026-12', storageBytes: 1_234n },
+        update: { storageBytes: { increment: 1_234n } },
+      });
+    });
+  });
+
+  it('names periods by UTC month', () => {
+    expect(usagePeriod(new Date('2027-01-01T00:30:00+01:00'))).toBe('2026-12');
+    expect(usagePeriod(new Date('2027-01-01T00:00:00Z'))).toBe('2027-01');
+  });
+});

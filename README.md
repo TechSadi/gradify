@@ -135,6 +135,7 @@ While working on a step, run only the specs it touches, for example
 | `pnpm db:seed`                 | Load demo data, or replace it                       |
 | `pnpm db:reset`                | Empty the local database, migrate and seed it       |
 | `pnpm db:studio`               | Browse the local database                           |
+| `pnpm storage:cors`            | Set the CORS rule on the B2 uploads bucket          |
 | `pnpm lint` / `pnpm typecheck` | Check code style and types                          |
 | `pnpm format` / `format:check` | Format with Prettier, or only check                 |
 | `pnpm test`                    | Unit tests                                          |
@@ -163,8 +164,12 @@ Keep every password and key below in a password manager, never in a file in this
       both connection strings: **pooled** (the host contains `-pooler`) and **direct**.
 - [ ] [Upstash](https://upstash.com): a Redis database in a nearby region. Copy the `rediss://` address.
 - [ ] [Backblaze B2](https://www.backblaze.com/cloud-storage): a **private** bucket and an application key
-      limited to that bucket. Uploads come later, but the API doesn't start in production without these
-      values. In the bucket's lifecycle settings, choose **Keep only the last version of the file**.
+      limited to that bucket. The API doesn't start in production without these values. In the bucket's
+      lifecycle settings, choose **Keep only the last version of the file**. Then let browsers upload to
+      it: with the `S3_*` values and `APP_ORIGIN` set (in `apps/api/.env` or the shell), run
+      `pnpm storage:cors` once. It allows `PUT` from `APP_ORIGIN` and `http://localhost:3000`. It needs a
+      key that can change bucket settings (`writeBuckets`), so use a master or admin key for this run only,
+      not the app's key.
 - [ ] [Resend](https://resend.com): an API key with sending access only. Without your own domain, send
       from `onboarding@resend.dev`; Resend then delivers only to your own address, so nobody else can
       verify an account yet.

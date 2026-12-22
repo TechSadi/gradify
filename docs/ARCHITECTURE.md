@@ -152,7 +152,7 @@ Argon2id via `@node-rs/argon2` (`memoryCost 19456 KiB, timeCost 2, parallelism 1
 | `DELETE /api/auth/google/link` | Signed in and verified (**Disconnect**). Removes the Google link and returns `UserDTO`. Refused for an account without a password, which could no longer sign in. | 400 `VALIDATION_ERROR` |
 | `GET /api/users/me` | The signed-in teacher as `UserDTO` (`packages/shared/src/schemas/user.ts`), including `passwordChangedAt` and `googleEmail` (the linked Google address). Open to unverified teachers. | 401 `UNAUTHENTICATED`, 401 `TOKEN_EXPIRED` |
 | `PATCH /api/users/me` | Signed in and verified. `updateUserSchema`: any of `name`, `displayTitle`, `school` (empty clears), `theme`, the three notification flags. Returns `UserDTO`. | 400 `VALIDATION_ERROR` |
-| `DELETE /api/users/me` | Signed in and verified. `{ confirmEmail, password? }`: `confirmEmail` must equal the account email (case-insensitive), and `password` is required and checked (counting towards the sign-in lockout) when the account has one. In `PrismaService.purge()`: audit rows lose `actorId`/`ip`/`userAgent`, then the user row is deleted and the cascades remove everything they own (exams, versions, sessions, participants, attempts, answers, imports, sign-in data). Then their open sockets are closed and `StorageCleanup.scheduleUserPurge` deletes their files in B2 (a no-op until uploads exist in phase 4). Clears this browser's cookies (204). 5 / 15 min / IP. | 400 `VALIDATION_ERROR` (email doesn’t match, password missing), 401 `INVALID_CREDENTIALS`, 423 `ACCOUNT_LOCKED`, 429 |
+| `DELETE /api/users/me` | Signed in and verified. `{ confirmEmail, password? }`: `confirmEmail` must equal the account email (case-insensitive), and `password` is required and checked (counting towards the sign-in lockout) when the account has one. In `PrismaService.purge()`: audit rows lose `actorId`/`ip`/`userAgent`, then the user row is deleted and the cascades remove everything they own (exams, versions, sessions, participants, attempts, answers, imports, sign-in data). Then their open sockets are closed and `StorageCleanup.scheduleUserPurge` deletes every version of their files in B2 under `imports/<uid>/` and `avatars/<uid>/`, after the response, in 3 tries (then logged; not yet a durable queue). Clears this browser's cookies (204). 5 / 15 min / IP. | 400 `VALIDATION_ERROR` (email doesn’t match, password missing), 401 `INVALID_CREDENTIALS`, 423 `ACCOUNT_LOCKED`, 429 |
 
 The Google redirect URI is `APP_URL/api/auth/google/callback`, which goes through the Vercel rewrite, so the cookie is set on the app's own domain.
 
@@ -483,12 +483,13 @@ Events go over the socket as `integrity:event { attemptId, type, at, durationMs?
 
 ```
 Teacher browser                     API (Node)                                  Python child process
-  │ POST /api/imports/upload-url ─▶ checks limits, makes key, presigned PUT (5 min)
+  │ POST /api/imports/upload-url ─▶ checks exam owner and limits, makes key, presigned PUT (5 min)
+  │   ◀── { key, url, headers, expiresAt }
   │ PUT file ─────────────────────────────────────────────────▶ B2 (private bucket)
-  │ POST /api/imports {key,name} ─▶ HEAD object: size ≤ 20 MB; download to /tmp;
+  │ POST /api/imports {examId,key,name} ─▶ HEAD object: size ≤ 20 MB; download to /tmp;
   │                                 magic bytes = %PDF or PK(docx with word/document.xml);
-  │                                 SHA-256; duplicate-file check; job status=queued;
-  │                                 jobRunner.wake()
+  │                                 ZIP checks; SHA-256; one transaction: job status=queued
+  │                                 + storageBytes; jobQueue.wake()
   │                                 ── spawn `python -m gradify_import --in /tmp/x --max-ocr-pages N` ─▶ extract, OCR, parse
   │ ◀── socket import:progress ──── reads JSON lines from stdout (stage, progress)  ◀── {"stage":"ocr","page":2,"of":4}
   │                                 final JSON → import_drafts rows; status=review ◀── {"stage":"done","drafts":[...]}
@@ -497,6 +498,12 @@ Teacher browser                     API (Node)                                  
   │ PATCH draft / approve / remove ▶ approved drafts → questions (source=import)
 ```
 
+- **Upload (step 4.1):**
+  - `POST /api/imports/upload-url` `{ examId, fileName, contentType, size }`: the exam must be the teacher's (else `NOT_FOUND`), then `uploadMaxBytes` and `storageBytes` are checked. The key is `imports/<userId>/<uploadId>/original.<ext>`, the extension taken from the content type. Answers `200 { key, url, headers: { Content-Type, Content-Length }, expiresAt }`; the browser PUTs the file with exactly those headers.
+  - `POST /api/imports` `{ examId, key, name }`: the key must match the caller's user id (else `NOT_FOUND`) and not be used by a job yet. Then HEAD (1 byte to 20 MB), download to a temp dir and inspect: `%PDF-`, or a ZIP with `word/document.xml` and no `vbaProject.bin`, at most 1,000 entries and 100 MB uncompressed (read from the central directory); SHA-256 of the file. A file that fails has every version deleted and the call answers 400 `IMPORT_FILE_INVALID`. Otherwise one transaction creates the job (`status=queued`, its id is the upload id from the key) and adds the size to `storageBytes`, answering `201` with the job (never the key). The temp dir is removed in `finally`.
+  - `GET /api/imports/:id`: owner only, else `NOT_FOUND`.
+  - Both POSTs share one rate limit: 10 an hour per teacher.
+  - Not built yet: the duplicate-file check (by SHA-256), a later step.
 - **Limits:** 20 MB per file, 50 OCR pages per month (`usage_counters.ocrPages`, counted per page actually OCR'd). A file needing more OCR pages than remain is processed up to the limit; remaining pages are listed as "Not read: monthly scan limit reached".
 - **Child process sandbox:** spawned with a clean env (no secrets, no `DATABASE_URL`), `cwd` = a fresh temp dir, `ulimit -v 300000` (≈ 300 MB) and `ulimit -t 240` via `prlimit` wrapper, wall-clock timeout 5 min, stdout capped at 5 MB. The Docker image runs the API as a non-root user. Temp files are deleted in `finally`.
 - **Extraction (Python):**
@@ -532,7 +539,7 @@ export const PLANS = {
 } as const;
 ```
 
-- `LimitsService.check(userId, key, amount)` reads `usage_counters` for the current UTC month; `consume()` increments inside the caller's transaction. Periods reset on the 1st of each month (UTC).
+- `LimitsService.check(userId, key, amount)` reads `usage_counters` for the current UTC month; `consume()` increments inside the caller's transaction. Periods reset on the 1st of each month (UTC). `storageBytes` is the exception: storage isn't monthly, so `check()` sums it over all of the user's periods (`consume()` still adds to the current one).
 - Warning at 80% (dashboard meter turns amber; optional email once per period), soft block at 100% on **new** actions only. A running exam is never interrupted by a limit.
 - The sidebar meter shows the most-used limit as a percentage ("41% · 412 of 1,000 attempts this month"). Settings › Plan and usage lists all of them. Both are hidden while `SHOW_PLANS` (`apps/web/src/lib/features.ts`) is `false` (SPEC.md, Free-plan limits).
 - Result history older than 12 months is deleted by a monthly cleanup (runs on first wake after the 1st).
@@ -550,7 +557,7 @@ No Redis queue on the free tier (Upstash's 500K commands a month would be eaten 
 | Work | How it runs |
 | --- | --- |
 | Auto-submit at deadlines, window close | `DeadlineScheduler` (The clock) |
-| Import jobs | `JobRunner`: `import_jobs` is the queue. `wake()` on enqueue and at boot claims the oldest `queued` job with `UPDATE … SET status='processing' WHERE id = (SELECT id … FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`. Concurrency 1 (memory). Jobs stuck in `processing` for > 10 min at boot are re-queued once, then failed. No polling when the queue is empty. |
+| Import jobs | `JobRunner`: `import_jobs` is the queue. `wake()` on enqueue and at boot claims the oldest `queued` job with `UPDATE … SET status='processing' WHERE id = (SELECT id … FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`. Concurrency 1 (memory). Jobs stuck in `processing` for > 10 min at boot are re-queued once, then failed. No polling when the queue is empty. In step 4.1 `JobQueue.wake()` only logs; the claim loop arrives with the worker step. |
 | Emails | Sent after the transaction commits, without the request waiting for them (`EmailService`, 3 retries after 1, 2 and 4 s for network errors, 5xx and 429; a final failure is logged with the user id and template, never the address or code, and goes to Sentry once it exists). Not critical-path. |
 | Cleanups (expired refresh tokens, email codes, old exports, history > 12 months) | `MaintenanceService` runs once on boot and then every 6 h **only while the process is awake**. Each is a single bounded `DELETE … WHERE … LIMIT 1000`. |
 | Nightly backup | GitHub Actions scheduled workflow at 02:00 UTC: `pg_dump` (Neon direct URL) → gzip → age-encrypt → B2 `gradify-backups/YYYY/MM/DD.sql.gz.age`, keep 30 days. Monthly restore drill into a Neon branch. |
@@ -571,11 +578,12 @@ Production uses the Resend HTTPS API (Render blocks SMTP). Development sends ove
 
 ## File storage (`lib/storage`)
 
-- Buckets: `gradify-uploads` (imports, page images, avatars), `gradify-backups`. Both private, no public access, CORS on uploads allows `PUT` from `APP_ORIGIN` only.
+- Buckets: `gradify-uploads` (imports, page images, avatars), `gradify-backups`. Both private, no public access. CORS on uploads allows `PUT` (with the `Content-Type` header) from `APP_ORIGIN` and `http://localhost:3000`, max age 1 h. `pnpm storage:cors` sets it (`apps/api/scripts/storage-cors.ts`): S3 `PutBucketCors` first, B2's native `b2_update_bucket` when that answers NotImplemented. It needs a key with `writeBuckets`, not the app's least-privilege key.
 - Keys: `imports/<userId>/<jobId>/original.<ext>`, `imports/<userId>/<jobId>/pages/<n>.png`, `avatars/<userId>/<uuid>.webp`. Never user-supplied names in keys.
-- Presigned PUT: 5 min, signed `Content-Type` and `Content-Length`. The API re-checks size and magic bytes after upload and deletes anything that fails.
+- Presigned PUT: 5 min, signed `Content-Type` and `Content-Length`. The API re-checks size and magic bytes after upload and deletes every version of anything that fails.
+- `StorageService` (`storage.service.ts`): `presignPut`, `presignGet`, `head`, `download`, `deleteAllVersions(key)`, `deletePrefixAllVersions(prefix)` (ListObjectVersions, then batched DeleteObjects with each VersionId). Without the `S3_*` values it answers 503 `STORAGE_UNAVAILABLE`. Integration tests swap in an in-memory fake that keeps versions (`test/support/fakeStorage.ts`).
 - Downloads: presigned GET, 10 min, `Content-Disposition: attachment` for originals.
-- `storageBytes` usage updated on upload and delete.
+- `storageBytes` usage updated on upload (step 4.1) and delete (when deleting files is built).
 
 ---
 
@@ -626,7 +634,7 @@ Each module folder holds `*.module.ts`, `*.controller.ts`, `*.service.ts`, `*.se
 
 Every REST error and every failed ack uses `{ code, message, details? }`. Codes are a string union in `packages/shared/src/errors.ts`; messages are safe to show. Unknown errors become `INTERNAL_ERROR` ("Something went wrong.") and are logged with the request id. The HTTP status of each code is in `apps/api/src/common/errors/appError.ts`. Framework errors are mapped to these codes and never show the framework's message; a body over 256 kB answers 413 with `VALIDATION_ERROR`. `details` of a `VALIDATION_ERROR` is a list of `{ path, message }` (at most 20).
 
-Codes: `VALIDATION_ERROR`, `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `FORBIDDEN`, `NOT_FOUND`, `RATE_LIMITED`, `INTERNAL_ERROR`, `EMAIL_TAKEN`, `INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `EMAIL_NOT_VERIFIED`, `CODE_INVALID`, `CODE_EXPIRED`, `TOO_MANY_ATTEMPTS`, `REFRESH_TOKEN_REUSED`, `RESET_TOKEN_INVALID`, `EXAM_INVALID`, `EXAM_IN_USE`, `LIMIT_REACHED`, `CODE_NOT_FOUND`, `EXAM_NOT_OPEN`, `EXAM_CLOSED`, `LATE_JOIN_OFF`, `SESSION_FULL`, `NAME_TAKEN`, `PARTICIPANT_REPLACED`, `SESSION_PAUSED`, `DEADLINE_PASSED`, `ATTEMPT_SUBMITTED`, `ATTEMPT_IN_PROGRESS`, `QUESTION_NOT_IN_EXAM`, `RESPONSE_INVALID`, `INVALID_TRANSITION`, `NO_STUDENTS`, `NO_STUDENTS_CONNECTED`, `IMPORT_FILE_INVALID`, `IMPORT_FAILED`.
+Codes: `VALIDATION_ERROR`, `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `FORBIDDEN`, `NOT_FOUND`, `RATE_LIMITED`, `INTERNAL_ERROR`, `EMAIL_TAKEN`, `INVALID_CREDENTIALS`, `ACCOUNT_LOCKED`, `EMAIL_NOT_VERIFIED`, `CODE_INVALID`, `CODE_EXPIRED`, `TOO_MANY_ATTEMPTS`, `REFRESH_TOKEN_REUSED`, `RESET_TOKEN_INVALID`, `EXAM_INVALID`, `EXAM_IN_USE`, `LIMIT_REACHED`, `CODE_NOT_FOUND`, `EXAM_NOT_OPEN`, `EXAM_CLOSED`, `LATE_JOIN_OFF`, `SESSION_FULL`, `NAME_TAKEN`, `PARTICIPANT_REPLACED`, `SESSION_PAUSED`, `DEADLINE_PASSED`, `ATTEMPT_SUBMITTED`, `ATTEMPT_IN_PROGRESS`, `QUESTION_NOT_IN_EXAM`, `RESPONSE_INVALID`, `INVALID_TRANSITION`, `NO_STUDENTS`, `NO_STUDENTS_CONNECTED`, `IMPORT_FILE_INVALID`, `IMPORT_FAILED`, `STORAGE_UNAVAILABLE` (503, "File uploads aren’t available right now. Try again later.").
 
 ## Configuration (`apps/api/src/config/env.ts`)
 

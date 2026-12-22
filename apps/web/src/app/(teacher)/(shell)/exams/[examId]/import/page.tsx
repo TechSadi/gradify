@@ -1,18 +1,9 @@
 import type { Metadata } from 'next';
-import { NotBuiltYet } from '@/components/common/NotBuiltYet';
-import { PageContainer } from '@/components/layout/PageContainer';
-import { PageHeader } from '@/components/layout/PageHeader';
-import { Card } from '@/components/ui/card';
+import { ImportScreen } from '@/features/import/ImportScreen';
 
 export const metadata: Metadata = { title: 'Import questions' };
 
-export default function ImportPage() {
-  return (
-    <PageContainer>
-      <PageHeader title="Import questions" eyebrow="Exams" />
-      <Card>
-        <NotBuiltYet />
-      </Card>
-    </PageContainer>
-  );
+export default async function ImportPage({ params }: { params: Promise<{ examId: string }> }) {
+  const { examId } = await params;
+  return <ImportScreen examId={examId} />;
 }

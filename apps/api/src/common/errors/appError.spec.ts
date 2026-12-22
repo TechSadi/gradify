@@ -46,9 +46,10 @@ describe('AppError', () => {
     expect(new AppError(code).status).toBe(status);
   });
 
-  it('only INTERNAL_ERROR is a server error', () => {
+  it('only INTERNAL_ERROR and STORAGE_UNAVAILABLE are server errors', () => {
     const serverErrors = ERROR_CODES.filter((code) => new AppError(code).status >= 500);
 
-    expect(serverErrors).toEqual(['INTERNAL_ERROR']);
+    expect(serverErrors).toEqual(['INTERNAL_ERROR', 'STORAGE_UNAVAILABLE']);
+    expect(new AppError('STORAGE_UNAVAILABLE').status).toBe(503);
   });
 });

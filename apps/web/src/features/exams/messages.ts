@@ -80,7 +80,6 @@ export const NEW_EXAM = {
       title: 'Import PDF or Word',
       description:
         'Upload an existing paper, even a scanned one. You review every question before it goes in.',
-      soon: 'Coming soon',
     },
     duplicate: {
       title: 'Duplicate an exam',
@@ -105,4 +104,6 @@ export const NEW_EXAM = {
   },
   cancel: 'Cancel',
   create: 'Create exam',
+  /** With Import picked (mockup: nextLabel). */
+  continueToUpload: 'Continue to upload',
 } as const;

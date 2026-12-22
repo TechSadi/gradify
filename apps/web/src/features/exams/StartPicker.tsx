@@ -3,8 +3,7 @@ import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { NEW_EXAM } from './messages';
 
-/** Import joins them in phase 4. */
-export type Start = 'blank' | 'duplicate';
+export type Start = 'blank' | 'import' | 'duplicate';
 
 interface StartPickerProps {
   value: Start;
@@ -32,8 +31,8 @@ export function StartPicker({ value, onChange, canDuplicate, labelledBy }: Start
         icon={FileUp}
         title={importPaper.title}
         description={importPaper.description}
-        badge={importPaper.soon}
-        disabled
+        checked={value === 'import'}
+        onSelect={() => onChange('import')}
       />
       <StartOption
         id="duplicate"

@@ -100,15 +100,38 @@ describe('NewExamScreen', () => {
     expect(push).not.toHaveBeenCalled();
   });
 
-  it('keeps Import off, and Duplicate off without exams', async () => {
+  it('keeps Duplicate off without exams, and Import on', async () => {
     stubApi({ 'GET /api/exams': listOf() });
     renderWithQuery(<NewExamScreen />);
 
     expect(await screen.findByText('You have no exams to duplicate yet.')).toBeDefined();
     const option = (name: string) => screen.getByRole<HTMLInputElement>('radio', { name });
-    expect(option('Import PDF or Word').disabled).toBe(true);
-    expect(screen.getByText('Coming soon')).toBeDefined();
+    expect(option('Import PDF or Word').disabled).toBe(false);
+    expect(screen.queryByText('Coming soon')).toBeNull();
     expect(option('Duplicate an exam').disabled).toBe(true);
+  });
+
+  it('creates the exam, then opens the upload when importing', async () => {
+    const ue = userEvent.setup();
+    const { bodyOf } = stubApi({ 'GET /api/exams': listOf(EXAM), 'POST /api/exams': created });
+    const { container } = renderWithQuery(<NewExamScreen />);
+
+    await ue.click(screen.getByRole('radio', { name: 'Import PDF or Word' }));
+    expect(
+      screen.getByRole<HTMLInputElement>('radio', { name: 'Import PDF or Word' }).checked,
+    ).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Create exam' })).toBeNull();
+    const next = screen.getByRole('button', { name: 'Continue to upload' });
+    expect(next.textContent).toBe('Continue to upload→');
+    await expectAccessible(container);
+
+    await ue.type(field('Exam title'), 'Quiz 1');
+    await ue.type(field('Time limit'), '20');
+    await ue.click(next);
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/exams/${NEW_ID}/import`));
+    expect(bodyOf('POST /api/exams')).toMatchObject({ title: 'Quiz 1', timeLimitSec: 1_200 });
+    expect(next).toHaveProperty('disabled', true);
   });
 
   it('duplicates an exam, sending only what was changed', async () => {

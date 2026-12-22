@@ -33,6 +33,10 @@ export function dateOf({ status, session, updatedAt }: ExamDTO, now: Date): stri
 }
 
 export const builderPath = (id: string) => `/exams/${id}/edit`;
+/** Step 1 of an import, the upload. */
+export const importPath = (id: string) => `/exams/${id}/import`;
+/** An import after the upload: processing, then review. */
+export const importJobPath = (id: string, jobId: string) => `${importPath(id)}/${jobId}`;
 
 /** The one thing to do next. */
 export function actionOf({ id, status, session }: ExamDTO): { label: string; href: string } {

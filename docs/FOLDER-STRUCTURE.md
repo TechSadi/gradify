@@ -66,7 +66,8 @@ gradify/
 │   │   │   ├── reset.ts              # empties the local database
 │   │   │   ├── seed.ts               # mockup demo data (Dr. A. Ndiaye, 38 students…)
 │   │   │   └── seed/                 # the demo data itself
-│   │   ├── test/                     # integration/*.int-spec.ts, support/ (Testcontainers setup, factories, socket.ts: socket.io-client helpers)
+│   │   ├── scripts/                  # storage-cors.ts (`pnpm storage:cors`: CORS rule on the uploads bucket)
+│   │   ├── test/                     # integration/*.int-spec.ts, support/ (Testcontainers setup, factories, socket.ts: socket.io-client helpers, fakeStorage.ts: in-memory B2 that keeps versions, zip.ts: test DOCX/ZIP files)
 │   │   └── src/
 │   │       ├── main.ts               # bootstrap: helmet, CORS, cookies, pino, shutdown hooks (Socket.IO attaches in realtime/gateway.ts)
 │   │       ├── app.module.ts
@@ -87,7 +88,7 @@ gradify/
 │   │       │   ├── exams/
 │   │       │   ├── questions/
 │   │       │   ├── dashboard/        #   the stat cards
-│   │       │   ├── imports/
+│   │       │   ├── imports/          #   upload URL, create (inspect.ts: magic bytes, ZIP limits, SHA-256), get
 │   │       │   ├── sessions/
 │   │       │   ├── student/          #   join, token, attempt read/start/submit/result
 │   │       │   ├── attempts/         #   start, read, watch, saveAnswer, finalize; responseFit.ts (response fits the question)
@@ -97,10 +98,10 @@ gradify/
 │   │       │   ├── results/
 │   │       │   ├── analytics/
 │   │       │   ├── exports/          #   xlsx (ExcelJS), pdf (pdfmake)
-│   │       │   ├── limits/
+│   │       │   ├── limits/           #   LimitsService: check, consume (usage_counters)
 │   │       │   ├── audit/
 │   │       │   ├── email/            #   EmailService, transports/ (SMTP, Resend), templates/*.tsx
-│   │       │   └── jobs/             #   JobRunner, MaintenanceService
+│   │       │   └── jobs/             #   JobQueue (jobQueue.ts), JobRunner, MaintenanceService
 │   │       ├── realtime/
 │   │       │   ├── realtime.module.ts # RealtimeModule: provides the gateway (imports LiveModule)
 │   │       │   ├── gateway.ts        # Socket.IO setup on Nest's HTTP server, registers handlers
@@ -119,7 +120,7 @@ gradify/
 │   │       └── lib/
 │   │           ├── logger.ts
 │   │           ├── keyedLock.ts      # in-memory mutex per key (attempt:<id>, session:<id>)
-│   │           ├── storage/          # B2 client, presign, keys
+│   │           ├── storage/          # B2 client, presign, keys, StorageService (deletes every version), cors.ts
 │   │           ├── redis.ts          # Upstash client with in-memory fallback
 │   │           ├── importProcess.ts  # spawns the Python worker with limits
 │   │           └── ids.ts            # join codes, uuidv7 (ids needed before the insert)

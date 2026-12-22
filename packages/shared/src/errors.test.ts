@@ -40,6 +40,7 @@ const DOCUMENTED_CODES = [
   'NO_STUDENTS_CONNECTED',
   'IMPORT_FILE_INVALID',
   'IMPORT_FAILED',
+  'STORAGE_UNAVAILABLE',
 ];
 
 describe('errors', () => {

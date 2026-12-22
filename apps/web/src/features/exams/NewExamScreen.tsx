@@ -15,7 +15,7 @@ import { FormAlert } from '@/features/auth/FormAlert';
 import { messageOf, setFieldErrors } from '@/features/auth/formErrors';
 import { Field, fieldAria } from '@/features/auth/TextField';
 import { examQuery, useCreateExam, useDuplicateExam, useExams } from './api';
-import { builderPath } from './examDisplay';
+import { builderPath, importPath } from './examDisplay';
 import { ExamDetailsFields } from './ExamDetailsFields';
 import { NEW_EXAM } from './messages';
 import {
@@ -43,7 +43,7 @@ export function NewExamScreen() {
   const [sourceError, setSourceError] = useState<string>();
   const [loadingSource, setLoadingSource] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
-  /** Created: the button stays off while the builder opens, so a second click can't repeat it. */
+  /** Created: the button stays off while the next page opens, so a second click can't repeat it. */
   const [opening, setOpening] = useState(false);
   /** The choice being loaded, so a slower, older answer is ignored. */
   const wanted = useRef('');
@@ -85,7 +85,7 @@ export function NewExamScreen() {
   const chooseStart = (next: Start) => {
     setStart(next);
     // Details typed by hand stay; those of a copied exam go.
-    if (next === 'blank' && source) void chooseSource('');
+    if (next !== 'duplicate' && source) void chooseSource('');
     setSourceError(undefined);
   };
 
@@ -97,7 +97,8 @@ export function NewExamScreen() {
           ? await duplicate.mutateAsync({ id: source, changes: changesOf(values, dirtyFields) })
           : await create.mutateAsync(values);
       setOpening(true);
-      router.push(builderPath(exam.id));
+      // Importing starts with an empty exam, then the upload.
+      router.push(start === 'import' ? importPath(exam.id) : builderPath(exam.id));
     } catch (error) {
       if (!setFieldErrors(error, FIELDS, setError)) setFailure(error);
     }
@@ -159,7 +160,7 @@ export function NewExamScreen() {
           </Button>
           <Button type="submit" size="lg" disabled={busy} aria-busy={busy}>
             {busy && <LoaderCircle aria-hidden="true" className="animate-spin" />}
-            {NEW_EXAM.create}
+            {start === 'import' ? NEW_EXAM.continueToUpload : NEW_EXAM.create}
             <span aria-hidden="true">→</span>
           </Button>
         </div>
