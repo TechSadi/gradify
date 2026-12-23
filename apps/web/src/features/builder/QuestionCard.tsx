@@ -3,15 +3,13 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import type { QuestionDTO } from '@gradify/shared';
-import { CircleAlert, Copy, GripVertical, Trash2 } from 'lucide-react';
+import { Copy, GripVertical, Trash2 } from 'lucide-react';
 import { memo } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { AcceptedAnswers } from './AcceptedAnswers';
-import { AnswerChoices } from './AnswerChoices';
 import type { BuilderStore } from './builderStore';
 import { QUESTION, QUESTION_TYPE_LABELS, REORDER } from './messages';
-import { QuestionEditor } from './QuestionEditor';
+import { QuestionCardBody } from './QuestionCardBody';
 
 interface QuestionCardProps {
   question: QuestionDTO;
@@ -81,8 +79,14 @@ export const QuestionCard = memo(function QuestionCard({
         </button>
       </div>
 
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <QuestionCardBody
+        question={question}
+        number={number}
+        warnings={warnings}
+        isEditing={isEditing}
+        onChange={(change) => store.updateQuestion(id, change)}
+        move={{ total, onMove: (by) => store.moveQuestion(id, number - 1 + by) }}
+        header={
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-meta text-muted-foreground">
             <span className="text-label text-foreground-sub uppercase">
               {QUESTION_TYPE_LABELS[type]}
@@ -95,6 +99,8 @@ export const QuestionCard = memo(function QuestionCard({
               </span>
             )}
           </div>
+        }
+        actions={
           <div className="-mr-2 flex gap-0.5">
             <Button
               variant="ghost"
@@ -125,93 +131,8 @@ export const QuestionCard = memo(function QuestionCard({
               {toggleLabel}
             </Button>
           </div>
-        </div>
-
-        {isEditing ? (
-          <QuestionEditor
-            question={question}
-            number={number}
-            total={total}
-            onChange={(change) => store.updateQuestion(id, change)}
-            onMove={(by) => store.moveQuestion(id, number - 1 + by)}
-          >
-            {type === 'true_false' && (
-              <QuestionAnswers question={question} number={number} store={store} />
-            )}
-          </QuestionEditor>
-        ) : (
-          <>
-            <p
-              className={cn(
-                'mt-2.5 mb-3.5 text-[16px] leading-normal font-semibold wrap-anywhere whitespace-pre-line',
-                question.stem.trim() === '' && 'text-muted-foreground',
-              )}
-            >
-              {question.stem.trim() || QUESTION.noText}
-            </p>
-            <QuestionAnswers question={question} number={number} store={store} />
-          </>
-        )}
-
-        {warnings && (
-          <ul
-            id={`${id}-warnings`}
-            className="mt-3 flex flex-col gap-1.5 text-[13px] font-semibold text-warning-text"
-          >
-            {warnings.split('\n').map((warning) => (
-              <li key={warning} className="flex items-start gap-2">
-                <CircleAlert aria-hidden="true" className="mt-0.5 size-[15px] shrink-0" />
-                {warning}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+        }
+      />
     </article>
   );
 });
-
-type QuestionAnswersProps = Pick<QuestionCardProps, 'question' | 'number' | 'store'>;
-
-function QuestionAnswers({ question, number, store }: QuestionAnswersProps) {
-  if (question.type === 'fill_blank') {
-    return <AcceptedAnswers answers={question.correct?.accepted ?? []} />;
-  }
-  const { id } = question;
-  const shared = { name: id, label: QUESTION.correct(number) };
-  if (question.type === 'true_false') {
-    return (
-      <AnswerChoices
-        {...shared}
-        choices={question.options.map((value) => ({
-          key: String(value),
-          text: QUESTION.boolean[`${value}`],
-        }))}
-        correct={question.correct && String(question.correct.value)}
-        onSelect={(key) =>
-          store.updateQuestion(id, (current) =>
-            current.type === 'true_false'
-              ? { ...current, correct: { value: key === 'true' } }
-              : current,
-          )
-        }
-      />
-    );
-  }
-  return (
-    <AnswerChoices
-      {...shared}
-      choices={question.options.map((option) => ({
-        key: option.id,
-        text: option.text.trim() || QUESTION.noOptionText,
-        isMissing: option.text.trim() === '',
-      }))}
-      correct={question.correct?.optionId ?? null}
-      onSelect={(optionId) =>
-        store.updateQuestion(id, (current) =>
-          current.type === 'mcq' ? { ...current, correct: { optionId } } : current,
-        )
-      }
-    />
-  );
-}

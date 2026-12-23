@@ -21,7 +21,17 @@ apps/api/src/generated
 **/.windsurf
 docs
 scripts
-workers
+# Only the import worker's package goes in: apps/api/Dockerfile installs it in /opt/venv
+workers/*
+!workers/import
+workers/import/.venv
+workers/import/tests
+workers/import/build
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
+**/.pytest_cache
+**/.ruff_cache
 e2e/*
 !e2e/package.json
 apps/web/*

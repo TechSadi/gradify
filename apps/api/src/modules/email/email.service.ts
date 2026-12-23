@@ -7,6 +7,7 @@ import {
   type EmailTransport,
   type OutgoingEmail,
 } from './email.transport';
+import { renderImportFinished } from './templates/import-finished';
 import { renderResetPassword } from './templates/reset-password';
 import { renderVerifyEmail } from './templates/verify-email';
 
@@ -53,6 +54,37 @@ export class EmailService {
     try {
       const resetUrl = new URL(`/reset-password#token=${input.token}`, this.env.APP_URL).href;
       const rendered = renderResetPassword({ appName: this.env.APP_NAME, resetUrl });
+      await this.deliver({ from: this.env.EMAIL_FROM, to: input.to, ...rendered }, meta);
+    } catch (error) {
+      this.logFailure(error, meta, 0);
+    }
+  }
+
+  /** The link opens the import's review page; the caller checks `notifyImportFinished`. */
+  async sendImportFinished(input: {
+    to: string;
+    userId: string;
+    outcome: 'ready' | 'failed';
+    questionCount: number;
+    fileName: string;
+    examTitle: string;
+    examId: string;
+    jobId: string;
+  }): Promise<void> {
+    const meta = { template: 'import-finished', userId: input.userId };
+    try {
+      const reviewUrl = new URL(
+        `/exams/${encodeURIComponent(input.examId)}/import/${encodeURIComponent(input.jobId)}`,
+        this.env.APP_URL,
+      ).href;
+      const rendered = renderImportFinished({
+        appName: this.env.APP_NAME,
+        outcome: input.outcome,
+        questionCount: input.questionCount,
+        fileName: input.fileName,
+        examTitle: input.examTitle,
+        reviewUrl,
+      });
       await this.deliver({ from: this.env.EMAIL_FROM, to: input.to, ...rendered }, meta);
     } catch (error) {
       this.logFailure(error, meta, 0);

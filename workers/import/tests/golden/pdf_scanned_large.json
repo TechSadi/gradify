@@ -1,0 +1,765 @@
+{
+  "fixture": "pdf_scanned_large.pdf",
+  "kind": "pdf",
+  "pageCount": 4,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which planet is called the Red Planet?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Venus"
+        },
+        {
+          "id": "o2",
+          "text": "Mars"
+        },
+        {
+          "id": "o3",
+          "text": "Jupiter"
+        },
+        {
+          "id": "o4",
+          "text": "Saturn"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What is the capital of Ghana?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Accra"
+        },
+        {
+          "id": "o2",
+          "text": "Kumasi"
+        },
+        {
+          "id": "o3",
+          "text": "Tamale"
+        },
+        {
+          "id": "o4",
+          "text": "Takoradi"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "The Sun rises in the east.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "The largest ocean on Earth is the [blank] Ocean.",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["Pacific"]
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 5,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which animal is the tallest?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Giraffe"
+        },
+        {
+          "id": "o2",
+          "text": "Horse"
+        },
+        {
+          "id": "o3",
+          "text": "Camel"
+        },
+        {
+          "id": "o4",
+          "text": "Zebra"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 6,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which gas do plants give off?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Oxygen"
+        },
+        {
+          "id": "o2",
+          "text": "Nitrogen"
+        },
+        {
+          "id": "o3",
+          "text": "Helium"
+        },
+        {
+          "id": "o4",
+          "text": "Argon"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 7,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Fish breathe through gills.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 8,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which shape has three sides?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Square"
+        },
+        {
+          "id": "o2",
+          "text": "Triangle"
+        },
+        {
+          "id": "o3",
+          "text": "Circle"
+        },
+        {
+          "id": "o4",
+          "text": "Hexagon"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 9,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "Water freezes to become [blank].",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["ice"]
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 10,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which season is the coldest?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Summer"
+        },
+        {
+          "id": "o2",
+          "text": "Spring"
+        },
+        {
+          "id": "o3",
+          "text": "Winter"
+        },
+        {
+          "id": "o4",
+          "text": "Autumn"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 11,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "Who wrote the play Romeo and Juliet?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Dickens"
+        },
+        {
+          "id": "o2",
+          "text": "Shakespeare"
+        },
+        {
+          "id": "o3",
+          "text": "Austen"
+        },
+        {
+          "id": "o4",
+          "text": "Orwell"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 12,
+      "page": 2,
+      "proposedType": "true_false",
+      "stem": "Spiders have six legs.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": false
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 13,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "Which metal is used in electric wires?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Copper"
+        },
+        {
+          "id": "o2",
+          "text": "Gold"
+        },
+        {
+          "id": "o3",
+          "text": "Iron"
+        },
+        {
+          "id": "o4",
+          "text": "Tin"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 14,
+      "page": 2,
+      "proposedType": "fill_blank",
+      "stem": "The opposite of hot is [blank].",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["cold"]
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 15,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "How many days are in a week?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Five"
+        },
+        {
+          "id": "o2",
+          "text": "Six"
+        },
+        {
+          "id": "o3",
+          "text": "Seven"
+        },
+        {
+          "id": "o4",
+          "text": "Eight"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 16,
+      "page": 2,
+      "proposedType": "true_false",
+      "stem": "The Moon gives off its own light.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": false
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 17,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "Which organ helps us breathe?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Heart"
+        },
+        {
+          "id": "o2",
+          "text": "Lungs"
+        },
+        {
+          "id": "o3",
+          "text": "Stomach"
+        },
+        {
+          "id": "o4",
+          "text": "Kidney"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 18,
+      "page": 2,
+      "proposedType": "fill_blank",
+      "stem": "A baby cat is called a [blank].",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["kitten"]
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 19,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "Which colour do you get by mixing blue and yellow?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Green"
+        },
+        {
+          "id": "o2",
+          "text": "Purple"
+        },
+        {
+          "id": "o3",
+          "text": "Orange"
+        },
+        {
+          "id": "o4",
+          "text": "Brown"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 20,
+      "page": 2,
+      "proposedType": "true_false",
+      "stem": "Penguins can fly.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": false
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 21,
+      "page": 3,
+      "proposedType": "mcq",
+      "stem": "Which continent is Egypt in?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Asia"
+        },
+        {
+          "id": "o2",
+          "text": "Europe"
+        },
+        {
+          "id": "o3",
+          "text": "Africa"
+        },
+        {
+          "id": "o4",
+          "text": "Australia"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 22,
+      "page": 3,
+      "proposedType": "fill_blank",
+      "stem": "The capital of Senegal is [blank].",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["Dakar"]
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 23,
+      "page": 3,
+      "proposedType": "mcq",
+      "stem": "Which instrument has keys?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Drum"
+        },
+        {
+          "id": "o2",
+          "text": "Piano"
+        },
+        {
+          "id": "o3",
+          "text": "Flute"
+        },
+        {
+          "id": "o4",
+          "text": "Harp"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 24,
+      "page": 3,
+      "proposedType": "true_false",
+      "stem": "Rain falls from clouds.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 25,
+      "page": 3,
+      "proposedType": "mcq",
+      "stem": "Which bird cannot fly?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Eagle"
+        },
+        {
+          "id": "o2",
+          "text": "Ostrich"
+        },
+        {
+          "id": "o3",
+          "text": "Sparrow"
+        },
+        {
+          "id": "o4",
+          "text": "Pigeon"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 26,
+      "page": 3,
+      "proposedType": "fill_blank",
+      "stem": "Bees make [blank].",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["honey"]
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 27,
+      "page": 3,
+      "proposedType": "mcq",
+      "stem": "What do we call frozen rain?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Hail"
+        },
+        {
+          "id": "o2",
+          "text": "Mist"
+        },
+        {
+          "id": "o3",
+          "text": "Dew"
+        },
+        {
+          "id": "o4",
+          "text": "Steam"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 28,
+      "page": 3,
+      "proposedType": "true_false",
+      "stem": "Whales are mammals.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 29,
+      "page": 3,
+      "proposedType": "mcq",
+      "stem": "Which tool cuts paper?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Hammer"
+        },
+        {
+          "id": "o2",
+          "text": "Scissors"
+        },
+        {
+          "id": "o3",
+          "text": "Spoon"
+        },
+        {
+          "id": "o4",
+          "text": "Brush"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 30,
+      "page": 3,
+      "proposedType": "fill_blank",
+      "stem": "The colour of the clear sky is [blank].",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["blue"]
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 31,
+      "page": 4,
+      "proposedType": "mcq",
+      "stem": "Which country is famous for the pyramids?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Mexico"
+        },
+        {
+          "id": "o2",
+          "text": "Egypt"
+        },
+        {
+          "id": "o3",
+          "text": "Peru"
+        },
+        {
+          "id": "o4",
+          "text": "India"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 32,
+      "page": 4,
+      "proposedType": "true_false",
+      "stem": "Ice is colder than steam.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 33,
+      "page": 4,
+      "proposedType": "mcq",
+      "stem": "Which sense uses the nose?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Sight"
+        },
+        {
+          "id": "o2",
+          "text": "Smell"
+        },
+        {
+          "id": "o3",
+          "text": "Touch"
+        },
+        {
+          "id": "o4",
+          "text": "Taste"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 34,
+      "page": 4,
+      "proposedType": "fill_blank",
+      "stem": "The young of a dog is a [blank].",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["puppy"]
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 35,
+      "page": 4,
+      "proposedType": "mcq",
+      "stem": "Which number is even?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Three"
+        },
+        {
+          "id": "o2",
+          "text": "Five"
+        },
+        {
+          "id": "o3",
+          "text": "Six"
+        },
+        {
+          "id": "o4",
+          "text": "Nine"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 36,
+      "page": 4,
+      "proposedType": "true_false",
+      "stem": "Snakes have legs.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": false
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 37,
+      "page": 4,
+      "proposedType": "mcq",
+      "stem": "What is the main language of Brazil?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Spanish"
+        },
+        {
+          "id": "o2",
+          "text": "French"
+        },
+        {
+          "id": "o3",
+          "text": "English"
+        },
+        {
+          "id": "o4",
+          "text": "Portuguese"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o4"
+      },
+      "flags": ["ocr"]
+    },
+    {
+      "position": 38,
+      "page": 4,
+      "proposedType": "fill_blank",
+      "stem": "The Earth goes around the [blank].",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["Sun"]
+      },
+      "flags": ["ocr"]
+    }
+  ]
+}

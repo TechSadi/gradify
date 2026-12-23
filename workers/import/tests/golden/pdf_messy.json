@@ -1,0 +1,268 @@
+{
+  "fixture": "pdf_messy.pdf",
+  "kind": "pdf",
+  "pageCount": 2,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "A student heats a beaker of water on a stove and records the temperature every minute until the water starts to boil. Which of the following best describes what happens to the temperature once the water is boiling?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "It keeps rising quickly"
+        },
+        {
+          "id": "o2",
+          "text": "It stays about the same"
+        },
+        {
+          "id": "o3",
+          "text": "It drops sharply"
+        },
+        {
+          "id": "o4",
+          "text": "It rises and falls"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which of these is a source of light?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Moon"
+        },
+        {
+          "id": "o2",
+          "text": "Mirror"
+        },
+        {
+          "id": "o3",
+          "text": "Sun"
+        },
+        {
+          "id": "o4",
+          "text": "Glass"
+        }
+      ],
+      "proposedCorrect": null,
+      "flags": ["no_answer"]
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which of these is the closest star to Earth?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Sirius"
+        },
+        {
+          "id": "o2",
+          "text": "Polaris"
+        },
+        {
+          "id": "o3",
+          "text": "Betelgeuse"
+        },
+        {
+          "id": "o4",
+          "text": "Vega"
+        },
+        {
+          "id": "o5",
+          "text": "Rigel"
+        },
+        {
+          "id": "o6",
+          "text": "The Sun"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o6"
+      },
+      "flags": ["ambiguous_type"]
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which organ pumps blood around the body?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Lungs"
+        },
+        {
+          "id": "o2",
+          "text": "Heart"
+        },
+        {
+          "id": "o3",
+          "text": "Liver"
+        },
+        {
+          "id": "o4",
+          "text": "Kidney"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["duplicate"]
+    },
+    {
+      "position": 5,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "Explain why the sky appears blue during the day.",
+      "options": [],
+      "proposedCorrect": null,
+      "flags": ["ambiguous_type", "no_answer"]
+    },
+    {
+      "position": 6,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which simple machine is a ramp?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Lever"
+        },
+        {
+          "id": "o2",
+          "text": "Pulley"
+        },
+        {
+          "id": "o3",
+          "text": "Inclined plane"
+        },
+        {
+          "id": "o4",
+          "text": "Wheel and axle"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 7,
+      "page": 2,
+      "proposedType": "true_false",
+      "stem": "Metals such as copper and aluminium are good conductors of electricity, which is why they are used in electrical wires.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": []
+    },
+    {
+      "position": 8,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "Which organ pumps blood around the body?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Lungs"
+        },
+        {
+          "id": "o2",
+          "text": "Heart"
+        },
+        {
+          "id": "o3",
+          "text": "Liver"
+        },
+        {
+          "id": "o4",
+          "text": "Kidney"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": ["duplicate"]
+    },
+    {
+      "position": 9,
+      "page": 2,
+      "proposedType": "fill_blank",
+      "stem": "The force that pulls objects towards the Earth is called ______.",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["gravity"]
+      },
+      "flags": []
+    },
+    {
+      "position": 10,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "Which of these is NOT a state of matter?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Solid"
+        },
+        {
+          "id": "o2",
+          "text": "Liquid"
+        },
+        {
+          "id": "o3",
+          "text": "Gas"
+        },
+        {
+          "id": "o4",
+          "text": "Energy"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o4"
+      },
+      "flags": []
+    },
+    {
+      "position": 11,
+      "page": 2,
+      "proposedType": "mcq",
+      "stem": "Which unit is used to measure mass?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Kilogram"
+        },
+        {
+          "id": "o2",
+          "text": "Metre"
+        },
+        {
+          "id": "o3",
+          "text": "Kilogram"
+        },
+        {
+          "id": "o4",
+          "text": "Litre"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": ["duplicate_options"]
+    }
+  ]
+}

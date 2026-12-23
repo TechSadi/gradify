@@ -14,7 +14,9 @@ import { EXAM_TITLE_MESSAGE, TIME_LIMIT_MESSAGE } from '../schemas/exam';
 import type { DraftQuestion } from '../schemas/question';
 
 type WithoutExplanation<Q> = Q extends DraftQuestion ? Omit<Q, 'explanation'> : never;
-export type QuestionToValidate = WithoutExplanation<DraftQuestion> & { id: string };
+/** One question's content, without its id: what validateQuestion checks. */
+export type QuestionContent = WithoutExplanation<DraftQuestion>;
+export type QuestionToValidate = QuestionContent & { id: string };
 
 export interface ExamToValidate {
   title: string;
@@ -61,7 +63,8 @@ const isWholeNumber = (value: number | null, min: number, max: number) =>
 
 const hasDuplicates = (values: readonly string[]) => new Set(values).size < values.length;
 
-function questionIssueCodes(question: QuestionToValidate): ExamIssueCode[] {
+/** The codes of everything wrong with one question, in the order the checklist lists them. */
+export function questionIssueCodes(question: QuestionContent): ExamIssueCode[] {
   const codes: ExamIssueCode[] = [];
   const check = (failed: boolean, code: ExamIssueCode) => {
     if (failed) codes.push(code);
@@ -108,6 +111,22 @@ function questionIssueCodes(question: QuestionToValidate): ExamIssueCode[] {
   return codes;
 }
 
+const questionMessage = (code: ExamIssueCode, number: number | undefined) => {
+  if (code !== 'options_identical') return MESSAGES[code];
+  return number === undefined
+    ? 'This question has two identical options'
+    : `Question ${number} has two identical options`;
+};
+
+/**
+ * What stops one question from being published, as the builder words it. `number` is its place
+ * in the exam (1-based), used by the identical-options message. Approving an imported draft
+ * checks the same.
+ */
+export function validateQuestion(question: QuestionContent, number?: number): string[] {
+  return questionIssueCodes(question).map((code) => questionMessage(code, number));
+}
+
 /**
  * Everything that stops an exam from being published. The builder shows it while the teacher
  * writes, and the API checks it again at publish.
@@ -126,11 +145,7 @@ export function validateExam({ title, timeLimitSec, questions }: ExamToValidate)
 
   questions.forEach((question, index) => {
     for (const code of questionIssueCodes(question)) {
-      const message =
-        code === 'options_identical'
-          ? `Question ${index + 1} has two identical options`
-          : MESSAGES[code];
-      issues.push({ questionId: question.id, code, message });
+      issues.push({ questionId: question.id, code, message: questionMessage(code, index + 1) });
     }
   });
 

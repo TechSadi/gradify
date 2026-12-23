@@ -1,0 +1,107 @@
+{
+  "fixture": "docx_mixed.docx",
+  "kind": "docx",
+  "pageCount": 1,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What is the capital of Kenya?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Nairobi"
+        },
+        {
+          "id": "o2",
+          "text": "Mombasa"
+        },
+        {
+          "id": "o3",
+          "text": "Kisumu"
+        },
+        {
+          "id": "o4",
+          "text": "Nakuru"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": []
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "The Nile flows into the Mediterranean Sea.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": []
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "The largest lake in Africa is Lake ________.",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["Victoria"]
+      },
+      "flags": []
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which country is known as the Land of a Thousand Hills?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Uganda"
+        },
+        {
+          "id": "o2",
+          "text": "Rwanda"
+        },
+        {
+          "id": "o3",
+          "text": "Burundi"
+        },
+        {
+          "id": "o4",
+          "text": "Malawi"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 5,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Mount Kenya is higher than Mount Kilimanjaro.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": false
+      },
+      "flags": []
+    },
+    {
+      "position": 6,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "The currency of Nigeria is the [blank].",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["naira"]
+      },
+      "flags": []
+    }
+  ]
+}

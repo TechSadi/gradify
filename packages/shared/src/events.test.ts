@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { CLIENT_EVENTS, SERVER_EVENTS, clientEventSchemas } from './events';
 import type { ClientEventAckData, ClientEventName, ServerEventPayloads } from './events';
+import type { ImportJobErrorCode } from './schemas/import';
 import type { SessionEndReason, SessionState } from './types/realtime';
 
 const ID = '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5b';
@@ -149,6 +150,19 @@ describe('session payloads', () => {
       serverNow: number;
       sessionState: SessionState;
       pausedAt: number | null;
+    }>();
+  });
+});
+
+describe('import payloads', () => {
+  it('ends an import with its counts, or with an error code the client knows', () => {
+    expectTypeOf<ServerEventPayloads['import:done']>().toEqualTypeOf<{
+      jobId: string;
+      examId: string;
+      status: 'review' | 'failed';
+      draftCount?: number;
+      needsAttention?: number;
+      error?: ImportJobErrorCode;
     }>();
   });
 });

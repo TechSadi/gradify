@@ -96,6 +96,7 @@ instead of doing it all yourself. I don't need to ask each time.
 - pnpm db:seed         load demo data
 - pnpm db:reset        empty the local DB, migrate and seed it
 - pnpm db:studio       browse the local DB
+- pnpm storage:cors   set the CORS rule on the uploads bucket
 - pnpm lint | pnpm typecheck | pnpm test | pnpm test:int | pnpm e2e
 - pnpm format | pnpm format:check   Prettier: rewrite files, or only check
 - pnpm py:test | pnpm py:lint   import worker (needs its venv, see README)

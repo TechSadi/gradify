@@ -1,18 +1,13 @@
 import type { Metadata } from 'next';
-import { NotBuiltYet } from '@/components/common/NotBuiltYet';
-import { PageContainer } from '@/components/layout/PageContainer';
-import { PageHeader } from '@/components/layout/PageHeader';
-import { Card } from '@/components/ui/card';
+import { ImportJobScreen } from '@/features/import/ImportJobScreen';
 
-export const metadata: Metadata = { title: 'Review import' };
+export const metadata: Metadata = { title: 'Import questions' };
 
-export default function ImportReviewPage() {
-  return (
-    <PageContainer>
-      <PageHeader title="Review import" eyebrow="Exams" />
-      <Card>
-        <NotBuiltYet />
-      </Card>
-    </PageContainer>
-  );
+export default async function ImportJobPage({
+  params,
+}: {
+  params: Promise<{ examId: string; jobId: string }>;
+}) {
+  const { examId, jobId } = await params;
+  return <ImportJobScreen examId={examId} jobId={jobId} />;
 }

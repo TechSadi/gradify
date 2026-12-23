@@ -1,4 +1,4 @@
-import { createJoinCode, uuidv7 } from './ids';
+import { createJoinCode, uuidv7, uuidv7Time } from './ids';
 
 describe('createJoinCode', () => {
   it('keeps leading zeros', () => {
@@ -46,5 +46,17 @@ describe('uuidv7', () => {
     const id = uuidv7(0, Buffer.alloc(16, 0xff));
 
     expect(id).toBe('00000000-0000-7fff-bfff-ffffffffffff');
+  });
+});
+
+describe('uuidv7Time', () => {
+  it('reads back the milliseconds a UUIDv7 was made at', () => {
+    const now = Date.UTC(2026, 11, 23, 10, 0, 0);
+    expect(uuidv7Time(uuidv7(now))).toBe(now);
+  });
+
+  it('is null for anything but a UUIDv7', () => {
+    expect(uuidv7Time('3f1c8a2e-9b4d-4e6f-8a1b-2c3d4e5f6a7b')).toBeNull();
+    expect(uuidv7Time('not-a-uuid')).toBeNull();
   });
 });

@@ -93,11 +93,56 @@ cd ../..
 
 On macOS and Linux, use `python3 -m venv .venv` and `.venv/bin/python` instead.
 
+The worker reads scanned pages with Tesseract OCR 5, which is installed separately, with its
+English (`eng`) data:
+
+- Windows: run the UB Mannheim installer (`winget install UB-Mannheim.TesseractOCR`, or download it
+  from github.com/UB-Mannheim/tesseract/wiki), then add `C:\Program Files\Tesseract-OCR` to `PATH`
+  and open a new terminal.
+- macOS: `brew install tesseract`
+- Linux (Debian, Ubuntu): `sudo apt-get install tesseract-ocr tesseract-ocr-eng`
+
+Check it with `tesseract --version`. The worker tests fail (they don't skip) when Tesseract isn't
+on `PATH`.
+
 Then run its tests from the root of the repo. The environment doesn't need to be activated.
 
 ```sh
 pnpm py:test
 ```
+
+For the API to run imports in `pnpm dev`, point `IMPORT_PYTHON_BIN` in `apps/api/.env` at this
+venv's Python, as an absolute path (the worker runs in a temp folder, so a relative path doesn't
+work), then restart `pnpm dev`:
+
+- Windows: `IMPORT_PYTHON_BIN=C:/path/to/repo/workers/import/.venv/Scripts/python.exe`
+- macOS and Linux: `IMPORT_PYTHON_BIN=/path/to/repo/workers/import/.venv/bin/python`
+
+The Docker image has its own venv at `/opt/venv` and sets `IMPORT_PYTHON_BIN` itself.
+
+After pulling changes to `workers/import/pyproject.toml`, install again with
+`.venv\Scripts\python -m pip install -e ".[dev]"` (from `workers/import`).
+
+The test papers in `workers/import/tests/fixtures` and their expected drafts in `tests/golden` are
+generated from `tests/fixture_specs.py`. After changing a spec, regenerate both from `workers/import`
+with `.venv\Scripts\python tests/make_fixtures.py`, run `pnpm format` and commit the results.
+
+`tests/test_memory.py` checks that the worker stays under `IMPORT_MAX_MEMORY_KB` on the largest
+scanned fixture. The limit only exists on Linux, so the test skips on Windows and macOS; CI runs
+it. To run it on another machine, use Docker from the root of the repo (Git Bash shown; on macOS
+use `$(pwd)` instead of `$(pwd -W)`). It copies the worker into the container, so nothing on your
+machine changes, and prints the peak memory:
+
+```sh
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W)/workers/import:/src:ro" python:3.12-slim bash -c '
+set -e
+apt-get update -qq && apt-get install -y -qq tesseract-ocr tesseract-ocr-eng > /dev/null
+mkdir /w && cd /src && tar --exclude=.venv --exclude="*.egg-info" -cf - . | tar -C /w -xf -
+cd /w && pip install -q --root-user-action=ignore ".[dev]"
+python -m pytest tests/test_memory.py -p no:cacheprovider -rs'
+```
+
+Add `-e IMPORT_MAX_MEMORY_KB=<n>` after `--rm` to try another limit.
 
 ### End-to-end tests
 
@@ -135,6 +180,7 @@ While working on a step, run only the specs it touches, for example
 | `pnpm db:seed`                 | Load demo data, or replace it                       |
 | `pnpm db:reset`                | Empty the local database, migrate and seed it       |
 | `pnpm db:studio`               | Browse the local database                           |
+| `pnpm storage:cors`            | Set the CORS rule on the B2 uploads bucket          |
 | `pnpm lint` / `pnpm typecheck` | Check code style and types                          |
 | `pnpm format` / `format:check` | Format with Prettier, or only check                 |
 | `pnpm test`                    | Unit tests                                          |
@@ -163,8 +209,12 @@ Keep every password and key below in a password manager, never in a file in this
       both connection strings: **pooled** (the host contains `-pooler`) and **direct**.
 - [ ] [Upstash](https://upstash.com): a Redis database in a nearby region. Copy the `rediss://` address.
 - [ ] [Backblaze B2](https://www.backblaze.com/cloud-storage): a **private** bucket and an application key
-      limited to that bucket. Uploads come later, but the API doesn't start in production without these
-      values. In the bucket's lifecycle settings, choose **Keep only the last version of the file**.
+      limited to that bucket. The API doesn't start in production without these values. In the bucket's
+      lifecycle settings, choose **Keep only the last version of the file**. Then let browsers upload to
+      it: with the `S3_*` values and `APP_ORIGIN` set (in `apps/api/.env` or the shell), run
+      `pnpm storage:cors` once. It allows `PUT` from `APP_ORIGIN` and `http://localhost:3000`. It needs a
+      key that can change bucket settings (`writeBuckets`), so use a master or admin key for this run only,
+      not the app's key.
 - [ ] [Resend](https://resend.com): an API key with sending access only. Without your own domain, send
       from `onboarding@resend.dev`; Resend then delivers only to your own address, so nobody else can
       verify an account yet.
@@ -219,7 +269,7 @@ run this again **before** you push to `main`.
 | `RESEND_API_KEY`           | Resend API key                                                                     |
 | `EMAIL_FROM`               | `onboarding@resend.dev`, or `no-reply@<your domain>` once Resend has verified it   |
 | `SENTRY_DSN`               | Optional: DSN of a Sentry project for the API                                      |
-| `IMPORT_PYTHON_BIN`        | `/opt/venv/bin/python` (not used until the import worker is in the image)          |
+| `IMPORT_PYTHON_BIN`        | `/opt/venv/bin/python` (the image sets it too)                                     |
 | `IMPORT_MAX_MEMORY_KB`     | `300000`                                                                           |
 | `LOG_LEVEL`                | `info`                                                                             |
 

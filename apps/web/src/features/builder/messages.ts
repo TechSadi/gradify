@@ -30,7 +30,6 @@ export const BUILDER = {
   preview: 'Preview',
   publish: 'Publish',
   importQuestions: 'Import',
-  soon: 'Coming soon',
   add: 'Add question',
   empty: {
     title: 'No questions yet',

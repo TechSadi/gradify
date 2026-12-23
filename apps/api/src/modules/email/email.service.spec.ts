@@ -142,4 +142,36 @@ describe('EmailService', () => {
     expect(logged).not.toContain(RESET_TOKEN);
     expect(logged).not.toContain('a.ndiaye@example.edu');
   });
+
+  it('sends the import-finished email with a link to the import, logging only template and user', async () => {
+    const { transport, sent } = flakyTransport(temporary(), temporary(), temporary(), temporary());
+    const logger = fakeLogger();
+    const input = {
+      to: 'a.ndiaye@example.edu',
+      userId: 'user-1',
+      outcome: 'ready' as const,
+      questionCount: 3,
+      fileName: 'Secret paper.pdf',
+      examTitle: 'Biology',
+      examId: 'exam-1',
+      jobId: 'job-1',
+    };
+
+    await service(transport, logger).sendImportFinished(input);
+    expect(sent).toHaveLength(0);
+    expect(JSON.stringify(logger.error.mock.calls)).not.toMatch(/Secret|ndiaye|Biology/);
+    expect(logger.error.mock.calls[0]?.[0]).toMatchObject({
+      template: 'import-finished',
+      userId: 'user-1',
+    });
+
+    const ok = flakyTransport();
+    await service(ok.transport).sendImportFinished(input);
+    expect(ok.sent[0]).toMatchObject({
+      from: 'no-reply@example.com',
+      to: 'a.ndiaye@example.edu',
+      subject: 'Your questions are ready to review',
+    });
+    expect(ok.sent[0]?.text).toContain('https://app.example.com/exams/exam-1/import/job-1');
+  });
 });

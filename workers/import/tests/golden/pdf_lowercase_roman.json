@@ -1,0 +1,171 @@
+{
+  "fixture": "pdf_lowercase_roman.pdf",
+  "kind": "pdf",
+  "pageCount": 1,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which gas is most common in Earth's atmosphere?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Oxygen"
+        },
+        {
+          "id": "o2",
+          "text": "Nitrogen"
+        },
+        {
+          "id": "o3",
+          "text": "Argon"
+        },
+        {
+          "id": "o4",
+          "text": "Carbon dioxide"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which of these is a renewable energy source?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Coal"
+        },
+        {
+          "id": "o2",
+          "text": "Solar"
+        },
+        {
+          "id": "o3",
+          "text": "Natural gas"
+        },
+        {
+          "id": "o4",
+          "text": "Diesel"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which metal is liquid at room temperature?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Iron"
+        },
+        {
+          "id": "o2",
+          "text": "Copper"
+        },
+        {
+          "id": "o3",
+          "text": "Mercury"
+        },
+        {
+          "id": "o4",
+          "text": "Silver"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "How many sides does a hexagon have?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Five"
+        },
+        {
+          "id": "o2",
+          "text": "Six"
+        },
+        {
+          "id": "o3",
+          "text": "Eight"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 5,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which is the smallest prime number?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "0"
+        },
+        {
+          "id": "o2",
+          "text": "1"
+        },
+        {
+          "id": "o3",
+          "text": "2"
+        },
+        {
+          "id": "o4",
+          "text": "3"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 6,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which planet has the most visible rings?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Mars"
+        },
+        {
+          "id": "o2",
+          "text": "Venus"
+        },
+        {
+          "id": "o3",
+          "text": "Saturn"
+        },
+        {
+          "id": "o4",
+          "text": "Mercury"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    }
+  ]
+}

@@ -11,6 +11,7 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { FocusHeader } from '@/components/layout/FocusHeader';
 import { Button } from '@/components/ui/button';
 import { messageOf } from '@/features/auth/formErrors';
+import { importPath } from '@/features/exams/examDisplay';
 import { AddQuestionMenu } from './AddQuestionMenu';
 import { checklistRows } from './checklist';
 import { DeliveryCard } from './DeliveryCard';
@@ -144,9 +145,11 @@ export function Builder({ initialExam, onConflict }: BuilderProps) {
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" size="sm" disabled className="rounded-[10px] text-body">
-                <FileUp aria-hidden="true" />
-                {BUILDER.importQuestions} <span className="text-meta">{BUILDER.soon}</span>
+              <Button asChild variant="secondary" size="sm" className="rounded-[10px] text-body">
+                <Link href={importPath(exam.id)} onClick={(event) => void leave(event)}>
+                  <FileUp aria-hidden="true" />
+                  {BUILDER.importQuestions}
+                </Link>
               </Button>
               <AddQuestionMenu disabled={isAdding} onAdd={(type) => void addQuestion(type)} />
             </div>

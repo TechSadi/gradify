@@ -13,9 +13,12 @@
     "db:migrate": "prisma migrate deploy && prisma generate",
     "db:seed": "tsx prisma/seed.ts",
     "db:reset": "tsx prisma/reset.ts && pnpm run db:seed",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "storage:cors": "tsx scripts/storage-cors.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1194.0",
+    "@aws-sdk/s3-request-presigner": "3.1194.0",
     "@gradify/shared": "workspace:*",
     "@nestjs/common": "11.2.12",
     "@nestjs/core": "11.2.12",
@@ -40,6 +43,7 @@
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
     "socket.io": "4.8.4",
+    "yauzl": "3.4.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -60,6 +64,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@types/supertest": "7.2.1",
+    "@types/yauzl": "3.4.0",
     "jest": "30.5.2",
     "pino-pretty": "13.2.0",
     "prisma": "7.10.1",

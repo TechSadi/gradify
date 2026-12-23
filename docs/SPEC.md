@@ -204,7 +204,7 @@ browser ─── presigned PUT ─────────▶ Backblaze B2 (upl
 | attempts | participantId, versionId, questionOrder, optionOrders, status, startedAt, deadlineAt, submittedAt, submitReason, submitKey, score, violationCount | Server sets deadlineAt |
 | answers | attemptId + questionId, response, clientSeq, timeSpentMs, isCorrect, pointsAwarded | Upsert, newer seq wins |
 | integrity_events | attemptId, type, at, durationMs | Monitoring timeline |
-| import_jobs, import_drafts | file, status, stage, progress / draft text, options, proposedCorrect, confidence, flags | Draft becomes a question only on approval |
+| import_jobs, import_drafts | file, status, stage, progress / draft text, options, proposedCorrect, confidence, flags | Draft becomes a question only once the teacher approves it and adds it to the exam |
 | usage_counters | userId, period, examsPublished, attempts, ocrPages, storageBytes | Free-plan limits |
 | session_stats | sessionId, data | Analytics cache |
 | audit_logs | actor, action, target, ip, at, metadata | Append-only |

@@ -45,6 +45,14 @@ const HTTP_STATUS: Record<ErrorCode, number> = {
 
   IMPORT_FILE_INVALID: 400,
   IMPORT_FAILED: 422,
+  // S3_* not set (only allowed outside production).
+  STORAGE_UNAVAILABLE: 503,
+  IMPORT_NOT_RETRYABLE: 409,
+  /** `details: { issues: string[] }`, the builder's messages for the draft. */
+  IMPORT_DRAFT_INVALID: 422,
+  IMPORT_NOT_IN_REVIEW: 409,
+  IMPORT_PAGE_UNAVAILABLE: 422,
+  IMPORT_NOTHING_APPROVED: 409,
 };
 
 export interface AppErrorOptions {

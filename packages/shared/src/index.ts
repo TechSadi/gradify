@@ -12,6 +12,7 @@ export * from './safeNextPath';
 export * from './schemas/auth';
 export * from './schemas/dashboard';
 export * from './schemas/exam';
+export * from './schemas/import';
 export * from './schemas/question';
 export * from './schemas/session';
 export * from './schemas/sessionList';

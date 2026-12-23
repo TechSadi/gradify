@@ -1,0 +1,130 @@
+{
+  "fixture": "docx_q_prefix.docx",
+  "kind": "docx",
+  "pageCount": 1,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which device converts AC to DC?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Transformer"
+        },
+        {
+          "id": "o2",
+          "text": "Rectifier"
+        },
+        {
+          "id": "o3",
+          "text": "Generator"
+        },
+        {
+          "id": "o4",
+          "text": "Motor"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What is the SI unit of force?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Joule"
+        },
+        {
+          "id": "o2",
+          "text": "Watt"
+        },
+        {
+          "id": "o3",
+          "text": "Newton"
+        },
+        {
+          "id": "o4",
+          "text": "Pascal"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What is the SI unit of electric current?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Volt"
+        },
+        {
+          "id": "o2",
+          "text": "Ampere"
+        },
+        {
+          "id": "o3",
+          "text": "Ohm"
+        },
+        {
+          "id": "o4",
+          "text": "Coulomb"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which colour of visible light has the longest wavelength?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Blue"
+        },
+        {
+          "id": "o2",
+          "text": "Green"
+        },
+        {
+          "id": "o3",
+          "text": "Violet"
+        },
+        {
+          "id": "o4",
+          "text": "Red"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o4"
+      },
+      "flags": []
+    },
+    {
+      "position": 5,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Sound cannot travel through a vacuum.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": []
+    }
+  ]
+}

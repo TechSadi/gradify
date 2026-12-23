@@ -100,6 +100,60 @@ export const ONE_MINUTE_WARNING_MS = 60_000;
 /** Seconds left at which the timer's aria-live region speaks (DESIGN-NOTES §11). */
 export const TIMER_ANNOUNCE_AT_SEC = [300, 60, 0] as const;
 
+// Import uploads (docs/ARCHITECTURE.md, Import and OCR pipeline and File storage)
+const MB = 1024 * 1024;
+/** Largest file a teacher may upload. The same as PLANS.free.uploadMaxBytes. */
+export const IMPORT_MAX_BYTES = 20 * MB;
+/** The file types an import accepts, as sent in Content-Type. */
+export const IMPORT_CONTENT_TYPES = [
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+] as const;
+export type ImportContentType = (typeof IMPORT_CONTENT_TYPES)[number];
+/** The file extension (without the dot) of each accepted type. */
+export const IMPORT_EXTENSIONS = {
+  'application/pdf': 'pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+} as const satisfies Record<ImportContentType, string>;
+export type ImportExtension = (typeof IMPORT_EXTENSIONS)[ImportContentType];
+/** How long a presigned upload (PUT) URL works. */
+export const PRESIGN_PUT_TTL_S = 300;
+/**
+ * POST /api/imports must come this soon after the upload URL was made; an older upload is refused
+ * and deleted. Shorter than IMPORT_UNCLAIMED_DELETE_AFTER_MS, so a sweep never deletes a file that
+ * is still being checked.
+ */
+export const IMPORT_CLAIM_WINDOW_MS = 30 * 60 * 1000;
+/** An upload that never became a job is deleted (every version) after this. */
+export const IMPORT_UNCLAIMED_DELETE_AFTER_MS = 60 * 60 * 1000;
+/** How long a presigned download (GET) URL works. */
+export const PRESIGN_GET_TTL_S = 600;
+/** Zip-bomb guard for .docx files: total uncompressed size and number of entries. */
+export const ZIP_MAX_UNCOMPRESSED = 100 * MB;
+export const ZIP_MAX_ENTRIES = 1_000;
+
+// Running imports (docs/ARCHITECTURE.md, Background work and Import and OCR pipeline)
+/** import:progress goes to the teacher, and progress is written, at most once per this per job. */
+export const IMPORT_PROGRESS_INTERVAL_MS = 500;
+/** A job still `processing` this long after it started is stuck: at boot it is requeued once. */
+export const IMPORT_STUCK_AFTER_MS = 10 * 60_000;
+/** Wall-clock limit of one worker run. */
+export const IMPORT_TIMEOUT_MS = 5 * 60_000;
+/** CPU-time limit of one worker run (`prlimit --cpu`). */
+export const IMPORT_CPU_SECONDS = 240;
+/**
+ * The worker's stdout is cut off, and the run failed, past this in total. Partial lines repeat
+ * the drafts found so far after each OCR page, so a long scanned paper prints several copies.
+ */
+export const IMPORT_STDOUT_MAX_BYTES = 64 * MB;
+/**
+ * The longest one stdout line may be: the memory one line can hold. A done or partial line with
+ * 200 drafts at the maximum lengths, every character escaped as \uXXXX, stays under it.
+ */
+export const IMPORT_STDOUT_LINE_MAX_BYTES = 16 * MB;
+/** Wall-clock limit of one page render for the review screen (`--render-page`). */
+export const IMPORT_PAGE_RENDER_TIMEOUT_MS = 20_000;
+
 // Sockets
 export const SOCKET_ACK_TIMEOUT_MS = 8_000;
 /** session:end submits every open attempt before its ack, so a large class takes longer. */
@@ -151,6 +205,10 @@ export const JOIN_ANOMALY = { maxWrongCodes: 200, windowMs: 60_000, flagMs: 15 *
 export const VERIFY_EMAIL_RATE_LIMIT: RateLimit = { max: 10, windowMs: 15 * 60_000 };
 /** POST /api/exams/:id/publish and POST /api/sessions/:id/duplicate, one bucket. */
 export const PUBLISH_RATE_LIMIT: RateLimit = { max: 30, windowMs: 3_600_000 };
+/** POST /api/imports/upload-url and POST /api/imports, one bucket. */
+export const IMPORT_RATE_LIMIT: RateLimit = { max: 10, windowMs: 3_600_000 };
+/** GET /api/imports/:id/pages/:n, every call, rendered or cached. */
+export const IMPORT_PAGE_RENDER_RATE_LIMIT: RateLimit = { max: 120, windowMs: 3_600_000 };
 
 // REST, per participant
 /** POST /api/student/attempt/submit. Retries send the same key, so a few are plenty. */

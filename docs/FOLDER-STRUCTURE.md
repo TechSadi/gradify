@@ -55,7 +55,7 @@ gradify/
 │               └── deadline.ts       # deadline maths incl. pause/resume
 ├── apps/
 │   ├── api/                          # @gradify/api — NestJS 11
-│   │   ├── Dockerfile                # node 22 slim, built from the repo root; tesseract + python venv (workers/import) from phase 4
+│   │   ├── Dockerfile                # node:22-trixie-slim (Python 3.13), built from the repo root; python venv at /opt/venv (workers/import), build, runtime with tesseract
 │   │   ├── jest.config.js            # unit tests; jest.int.config.js for integration tests
 │   │   ├── webpack.config.js         # nest build: bundles packages/shared into dist/main.js
 │   │   ├── render.yaml               # Render Blueprint: one free web service, every env var listed without its value
@@ -66,7 +66,8 @@ gradify/
 │   │   │   ├── reset.ts              # empties the local database
 │   │   │   ├── seed.ts               # mockup demo data (Dr. A. Ndiaye, 38 students…)
 │   │   │   └── seed/                 # the demo data itself
-│   │   ├── test/                     # integration/*.int-spec.ts, support/ (Testcontainers setup, factories, socket.ts: socket.io-client helpers)
+│   │   ├── scripts/                  # storage-cors.ts (`pnpm storage:cors`: CORS rule on the uploads bucket)
+│   │   ├── test/                     # integration/*.int-spec.ts, support/ (Testcontainers setup, factories, socket.ts: socket.io-client helpers, fakeStorage.ts: in-memory B2 that keeps versions, zip.ts: test DOCX/ZIP files)
 │   │   └── src/
 │   │       ├── main.ts               # bootstrap: helmet, CORS, cookies, pino, shutdown hooks (Socket.IO attaches in realtime/gateway.ts)
 │   │       ├── app.module.ts
@@ -76,7 +77,7 @@ gradify/
 │   │       ├── prisma/               # PrismaService with the transaction and purge helpers
 │   │       ├── common/
 │   │       │   ├── guards/           # AuthGuard (teacher), StudentGuard, VerifiedEmailGuard, RateLimitGuard
-│   │       │   ├── pipes/            # ZodValidationPipe
+│   │       │   ├── pipes/            # ZodValidationPipe, uuidParam, pageParam (1-based page number in the path)
 │   │       │   ├── filters/          # AllExceptionsFilter → { error: { code, message } }
 │   │       │   ├── decorators/       # @CurrentUser, @CurrentParticipant, @Public
 │   │       │   └── errors/           # AppError
@@ -87,7 +88,7 @@ gradify/
 │   │       │   ├── exams/
 │   │       │   ├── questions/
 │   │       │   ├── dashboard/        #   the stat cards
-│   │       │   ├── imports/
+│   │       │   ├── imports/          #   upload URL, create (inspect.ts: magic bytes, ZIP limits, SHA-256), get, retry; importReview.service.ts (drafts: edit, approve, remove, approve all, add to exam), importPages.service.ts + pageRenderer.ts (page PNGs rendered on demand), draftMerge.ts (what a retry keeps)
 │   │       │   ├── sessions/
 │   │       │   ├── student/          #   join, token, attempt read/start/submit/result
 │   │       │   ├── attempts/         #   start, read, watch, saveAnswer, finalize; responseFit.ts (response fits the question)
@@ -97,10 +98,10 @@ gradify/
 │   │       │   ├── results/
 │   │       │   ├── analytics/
 │   │       │   ├── exports/          #   xlsx (ExcelJS), pdf (pdfmake)
-│   │       │   ├── limits/
+│   │       │   ├── limits/           #   LimitsService: check, consume (usage_counters)
 │   │       │   ├── audit/
-│   │       │   ├── email/            #   EmailService, transports/ (SMTP, Resend), templates/*.tsx
-│   │       │   └── jobs/             #   JobRunner, MaintenanceService
+│   │       │   ├── email/            #   EmailService, transports/ (SMTP, Resend), templates/*.tsx (verify-email, reset-password, import-finished)
+│   │       │   └── jobs/             #   jobQueue.ts (JobQueue), jobRunner.ts (JobRunner), jobs.module.ts; MaintenanceService later
 │   │       ├── realtime/
 │   │       │   ├── realtime.module.ts # RealtimeModule: provides the gateway (imports LiveModule)
 │   │       │   ├── gateway.ts        # Socket.IO setup on Nest's HTTP server, registers handlers
@@ -119,9 +120,9 @@ gradify/
 │   │       └── lib/
 │   │           ├── logger.ts
 │   │           ├── keyedLock.ts      # in-memory mutex per key (attempt:<id>, session:<id>)
-│   │           ├── storage/          # B2 client, presign, keys
+│   │           ├── storage/          # B2 client, presign, keys, StorageService (deletes every version), cors.ts
 │   │           ├── redis.ts          # Upstash client with in-memory fallback
-│   │           ├── importProcess.ts  # spawns the Python worker with limits
+│   │           ├── importProcess.ts  # spawns the Python worker: python -I, env allow-list, prlimit (Linux), timeout, stdout cap
 │   │           └── ids.ts            # join codes, uuidv7 (ids needed before the insert)
 │   └── web/                          # @gradify/web — Next.js 15 App Router
 │       ├── next.config.ts            # rewrites /api/* → API_ORIGIN, security headers, CSP
@@ -161,7 +162,9 @@ gradify/
 │           │   ├── brand/            # Logo
 │           │   └── common/           # ThemeProvider, ThemeToggle, SegmentedRadio, Avatar, StatusPill, StatCard, EmptyState, LoadError, ConfirmDialog, MessageCard, UsageMeter, ConnectionBanner, QrCode
 │           ├── features/             # one folder per feature: components, hooks, api, messages.ts
-│           │   ├── home/  auth/  dashboard/  exams/  builder/  import/  publish/  preview/
+│           │   ├── home/  auth/  dashboard/  exams/  publish/  preview/
+│           │   ├── builder/          # Builder, QuestionCard (drag, store) around QuestionCardBody (shared with the import review), QuestionEditor, AnswerChoices…
+│           │   ├── import/           # ImportScreen + UploadStep, ImportJobScreen, ProcessingStep, ImportFailed, ReviewScreen, PageViewer, DraftCard, DraftBadges, ReviewFooter, ImportDone, api.ts, useUpload, useImportUpdates, importFixtures, messages.ts
 │           │   ├── sessions/  results/  submissions/  settings/
 │           │   ├── live/             # LiveView, LiveLobby, LiveRunning (stats, Pause/Resume, End dialog, Cancel session, Exam ended), RosterTable, RosterStatusPill, useLiveSession, liveReducer, liveFixtures, messages.ts
 │           │   ├── join/             # JoinFlow, JoinCard, Lobby (waiting room with lobby:count)
@@ -175,14 +178,23 @@ gradify/
 │   └── import/                       # Python (3.12 or newer) package gradify_import (run by the API, never on its own server)
 │       ├── pyproject.toml            # pymupdf, python-docx, pytesseract, pillow; pytest, ruff
 │       ├── gradify_import/
-│       │   ├── __main__.py           # CLI: --in, --max-ocr-pages, --render-page; JSON lines to stdout
+│       │   ├── __main__.py           # CLI: --in, --max-ocr-pages, --render-page N --out file; JSON lines to stdout
+│       │   ├── model.py              # Line, Extracted, UnreadableFile (shared by extractors and parser)
 │       │   ├── extract_pdf.py
 │       │   ├── extract_docx.py
-│       │   ├── ocr.py                # one page at a time
+│       │   ├── ocr.py                # Tesseract on scanned pages: one page at a time, within --max-ocr-pages
 │       │   ├── parse.py              # numbering, options, TF, blanks, answer key
-│       │   └── flags.py              # confidence, duplicates
+│       │   ├── flags.py              # confidence (penalty per flag, OCR word confidence), duplicates
+│       │   ├── output.py             # draft and done/error records, text limits
+│       │   ├── pipeline.py           # process(path): extract, OCR, parse, flag; the done record
+│       │   └── render.py             # one PDF page to a 150 DPI PNG for the review screen
 │       └── tests/
-│           ├── fixtures/             # 50+ real papers (PDF, DOCX, scans)
+│           ├── fixture_specs.py      # each fixture as data: printed lines and expected drafts
+│           ├── make_fixtures.py      # run by hand: renders fixtures/ and golden/ from the specs
+│           ├── accuracy.py           # golden scoring (6 fields per draft) and contract checks
+│           ├── conftest.py           # prints the accuracy table after every pytest run
+│           ├── test_golden.py        # per-fixture and overall accuracy, no invented answers
+│           ├── fixtures/             # generated papers (PDF, DOCX, scanned PDF); real papers later
 │           └── golden/               # expected drafts per fixture
 └── e2e/                              # @gradify/e2e — Playwright tests (own workspace package)
     ├── playwright.config.ts          # desktop Chromium + mobile WebKit (390 px)

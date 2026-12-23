@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as constants from './constants';
+import { PLANS } from './plans';
 
 describe('constants', () => {
   it('match the values decided in the docs', () => {
@@ -101,6 +102,37 @@ describe('constants', () => {
     expect(constants.SWEEP_INTERVAL_MS).toBe(15_000);
     // The longest delay setTimeout takes; longer ones fire at once.
     expect(constants.MAX_TIMEOUT_MS).toBe(2_147_483_647);
+  });
+
+  it('match the upload rules in ARCHITECTURE.md and SECURITY.md', () => {
+    expect(constants.IMPORT_MAX_BYTES).toBe(20 * 1024 * 1024);
+    expect(constants.IMPORT_MAX_BYTES).toBe(PLANS.free.uploadMaxBytes);
+    expect(constants.IMPORT_CONTENT_TYPES).toEqual([
+      'application/pdf',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    ]);
+    expect(Object.values(constants.IMPORT_EXTENSIONS)).toEqual(['pdf', 'docx']);
+    expect(constants.PRESIGN_PUT_TTL_S).toBe(300);
+    expect(constants.PRESIGN_GET_TTL_S).toBe(600);
+    expect(constants.IMPORT_CLAIM_WINDOW_MS).toBe(30 * 60 * 1000);
+    expect(constants.IMPORT_UNCLAIMED_DELETE_AFTER_MS).toBe(60 * 60 * 1000);
+    expect(constants.IMPORT_CLAIM_WINDOW_MS).toBeLessThan(
+      constants.IMPORT_UNCLAIMED_DELETE_AFTER_MS,
+    );
+    expect(constants.ZIP_MAX_UNCOMPRESSED).toBe(100 * 1024 * 1024);
+    expect(constants.ZIP_MAX_ENTRIES).toBe(1_000);
+    expect(constants.IMPORT_RATE_LIMIT).toEqual({ max: 10, windowMs: 3_600_000 });
+    expect(constants.IMPORT_PAGE_RENDER_RATE_LIMIT).toEqual({ max: 120, windowMs: 3_600_000 });
+  });
+
+  it('match the import runner limits in ARCHITECTURE.md and SOCKET-EVENTS.md', () => {
+    expect(constants.IMPORT_PROGRESS_INTERVAL_MS).toBe(500);
+    expect(constants.IMPORT_STUCK_AFTER_MS).toBe(10 * 60_000);
+    expect(constants.IMPORT_TIMEOUT_MS).toBe(5 * 60_000);
+    expect(constants.IMPORT_CPU_SECONDS).toBe(240);
+    expect(constants.IMPORT_STDOUT_MAX_BYTES).toBe(64 * 1024 * 1024);
+    expect(constants.IMPORT_STDOUT_LINE_MAX_BYTES).toBe(16 * 1024 * 1024);
+    expect(constants.IMPORT_PAGE_RENDER_TIMEOUT_MS).toBe(20_000);
   });
 
   it('match the live classroom timings in SOCKET-EVENTS.md and ARCHITECTURE.md', () => {

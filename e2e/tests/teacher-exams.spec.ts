@@ -32,7 +32,7 @@ test('create, duplicate, find and delete exams; every list follows', async ({ pa
   await expectNoSidewaysScroll(page);
   await page.getByRole('main').getByRole('link', { name: 'New exam' }).first().click();
   await expect(page).toHaveURL('/exams/new');
-  await expect(page.getByRole('radio', { name: 'Import PDF or Word' })).toBeDisabled();
+  await expect(page.getByRole('radio', { name: 'Import PDF or Word' })).toBeEnabled();
   await expect(page.getByRole('radio', { name: 'Duplicate an exam' })).toBeDisabled();
 
   // Create from scratch: missing fields first, then the builder opens.

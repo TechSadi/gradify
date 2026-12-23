@@ -1,0 +1,123 @@
+{
+  "fixture": "pdf_mixed_types.pdf",
+  "kind": "pdf",
+  "pageCount": 1,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What is the chemical symbol for gold?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Ag"
+        },
+        {
+          "id": "o2",
+          "text": "Au"
+        },
+        {
+          "id": "o3",
+          "text": "Gd"
+        },
+        {
+          "id": "o4",
+          "text": "Go"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Water boils at 100 degrees Celsius at sea level.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": []
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "The Sun is a planet.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": false
+      },
+      "flags": []
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Sound travels faster than light.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": false
+      },
+      "flags": []
+    },
+    {
+      "position": 5,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "The capital of France is ________.",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["Paris", "paris"]
+      },
+      "flags": []
+    },
+    {
+      "position": 6,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "Water is made of hydrogen and …….",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["oxygen"]
+      },
+      "flags": []
+    },
+    {
+      "position": 7,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "The largest planet in our solar system is ......",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["Jupiter"]
+      },
+      "flags": []
+    },
+    {
+      "position": 8,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "The process plants use to make food is called [blank].",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["photosynthesis", "Photosynthesis"]
+      },
+      "flags": []
+    },
+    {
+      "position": 9,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "The freezing point of water is ____ degrees Celsius.",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["0", "zero"]
+      },
+      "flags": []
+    }
+  ]
+}

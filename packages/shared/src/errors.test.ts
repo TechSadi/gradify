@@ -40,6 +40,12 @@ const DOCUMENTED_CODES = [
   'NO_STUDENTS_CONNECTED',
   'IMPORT_FILE_INVALID',
   'IMPORT_FAILED',
+  'STORAGE_UNAVAILABLE',
+  'IMPORT_NOT_RETRYABLE',
+  'IMPORT_DRAFT_INVALID',
+  'IMPORT_NOT_IN_REVIEW',
+  'IMPORT_PAGE_UNAVAILABLE',
+  'IMPORT_NOTHING_APPROVED',
 ];
 
 describe('errors', () => {
@@ -49,6 +55,21 @@ describe('errors', () => {
 
   it.each(ERROR_CODES)('%s has a default message', (code) => {
     expect(ERROR_MESSAGES[code].trim()).not.toBe('');
+  });
+
+  it('tells the teacher to upload again when an import can’t be retried', () => {
+    expect(ERROR_MESSAGES.IMPORT_NOT_RETRYABLE).toBe(
+      'This import can’t be retried. Upload the file again.',
+    );
+  });
+
+  it('has sentence-case messages for the import review errors', () => {
+    expect(ERROR_MESSAGES.IMPORT_DRAFT_INVALID).toBe('Fix this question before approving it.');
+    expect(ERROR_MESSAGES.IMPORT_NOT_IN_REVIEW).toBe(
+      'This import can’t be changed now. Refresh to see where it is.',
+    );
+    expect(ERROR_MESSAGES.IMPORT_PAGE_UNAVAILABLE).toBe('We couldn’t show this page.');
+    expect(ERROR_MESSAGES.IMPORT_NOTHING_APPROVED).toBe('Approve at least one question first.');
   });
 
   it('never explains an internal error', () => {

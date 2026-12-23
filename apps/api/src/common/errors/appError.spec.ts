@@ -42,13 +42,18 @@ describe('AppError', () => {
     ['ACCOUNT_LOCKED', 423],
     ['TOKEN_EXPIRED', 401],
     ['EMAIL_NOT_VERIFIED', 403],
+    ['IMPORT_DRAFT_INVALID', 422],
+    ['IMPORT_NOT_IN_REVIEW', 409],
+    ['IMPORT_PAGE_UNAVAILABLE', 422],
+    ['IMPORT_NOTHING_APPROVED', 409],
   ] as const)('%s answers %i', (code, status) => {
     expect(new AppError(code).status).toBe(status);
   });
 
-  it('only INTERNAL_ERROR is a server error', () => {
+  it('only INTERNAL_ERROR and STORAGE_UNAVAILABLE are server errors', () => {
     const serverErrors = ERROR_CODES.filter((code) => new AppError(code).status >= 500);
 
-    expect(serverErrors).toEqual(['INTERNAL_ERROR']);
+    expect(serverErrors).toEqual(['INTERNAL_ERROR', 'STORAGE_UNAVAILABLE']);
+    expect(new AppError('STORAGE_UNAVAILABLE').status).toBe(503);
   });
 });

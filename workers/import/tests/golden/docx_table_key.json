@@ -1,0 +1,113 @@
+{
+  "fixture": "docx_table_key.docx",
+  "kind": "docx",
+  "pageCount": 1,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What is the atomic number of carbon?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "4"
+        },
+        {
+          "id": "o2",
+          "text": "6"
+        },
+        {
+          "id": "o3",
+          "text": "8"
+        },
+        {
+          "id": "o4",
+          "text": "12"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which element has the symbol Na?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Nitrogen"
+        },
+        {
+          "id": "o2",
+          "text": "Neon"
+        },
+        {
+          "id": "o3",
+          "text": "Sodium"
+        },
+        {
+          "id": "o4",
+          "text": "Nickel"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Acids have a pH below 7.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": []
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "The gas released when zinc reacts with hydrochloric acid is ________.",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["hydrogen", "H2"]
+      },
+      "flags": []
+    },
+    {
+      "position": 5,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which of these is a noble gas?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Oxygen"
+        },
+        {
+          "id": "o2",
+          "text": "Helium"
+        },
+        {
+          "id": "o3",
+          "text": "Chlorine"
+        },
+        {
+          "id": "o4",
+          "text": "Hydrogen"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    }
+  ]
+}

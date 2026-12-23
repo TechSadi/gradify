@@ -63,6 +63,9 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: workers/import/pyproject.toml
+      # The OCR tests fail without Tesseract and its English data.
+      - name: Install Tesseract
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-eng
       - name: Install the worker
         working-directory: workers/import
         run: |

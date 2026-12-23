@@ -1,0 +1,249 @@
+{
+  "fixture": "docx_option_colon.docx",
+  "kind": "docx",
+  "pageCount": 1,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "How many regions does Ghana have?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Ten"
+        },
+        {
+          "id": "o2",
+          "text": "Twelve"
+        },
+        {
+          "id": "o3",
+          "text": "Sixteen"
+        },
+        {
+          "id": "o4",
+          "text": "Twenty"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which body makes laws in a democracy?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Parliament"
+        },
+        {
+          "id": "o2",
+          "text": "Police"
+        },
+        {
+          "id": "o3",
+          "text": "Army"
+        },
+        {
+          "id": "o4",
+          "text": "Courts"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": []
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What is the head of a city council called?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Governor"
+        },
+        {
+          "id": "o2",
+          "text": "Mayor"
+        },
+        {
+          "id": "o3",
+          "text": "Chief Justice"
+        },
+        {
+          "id": "o4",
+          "text": "Minister"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "How often are national elections held in Senegal?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Every year"
+        },
+        {
+          "id": "o2",
+          "text": "Every three years"
+        },
+        {
+          "id": "o3",
+          "text": "Every five years"
+        },
+        {
+          "id": "o4",
+          "text": "Every ten years"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 5,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which document lists the rights of citizens?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "A receipt"
+        },
+        {
+          "id": "o2",
+          "text": "A passport"
+        },
+        {
+          "id": "o3",
+          "text": "A ticket"
+        },
+        {
+          "id": "o4",
+          "text": "The constitution"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o4"
+      },
+      "flags": []
+    },
+    {
+      "position": 6,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which colour is on the flag of Senegal?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Green"
+        },
+        {
+          "id": "o2",
+          "text": "Purple"
+        },
+        {
+          "id": "o3",
+          "text": "Pink"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": []
+    },
+    {
+      "position": 7,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Who leads the government in a presidential system?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "The president"
+        },
+        {
+          "id": "o2",
+          "text": "The mayor"
+        },
+        {
+          "id": "o3",
+          "text": "The judge"
+        },
+        {
+          "id": "o4",
+          "text": "The teacher"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": []
+    },
+    {
+      "position": 8,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Voting is a right of citizens.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": []
+    },
+    {
+      "position": 9,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What do we call money paid to the government?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Salary"
+        },
+        {
+          "id": "o2",
+          "text": "Tax"
+        },
+        {
+          "id": "o3",
+          "text": "Profit"
+        },
+        {
+          "id": "o4",
+          "text": "Loan"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 10,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "The capital of Ghana is ________.",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["Accra"]
+      },
+      "flags": []
+    }
+  ]
+}
