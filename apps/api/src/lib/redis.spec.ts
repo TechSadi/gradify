@@ -1,4 +1,10 @@
-import { FallbackStore, MemoryStore, type RateLimitStore, rateLimitKey } from './redis';
+import {
+  FallbackStore,
+  MemoryStore,
+  REDIS_TIMEOUTS,
+  type RateLimitStore,
+  rateLimitKey,
+} from './redis';
 
 describe('MemoryStore', () => {
   let store: MemoryStore;
@@ -108,5 +114,13 @@ describe('rateLimitKey', () => {
     expect(key).not.toContain('Example');
     expect(rateLimitKey('signin-fail', 'Ada@Example.com')).toBe(key);
     expect(rateLimitKey('signup', 'Ada@Example.com')).not.toBe(key);
+  });
+});
+
+describe('REDIS_TIMEOUTS', () => {
+  // Upstash over TLS can take over a second; a timed-out script may still run there, so a
+  // tight timeout counts the hit twice (Redis and the memory fallback).
+  it('give Upstash a few seconds before memory answers', () => {
+    expect(REDIS_TIMEOUTS).toEqual({ connectMs: 3_000, commandMs: 2_500 });
   });
 });

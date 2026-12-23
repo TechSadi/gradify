@@ -205,8 +205,10 @@ export const JOIN_ANOMALY = { maxWrongCodes: 200, windowMs: 60_000, flagMs: 15 *
 export const VERIFY_EMAIL_RATE_LIMIT: RateLimit = { max: 10, windowMs: 15 * 60_000 };
 /** POST /api/exams/:id/publish and POST /api/sessions/:id/duplicate, one bucket. */
 export const PUBLISH_RATE_LIMIT: RateLimit = { max: 30, windowMs: 3_600_000 };
-/** POST /api/imports/upload-url and POST /api/imports, one bucket. */
+/** POST /api/imports and POST /api/imports/:id/retry, one bucket: imports started. */
 export const IMPORT_RATE_LIMIT: RateLimit = { max: 10, windowMs: 3_600_000 };
+/** POST /api/imports/upload-url, its own bucket: picking a file again costs no import. */
+export const IMPORT_UPLOAD_URL_RATE_LIMIT: RateLimit = { max: 30, windowMs: 3_600_000 };
 /** GET /api/imports/:id/pages/:n, every call, rendered or cached. */
 export const IMPORT_PAGE_RENDER_RATE_LIMIT: RateLimit = { max: 120, windowMs: 3_600_000 };
 

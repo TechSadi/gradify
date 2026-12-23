@@ -125,7 +125,7 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 
 ### Rate limits
 
-REST limits use a sliding window keyed by IP (`req.ip`, from `TRUST_PROXY_HOPS`; trustworthy because `ProxyGuard` only lets the web app's proxy through) and, where noted, by account. Route limits and the sign-in lockout count in Upstash Redis (`lib/redis.ts`, ioredis over `rediss://`, one script call per check), with a memory fallback when `REDIS_URL` is unset or Redis fails. The global per-IP limit counts in memory only (single instance; keeps ordinary requests off the Upstash budget), and `/api/health` is exempt from it. Store keys hold a SHA-256 of the IP or email, never the value. A refused request gets 429 `RATE_LIMITED` with `Retry-After`. Socket limits are in `docs/SOCKET-EVENTS.md`.
+REST limits use a sliding window keyed by IP (`req.ip`, from `TRUST_PROXY_HOPS`; trustworthy because `ProxyGuard` only lets the web app's proxy through) and, where noted, by account. Route limits and the sign-in lockout count in Upstash Redis (`lib/redis.ts`, ioredis over `rediss://`, one script call per check), with a memory fallback when `REDIS_URL` is unset or Redis fails (connect timeout 3 s, command timeout 2.5 s, `REDIS_TIMEOUTS`: long enough for Upstash over TLS, since a script that timed out here may still run there and the hit would then count in both stores). The global per-IP limit counts in memory only (single instance; keeps ordinary requests off the Upstash budget), and `/api/health` is exempt from it. Store keys hold a SHA-256 of the IP or email, never the value. A refused request gets 429 `RATE_LIMITED` with `Retry-After`. Socket limits are in `docs/SOCKET-EVENTS.md`.
 
 | Endpoint | Limit |
 | --- | --- |
@@ -139,7 +139,8 @@ REST limits use a sliding window keyed by IP (`req.ip`, from `TRUST_PROXY_HOPS`;
 | `POST /api/student/lookup` and `POST /api/student/join` | 10 / min and 50 / hour / IP, both together (invalid bodies count too); more than 200 wrong codes / min across all IPs flags join for 15 min (detection and `warn` log only until Turnstile is added) |
 | `POST /api/student/attempt/submit` | 10 / min / participant (idempotent anyway) |
 | `GET /api/student/attempt/result` | 30 / min / participant |
-| `POST /api/imports/upload-url`, `POST /api/imports` | 10 / hour / teacher |
+| `POST /api/imports` and `POST /api/imports/:id/retry` (imports started) | 10 / hour / teacher, both together |
+| `POST /api/imports/upload-url` | 30 / hour / teacher, apart from imports (an upload URL starts nothing; storage limits bound what it can store) |
 | `GET /api/imports/:id/pages/:n` (page images; every call, cached or not) | 120 / hour / teacher |
 | Exports | 10 / min / teacher |
 | Publish (`POST /api/exams/:id/publish`) and Run again (`POST /api/sessions/:id/duplicate`) | 30 / hour / teacher, both together (one `publish` bucket; Run again counts before its ownership check, step 3.4) |

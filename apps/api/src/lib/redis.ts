@@ -121,9 +121,12 @@ local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
 return {0, count, tonumber(oldest[2]) + window - now}
 `;
 
-// A request waits at most about this long for Redis before the memory fallback answers.
-const CONNECT_TIMEOUT_MS = 2_000;
-const COMMAND_TIMEOUT_MS = 1_000;
+/**
+ * A request waits at most about this long for Redis before the memory fallback answers. Upstash
+ * over TLS can take over a second, and a script that timed out here may still run there, which
+ * would count the hit in both stores.
+ */
+export const REDIS_TIMEOUTS = { connectMs: 3_000, commandMs: 2_500 } as const;
 
 type ScriptedRedis = Redis & {
   rateLimitHit(
@@ -142,8 +145,8 @@ export class RedisStore implements RateLimitStore {
     this.redis = new Redis(url, {
       // Connects on the first command, so tests and a cold start open nothing.
       lazyConnect: true,
-      connectTimeout: CONNECT_TIMEOUT_MS,
-      commandTimeout: COMMAND_TIMEOUT_MS,
+      connectTimeout: REDIS_TIMEOUTS.connectMs,
+      commandTimeout: REDIS_TIMEOUTS.commandMs,
       maxRetriesPerRequest: 1,
       // Back off up to 30 s between reconnects; ioredis sends nothing while idle.
       retryStrategy: (times) => Math.min(times * 500, 30_000),

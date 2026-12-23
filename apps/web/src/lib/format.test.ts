@@ -5,6 +5,7 @@ import {
   formatDateTime,
   formatDay,
   formatDayLabel,
+  formatRetryIn,
   formatTime,
   formatUpcomingDay,
 } from './format';
@@ -69,6 +70,18 @@ describe('formatCount', () => {
     [1, '1 question'],
     [1200, '1,200 questions'],
   ])('writes %i as %s', (count, expected) => expect(formatCount(count, 'question')).toBe(expected));
+});
+
+describe('formatRetryIn', () => {
+  it.each([
+    [1, 'Try again in 1 second.'],
+    [30, 'Try again in 30 seconds.'],
+    [60, 'Try again in 1 minute.'],
+    [61, 'Try again in 2 minutes.'],
+    [2_520, 'Try again in 42 minutes.'],
+  ])('writes %i seconds as %s', (seconds, expected) =>
+    expect(formatRetryIn(seconds)).toBe(expected),
+  );
 });
 
 describe('formatTime', () => {

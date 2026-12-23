@@ -309,6 +309,33 @@ describe('UploadStep', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
+  it('says how long to wait when there were too many imports', async () => {
+    const ue = userEvent.setup();
+    stubApi({
+      [UPLOAD_URL]: () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'RATE_LIMITED',
+              message: 'Too many requests. Wait a moment and try again.',
+            },
+          }),
+          { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '2520' } },
+        ),
+    });
+    const { container } = renderWithQuery(<UploadStep examId={EXAM_ID} />);
+
+    await ue.upload(fileInput(container), pdf());
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Too many requests. Wait a moment and try again. Try again in 42 minutes.',
+    );
+    expect(FakeXhr.all).toEqual([]);
+    // Trying again at once would be refused too.
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Choose file' })).toBeDefined();
+  });
+
   it('announces each state', async () => {
     const ue = userEvent.setup();
     stubApi({ [UPLOAD_URL]: signed, [CREATE]: created });

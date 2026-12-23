@@ -122,6 +122,7 @@ describe('constants', () => {
     expect(constants.ZIP_MAX_UNCOMPRESSED).toBe(100 * 1024 * 1024);
     expect(constants.ZIP_MAX_ENTRIES).toBe(1_000);
     expect(constants.IMPORT_RATE_LIMIT).toEqual({ max: 10, windowMs: 3_600_000 });
+    expect(constants.IMPORT_UPLOAD_URL_RATE_LIMIT).toEqual({ max: 30, windowMs: 3_600_000 });
     expect(constants.IMPORT_PAGE_RENDER_RATE_LIMIT).toEqual({ max: 120, windowMs: 3_600_000 });
   });
 

@@ -1,5 +1,5 @@
 import { MAX_STUDENTS_PER_SESSION } from '@gradify/shared';
-import { formatCount } from '@/lib/format';
+import { formatCount, formatRetryIn } from '@/lib/format';
 
 // Student join. Copy from the mockup: docs/design/Gradify interactive ui design.html,
 // tpl-Join / tpl-JoinMobile, and the error table of tpl-Errors (states code, soon, closed, full).
@@ -35,10 +35,7 @@ export const JOIN = {
     count: (waiting: number) => `${formatCount(waiting, 'student')} waiting`,
   },
   /** Not in the mockups (RATE_LIMITED): the API's message, plus when to try again. */
-  retryIn: (seconds: number) =>
-    seconds < 60
-      ? `Try again in ${formatCount(seconds, 'second')}.`
-      : `Try again in ${formatCount(Math.ceil(seconds / 60), 'minute')}.`,
+  retryIn: formatRetryIn,
 } as const;
 
 export const JOIN_ERRORS = {
