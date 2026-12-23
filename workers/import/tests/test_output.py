@@ -3,7 +3,13 @@
 import json
 
 from gradify_import.model import Line
-from gradify_import.output import done_record, draft_to_dict, partial_record, sanitize
+from gradify_import.output import (
+    done_record,
+    draft_to_dict,
+    partial_record,
+    sanitize,
+    utf16_length,
+)
 from gradify_import.parse import Draft, parse
 
 DRAFT_KEYS = [
@@ -239,3 +245,22 @@ def test_partial_record_drafts_match_the_done_record() -> None:
 def test_partial_record_without_page_sizes() -> None:
     drafts = parse([Line(1, "1. Name a colour.")])
     assert partial_record(drafts, None)["pageSizes"] is None
+
+
+def test_limits_count_utf16_units_like_the_api() -> None:
+    # U+1D465 (math italic x, common in PDF math fonts) is two UTF-16 units.
+    stem = "\U0001d465" * 20 + "a" * 1_990
+    record = draft_to_dict(mcq(stem=stem, options=["\U0001d465" * 300, "4"]))
+    assert utf16_length(record["stem"]) <= 2_000
+    assert utf16_length(record["options"][0]["text"]) <= 500
+    assert "too_long" in record["flags"]
+    # Never half of a surrogate pair: the cut text encodes cleanly.
+    record["options"][0]["text"].encode("utf-16-le")
+    assert record["options"][0]["text"] == "\U0001d465" * 250
+
+
+def test_text_within_the_limit_in_utf16_is_kept() -> None:
+    stem = "\U0001d465" * 1_000
+    record = draft_to_dict(mcq(stem=stem))
+    assert record["stem"] == stem
+    assert "too_long" not in record["flags"]

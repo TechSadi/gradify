@@ -9,6 +9,6 @@ import { UsersService } from './users.service';
   imports: [CredentialsModule, StorageModule],
   controllers: [UsersController],
   providers: [UsersService, StorageCleanup],
-  exports: [UsersService],
+  exports: [UsersService, StorageCleanup],
 })
 export class UsersModule {}

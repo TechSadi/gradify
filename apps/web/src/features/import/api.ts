@@ -61,7 +61,12 @@ export function useRetryImport(jobId: string) {
   return useMutation({
     mutationFn: () =>
       api(`/api/imports/${jobId}/retry`, { method: 'POST', schema: importJobViewSchema }),
-    onSuccess: (job) => client.setQueryData(importJobKey(jobId), job),
+    onSuccess: (job) => {
+      client.setQueryData(importJobKey(jobId), job);
+      // The server deleted the untouched drafts and the new run makes its own: never show the
+      // old list, even before useImportUpdates refetches on its socket's connect.
+      void client.invalidateQueries({ queryKey: importDraftsKey(jobId) });
+    },
     // Refused (already retried, or no longer failed): show the job as it is now.
     onError: () => void client.invalidateQueries({ queryKey: importJobKey(jobId) }),
   });

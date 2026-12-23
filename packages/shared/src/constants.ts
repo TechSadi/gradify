@@ -118,6 +118,14 @@ export const IMPORT_EXTENSIONS = {
 export type ImportExtension = (typeof IMPORT_EXTENSIONS)[ImportContentType];
 /** How long a presigned upload (PUT) URL works. */
 export const PRESIGN_PUT_TTL_S = 300;
+/**
+ * POST /api/imports must come this soon after the upload URL was made; an older upload is refused
+ * and deleted. Shorter than IMPORT_UNCLAIMED_DELETE_AFTER_MS, so a sweep never deletes a file that
+ * is still being checked.
+ */
+export const IMPORT_CLAIM_WINDOW_MS = 30 * 60 * 1000;
+/** An upload that never became a job is deleted (every version) after this. */
+export const IMPORT_UNCLAIMED_DELETE_AFTER_MS = 60 * 60 * 1000;
 /** How long a presigned download (GET) URL works. */
 export const PRESIGN_GET_TTL_S = 600;
 /** Zip-bomb guard for .docx files: total uncompressed size and number of entries. */

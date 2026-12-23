@@ -104,7 +104,8 @@ function checkDocx(path: string): Promise<string | null> {
   });
 }
 
-async function sha256(path: string): Promise<string> {
+/** The file's SHA-256, hex. */
+export async function sha256(path: string): Promise<string> {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
   return hash.digest('hex');

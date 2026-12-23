@@ -4,7 +4,9 @@ import {
   importUploadUrlResponseSchema,
   PLANS,
 } from '@gradify/shared';
+import { uuidv7 } from '../../src/lib/ids';
 import { STORAGE_TOKEN } from '../../src/lib/storage/storage.service';
+import { LimitsService } from '../../src/modules/limits/limits.service';
 import { TokensService } from '../../src/modules/auth/tokens';
 import { JOB_QUEUE, type JobQueue } from '../../src/modules/jobs/jobQueue';
 import { StorageCleanup } from '../../src/modules/users/storageCleanup';
@@ -182,6 +184,54 @@ describe('/api/imports', () => {
       await uploadUrl(who, { size: 100 }).expect(200);
     });
 
+    it('counts uploads not yet imported against the storage limit', async () => {
+      const who = await signedIn();
+      await db.prisma.usageCounter.create({
+        data: {
+          userId: who.teacher.id,
+          period: '2026-01',
+          storageBytes: BigInt(PLANS.free.storageBytes - 150),
+        },
+      });
+      // PUT, but POST /api/imports never called.
+      await upload(who, Buffer.alloc(100, 1));
+
+      const res = await uploadUrl(who, { size: 100 }).expect(403);
+
+      expect(res.body.error).toMatchObject({
+        code: 'LIMIT_REACHED',
+        details: { limit: 'storageBytes' },
+      });
+      await uploadUrl(who, { size: 50 }).expect(200);
+    });
+
+    it('deletes every version of uploads never imported within the hour, and nothing else', async () => {
+      const who = await signedIn();
+      const other = await signedIn();
+      const hoursAgo = (hours: number) => uuidv7(Date.now() - hours * 60 * 60 * 1000);
+      const prefix = `imports/${who.teacher.id}`;
+      const stale = `${prefix}/${hoursAgo(2)}/original.pdf`;
+      storage.put(stale, minimalPdf(), PDF);
+      storage.put(stale, minimalPdf(), PDF);
+      const recent = `${prefix}/${uuidv7()}/original.pdf`;
+      storage.put(recent, minimalPdf(), PDF);
+      // An old upload that became a job, with a cached page: both stay.
+      const { key, name } = await upload(who, minimalPdf());
+      const job = (await create(who, { key, name }).expect(201)).body.id as string;
+      const page = `${prefix}/${job}/pages/1.png`;
+      storage.put(page, 'png');
+      const othersStale = `imports/${other.teacher.id}/${hoursAgo(2)}/original.pdf`;
+      storage.put(othersStale, minimalPdf(), PDF);
+
+      await uploadUrl(who).expect(200);
+
+      expect(storage.versionCount(stale)).toBe(0);
+      expect(storage.versionCount(recent)).toBe(1);
+      expect(storage.versionCount(key)).toBe(1);
+      expect(storage.versionCount(page)).toBe(1);
+      expect(storage.versionCount(othersStale)).toBe(1);
+    });
+
     it('needs a signed-in teacher', async () => {
       await t.http().post('/api/imports/upload-url').send({}).expect(401);
     });
@@ -333,6 +383,32 @@ describe('/api/imports', () => {
       expect(res.body.error.code).toBe('LIMIT_REACHED');
       expect(storage.versionCount(key)).toBe(0);
       expect(await db.prisma.importJob.count({ where: { ownerId: who.teacher.id } })).toBe(0);
+    });
+
+    it('refuses an upload older than 30 minutes and deletes it', async () => {
+      const who = await signedIn();
+      const key = `imports/${who.teacher.id}/${uuidv7(Date.now() - 31 * 60 * 1000)}/original.pdf`;
+      storage.put(key, minimalPdf(), PDF);
+
+      const res = await create(who, { key, name: 'Biology midterm.pdf' }).expect(400);
+
+      expect(res.body.error.code).toBe('IMPORT_FILE_INVALID');
+      expect(storage.versionCount(key)).toBe(0);
+      expect(await db.prisma.importJob.count({ where: { ownerId: who.teacher.id } })).toBe(0);
+    });
+
+    it('deletes the checked file when the job can’t be saved', async () => {
+      const who = await signedIn();
+      const { key, name } = await upload(who, minimalPdf());
+      jest
+        .spyOn(t.app.get(LimitsService), 'consume')
+        .mockRejectedValueOnce(new Error('connection lost'));
+
+      await create(who, { key, name }).expect(500);
+
+      expect(storage.versionCount(key)).toBe(0);
+      expect(await db.prisma.importJob.count({ where: { ownerId: who.teacher.id } })).toBe(0);
+      jest.restoreAllMocks();
     });
 
     it('refuses a malformed key', async () => {
@@ -546,6 +622,28 @@ describe('/api/imports', () => {
     }).expect(429);
     // Another teacher is not affected.
     await uploadUrl(await signedIn()).expect(200);
+  });
+
+  it('deletes an exam’s import files, every version, and frees their storage with the exam', async () => {
+    const who = await signedIn();
+    const content = minimalPdf();
+    const { key, name } = await upload(who, content);
+    const job = (await create(who, { key, name }).expect(201)).body.id as string;
+    storage.put(key, content, PDF);
+    const page = `imports/${who.teacher.id}/${job}/pages/1.png`;
+    storage.put(page, 'png');
+    // The same teacher's other exam keeps its import.
+    const otherExam = await createExam(db.prisma, who.teacher.id);
+    const kept = await upload(who, content);
+    await create(who, { examId: otherExam.id, ...kept }).expect(201);
+    expect(await storedBytes(who.teacher.id)).toBe(2 * content.length);
+
+    await who.api().delete(`/api/exams/${who.exam.id}`).expect(204);
+    await t.app.get(StorageCleanup).idle();
+
+    expect(storage.keys(`imports/${who.teacher.id}/${job}/`)).toEqual([]);
+    expect(storage.versionCount(kept.key)).toBe(1);
+    expect(await storedBytes(who.teacher.id)).toBe(content.length);
   });
 
   it('deletes every version of the teacher’s files when they delete their account', async () => {

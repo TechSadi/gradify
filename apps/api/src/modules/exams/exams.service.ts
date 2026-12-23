@@ -12,6 +12,8 @@ import { Injectable } from '@nestjs/common';
 import { AppError } from '../../common/errors/appError';
 import { definedOnly } from '../../lib/definedOnly';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
+import { LimitsService } from '../limits/limits.service';
+import { StorageCleanup } from '../users/storageCleanup';
 import { QUESTION_COPY_SELECT, toQuestionCopy } from '../questions/questions.serializer';
 import { EXAM_DETAIL_SELECT, EXAM_SELECT, toExamDetailDTO, toExamDTO } from './exams.serializer';
 import { isActive, stateAt } from './examStatus';
@@ -19,7 +21,11 @@ import { isActive, stateAt } from './examStatus';
 /** Every method takes the signed-in teacher and answers NOT_FOUND for anyone else's exam. */
 @Injectable()
 export class ExamsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly limits: LimitsService,
+    private readonly storageCleanup: StorageCleanup,
+  ) {}
 
   async create(ownerId: string, input: CreateExamInput): Promise<ExamDTO> {
     const exam = await this.prisma.exam.create({
@@ -78,9 +84,12 @@ export class ExamsService {
     if (count === 0) throw new AppError('NOT_FOUND');
   }
 
-  /** Deletes the exam with its versions, sessions and results, unless students may be in it. */
+  /**
+   * Deletes the exam with its versions, sessions, results and imports, unless students may be in
+   * it. Its import files leave the storage count in the same transaction and B2 after the commit.
+   */
   async delete(ownerId: string, id: string): Promise<void> {
-    await this.prisma.purge(async (tx) => {
+    const jobIds = await this.prisma.purge(async (tx) => {
       // Locks the exam, so nothing is published while it goes.
       await this.touchDraft(tx, ownerId, id);
       const sessions = await tx.examSession.findMany({
@@ -91,8 +100,17 @@ export class ExamsService {
       if (sessions.some((session) => isActive(stateAt(session, now)))) {
         throw new AppError('EXAM_IN_USE');
       }
+      const jobs = await tx.importJob.findMany({
+        where: { examId: id, ownerId },
+        select: { id: true, fileSize: true },
+      });
+      const bytes = jobs.reduce((sum, job) => sum + job.fileSize, 0);
+      // Storage counts every period's bytes, so taking them off this period's row frees them.
+      if (bytes > 0) await this.limits.consume(tx, ownerId, 'storageBytes', -bytes);
       await tx.exam.deleteMany({ where: { id, ownerId } });
+      return jobs.map((job) => job.id);
     });
+    this.storageCleanup.scheduleImportPurge(ownerId, jobIds);
   }
 
   /**

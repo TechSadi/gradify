@@ -22,6 +22,7 @@ import {
 } from '../../lib/storage/storage.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { kindOf } from './imports.serializer';
+import { sha256 } from './inspect';
 import { PAGE_RENDERER, type PageRenderer } from './pageRenderer';
 
 /** A rendered page is a PNG of at most 2,000 px a side; anything far bigger is not ours. */
@@ -56,7 +57,14 @@ export class ImportPagesService {
 
     const job = await this.prisma.importJob.findFirst({
       where: { id: jobId, ownerId, exam: { ownerId } },
-      select: { id: true, fileKey: true, mime: true, pageCount: true, skippedPages: true },
+      select: {
+        id: true,
+        fileKey: true,
+        fileHash: true,
+        mime: true,
+        pageCount: true,
+        skippedPages: true,
+      },
     });
     if (!job) throw new AppError('NOT_FOUND');
     if (
@@ -73,7 +81,7 @@ export class ImportPagesService {
       await this.lock.run(RENDER_LOCK, async () => {
         // Another request may have rendered it while this one waited.
         if (await this.storage.head(key)) return;
-        await this.renderAndStore(job.id, job.fileKey, page, key);
+        await this.renderAndStore(job, page, key);
       });
     }
 
@@ -82,7 +90,11 @@ export class ImportPagesService {
     return { url, expiresAt: new Date(now + PRESIGN_GET_TTL_S * 1000).toISOString() };
   }
 
-  private async renderAndStore(jobId: string, fileKey: string, page: number, key: string) {
+  private async renderAndStore(
+    { id: jobId, fileKey, fileHash }: { id: string; fileKey: string; fileHash: string },
+    page: number,
+    key: string,
+  ) {
     const tempDir = await mkdtemp(join(tmpdir(), 'gradify-page-'));
     try {
       const inputPath = join(tempDir, 'input');
@@ -93,6 +105,8 @@ export class ImportPagesService {
         if (error instanceof StorageTooLargeError) throw this.unavailable(jobId, page, 'too_large');
         throw error;
       }
+      // Uploaded again after POST /api/imports checked it: never rendered.
+      if ((await sha256(inputPath)) !== fileHash) throw this.unavailable(jobId, page, 'changed');
       try {
         await this.render({ inputPath, outPath, page, tempDir });
       } catch (error) {

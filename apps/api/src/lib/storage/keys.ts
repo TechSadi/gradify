@@ -32,6 +32,16 @@ export function importPageKey(userId: string, jobId: string, page: number): stri
   return `imports/${id(userId)}/${id(jobId)}/pages/${page}.png`;
 }
 
+/** Everything of one import job: its original and its cached page images. */
+export function importJobPrefix(userId: string, jobId: string): string {
+  return `imports/${id(userId)}/${id(jobId)}/`;
+}
+
+/** Where a teacher's import files are, for listing the uploads that never became a job. */
+export function importUserPrefix(userId: string): string {
+  return `imports/${id(userId)}/`;
+}
+
 export function avatarKey(userId: string, imageId: string): string {
   return `avatars/${id(userId)}/${id(imageId)}.webp`;
 }

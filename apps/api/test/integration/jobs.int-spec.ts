@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
@@ -28,6 +29,8 @@ import { minimalPdf } from '../support/zip';
 
 const PDF = 'application/pdf';
 const MINUTE = 60_000;
+/** The hash POST /api/imports stores for minimalPdf(): the runner checks the file still has it. */
+const PDF_HASH = createHash('sha256').update(minimalPdf()).digest('hex');
 
 const draft = (position: number, flags: ImportDraft['flags'] = []): ImportDraft => ({
   position,
@@ -191,7 +194,7 @@ describe('JobRunner', () => {
         examId: who.exam.id,
         fileKey: key,
         fileName: 'Paper.pdf',
-        fileHash: 'a'.repeat(64),
+        fileHash: PDF_HASH,
         fileSize: minimalPdf().length,
         mime: PDF,
         status: 'queued',
@@ -468,6 +471,39 @@ describe('JobRunner', () => {
     },
   );
 
+  it('fails the job as an invalid file when the upload changed after it was checked', async () => {
+    const who = await signedIn();
+    const { id, key } = await queuedJob(who);
+    // A second PUT to the same presigned URL, after POST /api/imports checked the first.
+    storage.put(key, Buffer.concat([minimalPdf(), Buffer.from('% swapped')]), PDF);
+
+    runner.wake();
+    await runner.whenIdle();
+
+    expect(await job(id)).toMatchObject({ status: 'failed', error: 'IMPORT_FILE_INVALID' });
+    expect(worker.calls).toHaveLength(0);
+  });
+
+  it('counts the pages OCR read before a run failed against the monthly limit', async () => {
+    const who = await signedIn();
+    worker.behaviour = async (run) => {
+      run.onProgress({ stage: 'ocr', progress: 10, page: 1, pageCount: 3 });
+      run.onProgress({ stage: 'ocr', progress: 23, page: 2, pageCount: 3 });
+      run.onPartial(partialLine([draft(1)]));
+      throw new ImportProcessError('timeout');
+    };
+
+    const { id } = await queuedJob(who);
+    runner.wake();
+    await runner.whenIdle();
+
+    expect(await job(id)).toMatchObject({ status: 'failed', ocrPages: 2 });
+    const counter = await db.prisma.usageCounter.findUniqueOrThrow({
+      where: { userId_period: { userId: who.teacher.id, period: usagePeriod() } },
+    });
+    expect(counter.ocrPages).toBe(2);
+  });
+
   it('stores the page sizes of the done line', async () => {
     const who = await signedIn();
     worker.behaviour = async () =>
@@ -534,6 +570,41 @@ describe('JobRunner', () => {
       [5, 'What is 3 + 1?', 'pending'],
     ]);
     expect((await job(id)).status).toBe('review');
+  });
+
+  it('doesn’t bring back drafts the teacher removed when the job is retried', async () => {
+    const who = await signedIn();
+    const { id } = await queuedJob(who, { status: 'failed', error: 'IMPORT_FAILED' });
+    await db.prisma.importDraft.create({
+      data: {
+        jobId: id,
+        position: 1,
+        page: 1,
+        rawText: '',
+        proposedType: 'mcq',
+        stem: 'What is 1 + 1?',
+        options: [
+          { id: 'o1', text: '1' },
+          { id: 'o2', text: '2' },
+        ],
+        proposedCorrect: { optionId: 'o2' },
+        confidence: 1,
+        status: 'removed',
+      },
+    });
+    worker.behaviour = async () => doneLine({ drafts: [draft(1), draft(2)] });
+
+    await who.api().post(`/api/imports/${id}/retry`).expect(200);
+    await runner.whenIdle();
+
+    const drafts = await db.prisma.importDraft.findMany({
+      where: { jobId: id },
+      orderBy: [{ page: 'asc' }, { position: 'asc' }],
+    });
+    expect(drafts.map((d) => [d.stem, d.status])).toEqual([
+      ['What is 1 + 1?', 'removed'],
+      ['What is 2 + 1?', 'pending'],
+    ]);
   });
 
   describe('the import-finished email', () => {
@@ -710,7 +781,7 @@ describe('JobRunner across restarts', () => {
         examId: exam.id,
         fileKey: key,
         fileName: 'Paper.pdf',
-        fileHash: 'a'.repeat(64),
+        fileHash: PDF_HASH,
         fileSize: minimalPdf().length,
         mime: PDF,
         status: 'queued',

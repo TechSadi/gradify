@@ -6,6 +6,7 @@ import {
   DeleteObjectsCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   ListObjectVersionsCommand,
   PutObjectCommand,
   type S3Client,
@@ -142,6 +143,37 @@ describe('S3StorageService', () => {
           Quiet: true,
         },
       ]);
+    });
+  });
+
+  describe('list', () => {
+    it('lists the current objects under the prefix with their sizes, page after page', async () => {
+      const pages = [
+        {
+          IsTruncated: true,
+          NextContinuationToken: 'next',
+          Contents: [{ Key: 'imports/u/a', Size: 10 }],
+        },
+        { IsTruncated: false, Contents: [{ Key: 'imports/u/b', Size: 20 }, { Size: 5 }] },
+      ];
+      const { client, sent } = fakeClient(() => pages.shift());
+
+      const found = await new S3StorageService(CONFIG, client).list('imports/u/');
+
+      expect(found).toEqual([
+        { key: 'imports/u/a', size: 10 },
+        { key: 'imports/u/b', size: 20 },
+      ]);
+      expect(sent.every((command) => command instanceof ListObjectsV2Command)).toBe(true);
+      expect(sent.map((command) => command.input)).toEqual([
+        { Bucket: 'gradify-uploads', Prefix: 'imports/u/' },
+        { Bucket: 'gradify-uploads', Prefix: 'imports/u/', ContinuationToken: 'next' },
+      ]);
+    });
+
+    it('refuses a prefix that is not a folder', async () => {
+      const { client } = fakeClient(() => ({}));
+      await expect(new S3StorageService(CONFIG, client).list('')).rejects.toThrow();
     });
   });
 

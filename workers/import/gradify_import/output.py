@@ -25,11 +25,26 @@ def sanitize(text: str) -> str:
     return _CONTROL.sub("", text)
 
 
+def utf16_length(text: str) -> int:
+    """Length as JavaScript counts it (UTF-16 code units), which the API's limits use."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _cut_utf16(text: str, size: int) -> str:
+    """The longest start of `text` within `size` UTF-16 units, never half a character."""
+    units = 0
+    for index, char in enumerate(text):
+        units += 2 if ord(char) > 0xFFFF else 1
+        if units > size:
+            return text[:index]
+    return text
+
+
 def _limit(text: str, size: int, flags: set[str]) -> str:
     text = sanitize(text)
-    if len(text) > size:
+    if utf16_length(text) > size:
         flags.add("too_long")
-        return text[:size]
+        return _cut_utf16(text, size)
     return text
 
 

@@ -37,6 +37,7 @@ import { PrismaService, type Tx } from '../../prisma/prisma.service';
 import { SocketHub } from '../../realtime/socketHub';
 import { EmailService } from '../email/email.service';
 import { mergeIncoming, UNKEPT_DRAFTS } from '../imports/draftMerge';
+import { sha256 } from '../imports/inspect';
 import { LimitsService } from '../limits/limits.service';
 import type { JobQueue } from './jobQueue';
 
@@ -83,6 +84,8 @@ export interface ClaimedJob {
   ownerId: string;
   examId: string;
   fileKey: string;
+  /** What POST /api/imports checked: the worker runs only on a file with this SHA-256. */
+  fileHash: string;
 }
 
 /** Drafts not removed, and those among them with a flag: what import:done and the email count. */
@@ -99,6 +102,17 @@ const WRITE_RETRY_DELAYS_MS = [1_000, 2_000, 4_000] as const;
 
 /** The job was deleted (its exam or owner went) while it ran: nothing is left to update. */
 class JobGoneError extends Error {}
+
+/**
+ * The object is not the file POST /api/imports checked: the presigned PUT still worked for a few
+ * minutes after the check, so it was uploaded again. The worker never sees it.
+ */
+export class UploadChangedError extends Error {
+  constructor() {
+    super('The upload changed after it was checked');
+    this.name = 'UploadChangedError';
+  }
+}
 
 interface ProgressState {
   lastSentAt: number;
@@ -191,16 +205,22 @@ export class JobRunner implements JobQueue, OnApplicationBootstrap, BeforeApplic
   /** Claims the oldest queued job, or resolves with null. Concurrent claims get different jobs. */
   async claimNext(): Promise<ClaimedJob | null> {
     const [row] = await this.prisma.$queryRaw<
-      { id: string; owner_id: string; exam_id: string; file_key: string }[]
+      { id: string; owner_id: string; exam_id: string; file_key: string; file_hash: string }[]
     >`
       UPDATE import_jobs
          SET status = 'processing', attempts = attempts + 1, started_at = ${new Date(this.now())},
              stage = NULL, progress = 0
        WHERE id = (SELECT id FROM import_jobs WHERE status = 'queued'
                     ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)
-      RETURNING id, owner_id, exam_id, file_key`;
+      RETURNING id, owner_id, exam_id, file_key, file_hash`;
     return row
-      ? { id: row.id, ownerId: row.owner_id, examId: row.exam_id, fileKey: row.file_key }
+      ? {
+          id: row.id,
+          ownerId: row.owner_id,
+          examId: row.exam_id,
+          fileKey: row.file_key,
+          fileHash: row.file_hash,
+        }
       : null;
   }
 
@@ -240,6 +260,7 @@ export class JobRunner implements JobQueue, OnApplicationBootstrap, BeforeApplic
       tempDir = await mkdtemp(join(tmpdir(), 'gradify-job-'));
       const inputPath = join(tempDir, 'input');
       await this.storage.download(job.fileKey, inputPath, IMPORT_MAX_BYTES);
+      if ((await sha256(inputPath)) !== job.fileHash) throw new UploadChangedError();
       const maxOcrPages = await this.limits.remaining(
         job.ownerId,
         'ocrPages',
@@ -261,7 +282,9 @@ export class JobRunner implements JobQueue, OnApplicationBootstrap, BeforeApplic
     } catch (error) {
       await this.settleProgress(progress);
       if (controller.signal.aborted) await this.requeue(job);
-      else if (!(error instanceof JobGoneError)) await this.fail(job, error, partial);
+      else if (!(error instanceof JobGoneError)) {
+        await this.fail(job, error, partial, progress.scannedPages.size);
+      }
     } finally {
       this.current = null;
       if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
@@ -404,15 +427,22 @@ export class JobRunner implements JobQueue, OnApplicationBootstrap, BeforeApplic
 
   /**
    * The upload is never deleted here: the teacher can retry, and the file is theirs. The drafts
-   * of the last partial line are kept in the same transaction, so nothing found is lost.
+   * of the last partial line are kept in the same transaction, so nothing found is lost, and the
+   * pages OCR started are counted against the monthly limit, as a finished run's are.
    */
   private async fail(
     job: ClaimedJob,
     error: unknown,
     partial: ImportPartialLine | null,
+    ocrPages: number,
   ): Promise<void> {
     const code = errorCodeFor(error);
-    if (error instanceof ImportProcessError) {
+    if (error instanceof UploadChangedError) {
+      this.logger.warn(
+        { jobId: job.id, userId: job.ownerId, security: true },
+        'An import file changed after it was checked',
+      );
+    } else if (error instanceof ImportProcessError) {
       this.logger.warn(
         {
           jobId: job.id,
@@ -429,6 +459,7 @@ export class JobRunner implements JobQueue, OnApplicationBootstrap, BeforeApplic
     }
     let tally: DraftTally;
     try {
+      const now = new Date(this.now());
       const result = await this.withRetries(job.id, () =>
         this.prisma.transaction(async (tx) => {
           const pageSizes = partial?.pageSizes ?? null;
@@ -437,12 +468,15 @@ export class JobRunner implements JobQueue, OnApplicationBootstrap, BeforeApplic
             data: {
               status: 'failed',
               error: code,
-              finishedAt: new Date(this.now()),
+              finishedAt: now,
+              ocrPages,
               ...(pageSizes && { pageSizes, pageCount: pageSizes.length }),
             },
           });
           if (updated.count === 0) return null;
-          return this.storeDrafts(tx, job.id, partial?.drafts ?? []);
+          const counts = await this.storeDrafts(tx, job.id, partial?.drafts ?? []);
+          if (ocrPages > 0) await this.limits.consume(tx, job.ownerId, 'ocrPages', ocrPages, now);
+          return counts;
         }),
       );
       if (!result) return;
@@ -636,7 +670,9 @@ export class JobRunner implements JobQueue, OnApplicationBootstrap, BeforeApplic
 
 /** The worker found the file itself unusable; anything else is a failed run. */
 function errorCodeFor(error: unknown): ImportJobErrorCode {
-  if (error instanceof StorageTooLargeError) return 'IMPORT_FILE_INVALID';
+  if (error instanceof StorageTooLargeError || error instanceof UploadChangedError) {
+    return 'IMPORT_FILE_INVALID';
+  }
   if (
     error instanceof ImportProcessError &&
     (error.code === 'empty' || error.code === 'too_large')
@@ -648,7 +684,9 @@ function errorCodeFor(error: unknown): ImportJobErrorCode {
 
 /** A bad file is the teacher's problem; a crash, a timeout, odd output or our own error is ours. */
 function shouldReport(error: unknown): boolean {
-  if (!(error instanceof ImportProcessError)) return !(error instanceof StorageTooLargeError);
+  if (!(error instanceof ImportProcessError)) {
+    return !(error instanceof StorageTooLargeError || error instanceof UploadChangedError);
+  }
   return ['crash', 'timeout', 'invalid_output', 'output_too_large'].includes(error.code);
 }
 

@@ -3,9 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   type CreateImportRequest,
+  IMPORT_CLAIM_WINDOW_MS,
   IMPORT_EXTENSIONS,
   IMPORT_MAX_BYTES,
   IMPORT_RATE_LIMIT,
+  IMPORT_UNCLAIMED_DELETE_AFTER_MS,
   importContentTypeOf,
   type ImportJobView,
   type ImportUploadUrlRequest,
@@ -15,9 +17,14 @@ import { Inject, Injectable } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import { AppError } from '../../common/errors/appError';
 import { refuseIfOver } from '../../common/guards/rateLimit.guard';
-import { uuidv7 } from '../../lib/ids';
+import { uuidv7, uuidv7Time } from '../../lib/ids';
 import { RATE_LIMIT_STORE, type RateLimitStore, rateLimitKey } from '../../lib/redis';
-import { importOriginalKey, type ImportKeyParts, parseImportKey } from '../../lib/storage/keys';
+import {
+  importOriginalKey,
+  type ImportKeyParts,
+  importUserPrefix,
+  parseImportKey,
+} from '../../lib/storage/keys';
 import {
   STORAGE_TOKEN,
   type StorageService,
@@ -56,7 +63,9 @@ export class ImportsService {
     await this.countRequest(ownerId);
     await this.assertExamOwned(this.prisma, ownerId, input.examId);
     await this.limits.check(ownerId, 'uploadMaxBytes', input.size);
-    await this.limits.check(ownerId, 'storageBytes', input.size);
+    // Uploads not yet imported hold space too, until they become a job or are deleted.
+    const unclaimed = await this.sweepUnclaimed(ownerId);
+    await this.limits.check(ownerId, 'storageBytes', input.size + unclaimed);
 
     // The upload id becomes the job id, so the key reads imports/<userId>/<jobId>/original.<ext>.
     const key = importOriginalKey(ownerId, uuidv7(), IMPORT_EXTENSIONS[input.contentType]);
@@ -79,6 +88,14 @@ export class ImportsService {
     });
     // Deleting here would remove the file of the job that already has it.
     if (used) throw fieldError('key', 'This file was already imported.');
+
+    // Past the window a sweep may delete the file at any moment: refused, and deleted now.
+    const madeAt = uuidv7Time(parts.uploadId);
+    if (madeAt === null || Date.now() - madeAt > IMPORT_CLAIM_WINDOW_MS) {
+      this.logger.warn({ userId: ownerId, reason: 'expired upload' }, 'Refused an uploaded file');
+      await this.storage.deleteAllVersions(input.key);
+      throw new AppError('IMPORT_FILE_INVALID');
+    }
 
     const checked = await this.checkUpload(ownerId, input.key, parts);
 
@@ -105,9 +122,15 @@ export class ImportsService {
         return created;
       });
     } catch (error) {
-      // Over the limit: the file would sit in storage uncounted.
-      if (error instanceof AppError && error.code === 'LIMIT_REACHED') {
-        await this.storage.deleteAllVersions(input.key);
+      // No job holds the file, so it would sit in storage uncounted. Unless another request just
+      // made a job with this key or id: the file is that job's now.
+      if (!isUniqueViolation(error)) {
+        await this.storage.deleteAllVersions(input.key).catch((deleteError: unknown) => {
+          this.logger.error(
+            { err: deleteError, userId: ownerId },
+            'Could not delete an upload whose job was not saved',
+          );
+        });
       }
       throw error;
     }
@@ -209,6 +232,38 @@ export class ImportsService {
     }
   }
 
+  /**
+   * The teacher's uploads that never became a job: those older than
+   * IMPORT_UNCLAIMED_DELETE_AFTER_MS are deleted, every version; returns the bytes of the rest.
+   * Runs on each upload URL, so there is no timer (CLAUDE.md, free-tier rules) and at most one
+   * hour of uploads is ever unclaimed.
+   */
+  private async sweepUnclaimed(ownerId: string): Promise<number> {
+    const originals = (await this.storage.list(importUserPrefix(ownerId))).flatMap((object) => {
+      const parts = parseImportKey(object.key);
+      return parts && parts.userId === ownerId ? [{ ...object, uploadId: parts.uploadId }] : [];
+    });
+    if (originals.length === 0) return 0;
+    const jobs = await this.prisma.importJob.findMany({
+      where: { id: { in: originals.map((o) => o.uploadId) } },
+      select: { id: true },
+    });
+    const claimed = new Set(jobs.map((job) => job.id));
+    const now = Date.now();
+    let pending = 0;
+    for (const original of originals) {
+      if (claimed.has(original.uploadId)) continue;
+      const madeAt = uuidv7Time(original.uploadId);
+      if (madeAt !== null && now - madeAt <= IMPORT_UNCLAIMED_DELETE_AFTER_MS) {
+        pending += original.size;
+        continue;
+      }
+      await this.storage.deleteAllVersions(original.key);
+      this.logger.info({ userId: ownerId }, 'Deleted an upload that never became an import');
+    }
+    return pending;
+  }
+
   /** One bucket for every POST (upload URL, create, retry): 10 an hour per teacher. */
   private async countRequest(ownerId: string): Promise<void> {
     const { max, windowMs } = IMPORT_RATE_LIMIT;
@@ -220,6 +275,9 @@ export class ImportsService {
     if (!exam) throw new AppError('NOT_FOUND');
   }
 }
+
+const isUniqueViolation = (error: unknown) =>
+  error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 
 const fieldError = (path: string, message: string) =>
   new AppError('VALIDATION_ERROR', { details: [{ path, message }] });

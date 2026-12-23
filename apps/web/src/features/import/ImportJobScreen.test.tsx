@@ -216,6 +216,36 @@ describe('ImportJobScreen', () => {
     expect(await screen.findAllByRole('article')).toHaveLength(3);
   });
 
+  it('shows the new run’s drafts, not the ones from before, after a retry from review', async () => {
+    let drafts = DRAFTS;
+    const api = stub(
+      reviewJob({ status: 'failed', errorCode: 'IMPORT_FAILED', canRetry: true, draftCount: 3 }),
+      {
+        [`GET ${DRAFTS_PATH}`]: () => jsonResponse(200, { drafts }),
+        [RETRY_PATH]: () =>
+          jsonResponse(200, job({ status: 'queued', stage: null, progress: 0, canRetry: false })),
+      },
+    );
+    renderScreen();
+    await userEvent.click(await screen.findByRole('button', { name: 'Review what was found' }));
+    expect(await screen.findAllByRole('article')).toHaveLength(3);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('progressbar')).toBeDefined();
+    // The server deleted the untouched drafts; the new run found one question.
+    drafts = [DRAFTS[0]!];
+    api.set(reviewJob({ draftCount: 1, canRetry: false }));
+    await fake.send('import:done', {
+      jobId: JOB_ID,
+      examId: EXAM.id,
+      status: 'review',
+      draftCount: 1,
+      needsAttention: 0,
+    });
+
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1));
+  });
+
   it('words the partial failure for one question, without Retry after the retry', async () => {
     stub(reviewJob({ status: 'failed', errorCode: 'IMPORT_FAILED', draftCount: 1 }));
     renderScreen();

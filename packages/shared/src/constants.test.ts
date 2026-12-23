@@ -114,6 +114,11 @@ describe('constants', () => {
     expect(Object.values(constants.IMPORT_EXTENSIONS)).toEqual(['pdf', 'docx']);
     expect(constants.PRESIGN_PUT_TTL_S).toBe(300);
     expect(constants.PRESIGN_GET_TTL_S).toBe(600);
+    expect(constants.IMPORT_CLAIM_WINDOW_MS).toBe(30 * 60 * 1000);
+    expect(constants.IMPORT_UNCLAIMED_DELETE_AFTER_MS).toBe(60 * 60 * 1000);
+    expect(constants.IMPORT_CLAIM_WINDOW_MS).toBeLessThan(
+      constants.IMPORT_UNCLAIMED_DELETE_AFTER_MS,
+    );
     expect(constants.ZIP_MAX_UNCOMPRESSED).toBe(100 * 1024 * 1024);
     expect(constants.ZIP_MAX_ENTRIES).toBe(1_000);
     expect(constants.IMPORT_RATE_LIMIT).toEqual({ max: 10, windowMs: 3_600_000 });

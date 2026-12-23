@@ -36,6 +36,28 @@ describe('StorageCleanup', () => {
     expect(logger.error).not.toHaveBeenCalled();
   });
 
+  it('deletes every version under each job’s folder of a deleted exam, after the request', async () => {
+    const { cleanup, storage } = setup();
+    const jobs = ['0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5b', '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5c'];
+
+    cleanup.scheduleImportPurge(USER, jobs);
+    expect(storage.deletePrefixAllVersions).not.toHaveBeenCalled();
+    await cleanup.idle();
+
+    expect(storage.deletePrefixAllVersions.mock.calls).toEqual(
+      jobs.map((job) => [`imports/${USER}/${job}/`]),
+    );
+  });
+
+  it('does nothing for an exam without imports', async () => {
+    const { cleanup, storage } = setup();
+
+    cleanup.scheduleImportPurge(USER, []);
+    await cleanup.idle();
+
+    expect(storage.deletePrefixAllVersions).not.toHaveBeenCalled();
+  });
+
   it('does not make the request wait, and runs after it', async () => {
     const { cleanup, storage } = setup();
 

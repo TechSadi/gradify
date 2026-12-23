@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import type { ImportContentType } from '@gradify/shared';
 import { contentDisposition, type PresignGetOptions } from '../../src/lib/storage/presign';
 import {
+  type ListedObject,
   type ObjectInfo,
   type PresignedPut,
   type StorageService,
@@ -79,6 +80,13 @@ export class FakeStorage implements StorageService {
   async upload(key: string, body: Buffer, contentType: string): Promise<void> {
     this.uploads.push({ key, contentType });
     this.put(key, body, contentType);
+  }
+
+  async list(prefix: string): Promise<ListedObject[]> {
+    return this.keys(prefix).flatMap((key) => {
+      const latest = this.latest(key);
+      return latest ? [{ key, size: latest.body.length }] : [];
+    });
   }
 
   async head(key: string): Promise<ObjectInfo | null> {

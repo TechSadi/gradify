@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import {
   importAddToExamResultSchema,
@@ -26,6 +27,8 @@ const PDF = 'application/pdf';
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const UNKNOWN_ID = '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5b';
 const FAKE_WORKER = resolve(__dirname, '../fixtures/worker/fakeWorker.mjs');
+/** The hash POST /api/imports stored: a page is rendered only from the file it checked. */
+const PDF_HASH = createHash('sha256').update(minimalPdf()).digest('hex');
 
 /** The real render runner around the fake worker; `mode` 'render' writes a PNG for pages 1-3. */
 class FakeRenderer {
@@ -150,7 +153,7 @@ describe('Import review', () => {
         examId: who.exam.id,
         fileKey,
         fileName: 'Paper.pdf',
-        fileHash: 'a'.repeat(64),
+        fileHash: PDF_HASH,
         fileSize: minimalPdf().length,
         mime: PDF,
         status: 'review',
@@ -698,6 +701,18 @@ describe('Import review', () => {
       expect(log).toMatchObject({ jobId: id, page: 5, reason: 'unreadable' });
     });
 
+    it('answers 422 without rendering when the upload changed after it was checked', async () => {
+      const who = await signedIn();
+      const { id, fileKey } = await jobWith(who, []);
+      storage.put(fileKey, Buffer.concat([minimalPdf(), Buffer.from('% swapped')]), PDF);
+
+      const res = await who.api().get(`/api/imports/${id}/pages/1`).expect(422);
+
+      expect(res.body.error.code).toBe('IMPORT_PAGE_UNAVAILABLE');
+      expect(renderer.calls).toHaveLength(0);
+      expect(await storage.head(importPageKey(who.teacher.id, id, 1))).toBeNull();
+    });
+
     it('limits each teacher to 120 page URLs an hour, cached or not', async () => {
       const who = await signedIn();
       const { id } = await jobWith(who, []);
@@ -716,7 +731,7 @@ describe('Import review', () => {
   });
 
   describe('POST /:id/retry', () => {
-    it('keeps approved and edited drafts and deletes the rest', async () => {
+    it('keeps approved, edited and removed drafts and deletes the rest', async () => {
       const who = await signedIn();
       const { id, draftIds } = await jobWith(
         who,
@@ -735,7 +750,8 @@ describe('Import review', () => {
         where: { jobId: id },
         orderBy: { position: 'asc' },
       });
-      expect(left.map((d) => d.id)).toEqual([draftIds[0], draftIds[1]]);
+      // A removed draft stays (still removed), so the next run doesn't make it again.
+      expect(left.map((d) => d.id)).toEqual([draftIds[0], draftIds[1], draftIds[3]]);
       const job = await db.prisma.importJob.findUniqueOrThrow({ where: { id } });
       expect(job).toMatchObject({ status: 'queued', pageSizes: null });
     });

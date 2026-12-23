@@ -5,6 +5,7 @@ import {
   DeleteObjectsCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   ListObjectVersionsCommand,
   type ObjectIdentifier,
   PutObjectCommand,
@@ -22,6 +23,11 @@ export interface ObjectInfo {
   contentType: string | undefined;
 }
 
+export interface ListedObject {
+  key: string;
+  size: number;
+}
+
 /**
  * The uploads bucket. B2 keeps every version of a key, and a plain delete only hides the file
  * behind a delete marker, so deletes here remove every version (CLAUDE.md).
@@ -31,6 +37,8 @@ export interface StorageService {
   readonly configured: boolean;
   presignPut(key: string, contentType: ImportContentType, size: number): Promise<PresignedPut>;
   presignGet(key: string, options?: PresignGetOptions): Promise<string>;
+  /** The current objects under `prefix` (a folder, ending with /); hidden files are left out. */
+  list(prefix: string): Promise<ListedObject[]>;
   /** Null when there is no current version. */
   head(key: string): Promise<ObjectInfo | null>;
   /** Writes the object to `destPath`; throws StorageTooLargeError past `maxBytes`. */
@@ -81,6 +89,27 @@ export class S3StorageService implements StorageService {
     return presignGet(client, bucket, key, options);
   }
 
+  async list(prefix: string): Promise<ListedObject[]> {
+    assertFolder(prefix);
+    const { client, bucket } = this.ready();
+    const found: ListedObject[] = [];
+    let token: string | undefined;
+    do {
+      const page = await client.send(
+        new ListObjectsV2Command({
+          Bucket: bucket,
+          Prefix: prefix,
+          ...(token && { ContinuationToken: token }),
+        }),
+      );
+      for (const item of page.Contents ?? []) {
+        if (item.Key) found.push({ key: item.Key, size: item.Size ?? 0 });
+      }
+      token = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (token);
+    return found;
+  }
+
   async head(key: string): Promise<ObjectInfo | null> {
     const { client, bucket } = this.ready();
     try {
@@ -126,10 +155,7 @@ export class S3StorageService implements StorageService {
   }
 
   async deletePrefixAllVersions(prefix: string): Promise<number> {
-    // An empty prefix would empty the whole bucket.
-    if (!prefix.endsWith('/') || prefix.length < 2) {
-      throw new Error('A prefix must be a folder, ending with /');
-    }
+    assertFolder(prefix);
     return this.deleteVersions(prefix, () => true);
   }
 
@@ -165,6 +191,13 @@ export class S3StorageService implements StorageService {
   private ready(): { client: S3Client; bucket: string } {
     if (!this.client || !this.config) throw new AppError('STORAGE_UNAVAILABLE');
     return { client: this.client, bucket: this.config.bucket };
+  }
+}
+
+/** An empty prefix would reach (or empty) the whole bucket. */
+function assertFolder(prefix: string): void {
+  if (!prefix.endsWith('/') || prefix.length < 2) {
+    throw new Error('A prefix must be a folder, ending with /');
   }
 }
 

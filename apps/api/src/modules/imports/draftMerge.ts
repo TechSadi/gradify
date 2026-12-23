@@ -3,13 +3,14 @@ import type { Prisma } from '../../generated/prisma/client';
 
 /**
  * What a retry keeps (docs/ARCHITECTURE.md › Import and OCR pipeline): drafts the teacher
- * approved or edited, and any already added to the exam. Everything else is the worker's own
- * output and the next run makes it again.
+ * approved, edited or removed, and any already added to the exam. A removed draft stays removed,
+ * so the next run doesn't make it again. Everything else is the worker's own output and the next
+ * run makes it again.
  */
 export const UNKEPT_DRAFTS = {
   edited: false,
   questionId: null,
-  status: { not: 'approved' },
+  status: { notIn: ['approved', 'removed'] },
 } as const satisfies Prisma.ImportDraftWhereInput;
 
 /** A stem for comparing: trimmed, spaces collapsed, lower case. */
