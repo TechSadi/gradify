@@ -53,6 +53,10 @@ export const IMPORT = {
   failed: {
     retry: 'Retry',
     another: 'Upload another file',
+    // Step 4.5: a failed import that kept the questions found before it stopped.
+    partial: (count: number) =>
+      `We found ${count} ${count === 1 ? 'question' : 'questions'} before this stopped.`,
+    review: 'Review what was found',
   },
 
   review: {
@@ -64,5 +68,85 @@ export const IMPORT = {
         ? `${found} 1 needs your attention before you can add it.`
         : `${found} ${needsAttention} need your attention before you can add them.`;
     },
+
+    // Step 4.5. The card and footer copy is the mockup's; the rest was decided in step 4.5.
+    stoppedEarly: 'This import stopped early. These are the questions found before it stopped.',
+    draftsLabel: 'Questions found',
+    loading: 'Loading the questions…',
+    loadFailed: 'Couldn’t load the questions',
+    empty: {
+      title: 'No questions to review',
+      description: 'Upload another file, or add questions in the builder.',
+    },
+
+    viewer: {
+      label: 'Original file',
+      page: (page: number, total: number) => `Original · page ${page} of ${total}`,
+      text: 'Original text',
+      noText: 'Select a question to see the text it was read from.',
+      previous: 'Previous page',
+      next: 'Next page',
+      alt: (page: number) => `Page ${page} of the original file`,
+      loading: 'Loading the page…',
+      skipped: 'Not read: monthly scan limit reached',
+      failed: 'Couldn’t load this page',
+      retry: 'Try again',
+      box: (number: number) => `Question ${number}`,
+    },
+
+    card: {
+      label: (number: number) => `Question ${number}`,
+      heading: (number: number, type: string) => `${String(number).padStart(2, '0')} · ${type}`,
+      flagsLabel: 'Things to check',
+      flags: {
+        ocr: 'Check OCR text',
+        low_confidence: 'Low confidence',
+        ambiguous_type: 'Check question type',
+        duplicate: 'Possible duplicate',
+        duplicate_options: 'Repeated options',
+        too_long: 'Text too long',
+      },
+      edit: 'Edit',
+      done: 'Done',
+      remove: 'Remove',
+      approve: 'Approve',
+      approved: 'Approved',
+      toggleEditor: (action: string, number: number) => `${action} question ${number}`,
+      removeLabel: (number: number) => `Remove question ${number}`,
+      approveLabel: (number: number) => `Approve question ${number}`,
+      saving: 'Saving…',
+      saveFailed: (message: string) => `Not saved. ${message}`,
+      retrySave: 'Try again',
+    },
+
+    remove: {
+      title: 'Remove this question?',
+      description: (number: number) =>
+        `Question ${number} won’t be added to your exam. You can’t undo this.`,
+      confirm: 'Remove question',
+      done: (number: number) => `Question ${number} removed.`,
+    },
+
+    footer: {
+      /** "12 of 14" is bold: [bold, rest]. */
+      approved: (approved: number, total: number) =>
+        [
+          `${approved} of ${total}`,
+          total === 1 ? ' question approved' : ' questions approved',
+        ] as const,
+      approveAll: 'Approve all remaining',
+      add: (count: number) =>
+        count === 1 ? 'Add 1 question to exam' : `Add ${count} questions to exam`,
+      approvedAll: (approved: number, needsFixing: number) => {
+        const done = `Approved ${approved} ${approved === 1 ? 'question' : 'questions'}.`;
+        if (needsFixing === 0) return done;
+        return `${done} ${needsFixing} ${needsFixing === 1 ? 'needs' : 'need'} fixing first.`;
+      },
+    },
+  },
+
+  done: {
+    title: 'These questions were added to your exam.',
+    open: 'Open the builder',
   },
 } as const;

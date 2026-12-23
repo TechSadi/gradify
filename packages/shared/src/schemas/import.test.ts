@@ -3,8 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { IMPORT_MAX_BYTES } from '../constants';
 import {
   createImportRequestSchema,
+  importAddToExamResultSchema,
+  importApproveAllResultSchema,
+  importDraftListSchema,
   importDraftSchema,
+  importDraftUpdateSchema,
+  importDraftViewSchema,
   importJobViewSchema,
+  importPageUrlSchema,
   importUploadUrlRequestSchema,
   importUploadUrlResponseSchema,
   importWorkerLineSchema,
@@ -111,6 +117,11 @@ describe('importJobViewSchema', () => {
     draftCount: 0,
     needsAttention: 0,
     canRetry: false,
+    kind: 'pdf',
+    pageSizes: null,
+    skippedPages: [],
+    approvedCount: 0,
+    canReview: false,
   };
 
   it('describes a job', () => {
@@ -132,8 +143,19 @@ describe('importJobViewSchema', () => {
       scanned: true,
       draftCount: 12,
       needsAttention: 3,
+      pageSizes: [
+        [595.28, 841.89],
+        [595.28, 841.89],
+        [612, 792],
+        [612, 792],
+      ],
+      skippedPages: [4],
+      approvedCount: 5,
+      canReview: true,
     };
     expect(importJobViewSchema.parse(review)).toEqual(review);
+    const docx = { ...review, kind: 'docx', pageSizes: null, skippedPages: [] };
+    expect(importJobViewSchema.parse(docx)).toEqual(docx);
   });
 
   it.each([
@@ -144,6 +166,12 @@ describe('importJobViewSchema', () => {
     ['scanned as a string', { scanned: 'yes' }],
     ['a missing canRetry', { canRetry: undefined }],
     ['an unknown error code', { status: 'failed', errorCode: 'IMPORT_NOT_RETRYABLE' }],
+    ['another kind', { kind: 'txt' }],
+    ['a missing canReview', { canReview: undefined }],
+    ['a missing approved count', { approvedCount: undefined }],
+    ['a page size of 0', { pageSizes: [[0, 792]] }],
+    ['a page size of one number', { pageSizes: [[612]] }],
+    ['skipped page 0', { skippedPages: [0] }],
   ])('refuses %s', (_name, change) => {
     expect(importJobViewSchema.safeParse({ ...view, ...change }).success).toBe(false);
   });
@@ -309,6 +337,59 @@ describe('importWorkerLineSchema', () => {
     for (const line of lines) expect(importWorkerLineSchema.parse(line)).toEqual(line);
   });
 
+  const workerDraft = {
+    position: 1,
+    page: 1,
+    bbox: [56, 100, 539, 140],
+    rawText: '1. Water is wet. True / False',
+    stem: 'Water is wet.',
+    confidence: 0.7,
+    flags: ['no_answer'],
+    proposedType: 'true_false',
+    options: [true, false],
+    proposedCorrect: null,
+  };
+
+  it('accepts a done line with page sizes, or with null for DOCX', () => {
+    const done = {
+      stage: 'done',
+      pageCount: 2,
+      pageSizes: [
+        [595.28, 841.89],
+        [612, 792],
+      ],
+      scannedPages: [],
+      ocrPages: [],
+      skippedPages: [],
+      drafts: [workerDraft],
+    };
+    expect(importWorkerLineSchema.parse(done)).toEqual(done);
+    expect(importWorkerLineSchema.parse({ ...done, pageSizes: null })).toEqual({
+      ...done,
+      pageSizes: null,
+    });
+  });
+
+  it('accepts partial lines with the drafts found so far', () => {
+    const partial = { stage: 'partial', drafts: [workerDraft], pageSizes: [[612, 792]] };
+    expect(importWorkerLineSchema.parse(partial)).toEqual(partial);
+    const docx = { stage: 'partial', drafts: [], pageSizes: null };
+    expect(importWorkerLineSchema.parse(docx)).toEqual(docx);
+  });
+
+  it.each([
+    ['a partial line without page sizes', { stage: 'partial', drafts: [] }],
+    ['a partial line without drafts', { stage: 'partial', pageSizes: null }],
+    ['a partial line with an invalid draft', { stage: 'partial', drafts: [{}], pageSizes: null }],
+    [
+      'a partial line with progress',
+      { stage: 'partial', drafts: [], pageSizes: null, progress: 5 },
+    ],
+    ['a negative page size', { stage: 'partial', drafts: [], pageSizes: [[-1, 792]] }],
+  ])('refuses %s', (_name, line) => {
+    expect(importWorkerLineSchema.safeParse(line).success).toBe(false);
+  });
+
   it.each([
     ['progress over 100', { stage: 'reading', progress: 101 }],
     ['fractional progress', { stage: 'reading', progress: 1.5 }],
@@ -397,5 +478,178 @@ describe('importWorkerLineSchema', () => {
     ['the old "of" key', { stage: 'ocr', progress: 1, page: 2, of: 4 }],
   ])('refuses %s', (_name, line) => {
     expect(importWorkerLineSchema.safeParse(line).success).toBe(false);
+  });
+});
+
+const DRAFT_ID = '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5b';
+const QUESTION_ID = '0193b3c4-5d6e-7f80-8a9b-0c1d2e3f4a5c';
+
+describe('importDraftViewSchema', () => {
+  const common = {
+    id: DRAFT_ID,
+    position: 3,
+    page: 2,
+    bbox: [56, 120.5, 539, 180],
+    rawText: '3. What is 7 x 8?\nA. 54\nB. 56',
+    stem: 'What is 7 x 8?',
+    points: 1,
+    explanation: null,
+    matchRules: { caseSensitive: false, ignoreAccents: true, ignorePunctuation: false },
+    confidence: 0.92,
+    flags: [],
+    status: 'pending',
+    questionId: null,
+  };
+  const mcq = {
+    ...common,
+    type: 'mcq',
+    options: [
+      { id: 'o1', text: '54' },
+      { id: 'o2', text: '56' },
+    ],
+    correct: { optionId: 'o2' },
+  };
+  const trueFalse = {
+    ...common,
+    bbox: null,
+    type: 'true_false',
+    options: [true, false],
+    correct: null,
+    flags: ['no_answer', 'ocr'],
+  };
+  const blank = {
+    ...common,
+    type: 'fill_blank',
+    options: [],
+    correct: { accepted: ['Paris'] },
+    status: 'approved',
+    questionId: QUESTION_ID,
+  };
+
+  it('describes a draft of each type, with the builder’s fields', () => {
+    expect(importDraftViewSchema.parse(mcq)).toEqual(mcq);
+    expect(importDraftViewSchema.parse(trueFalse)).toEqual(trueFalse);
+    expect(importDraftViewSchema.parse(blank)).toEqual(blank);
+    expect(importDraftListSchema.parse({ drafts: [mcq, blank] })).toEqual({
+      drafts: [mcq, blank],
+    });
+  });
+
+  it('fills the default match rules', () => {
+    const { matchRules: _rules, ...withoutRules } = blank;
+
+    expect(importDraftViewSchema.parse(withoutRules)).toEqual(blank);
+  });
+
+  it.each([
+    ['a removed draft', { ...mcq, status: 'removed' }],
+    ['a worker key', { ...mcq, proposedType: 'mcq' }],
+    ['a confidence above 1', { ...mcq, confidence: 1.2 }],
+    ['an id that is not a uuid', { ...mcq, id: 'draft-1' }],
+    ['an unknown flag', { ...mcq, flags: ['guessed'] }],
+    ['true/false options on an MCQ', { ...mcq, options: [true, false] }],
+  ])('refuses %s', (_name, draft) => {
+    expect(importDraftViewSchema.safeParse(draft).success).toBe(false);
+  });
+});
+
+describe('importDraftUpdateSchema', () => {
+  it.each([
+    ['the stem', { stem: 'What is 8 x 8?' }],
+    ['the answer', { correct: { optionId: 'o1' } }],
+    ['clearing the answer', { correct: null }],
+    ['the type with its options', { type: 'true_false', options: [true, false] }],
+    ['MCQ options', { options: [{ id: 'o1', text: 'A' }] }],
+    ['accepted answers', { correct: { accepted: ['Paris'] } }],
+    ['points', { points: 5 }],
+    ['the explanation', { explanation: 'Because.' }],
+    [
+      'the match rules',
+      { matchRules: { caseSensitive: true, ignoreAccents: false, ignorePunctuation: true } },
+    ],
+  ])('accepts %s', (_name, body) => {
+    expect(importDraftUpdateSchema.safeParse(body).success).toBe(true);
+  });
+
+  it('trims the stem and clears an empty explanation', () => {
+    expect(importDraftUpdateSchema.parse({ stem: '  Hi ', explanation: '' })).toEqual({
+      stem: 'Hi',
+      explanation: null,
+    });
+  });
+
+  it.each([
+    ['nothing', {}],
+    ['an unknown key', { stem: 'a', status: 'approved' }],
+    ['another type', { type: 'essay' }],
+    ['points of 0', { points: 0 }],
+    ['points over 100', { points: 101 }],
+    ['a stem over 2,000 characters', { stem: 'x'.repeat(2001) }],
+    ['a NUL in the stem', { stem: 'a\u0000b' }],
+    [
+      'seven options',
+      { options: Array.from({ length: 7 }, (_, i) => ({ id: `o${i}`, text: 'a' })) },
+    ],
+    [
+      'repeated option ids',
+      {
+        options: [
+          { id: 'o1', text: 'a' },
+          { id: 'o1', text: 'b' },
+        ],
+      },
+    ],
+    ['11 accepted answers', { correct: { accepted: Array(11).fill('a') } }],
+    ['an answer of another shape', { correct: { option: 'o1' } }],
+    ['an explanation over 2,000 characters', { explanation: 'x'.repeat(2001) }],
+    ['the confidence', { confidence: 1 }],
+    ['the question id', { questionId: QUESTION_ID }],
+  ])('refuses %s', (_name, body) => {
+    expect(importDraftUpdateSchema.safeParse(body).success).toBe(false);
+  });
+});
+
+describe('review results', () => {
+  const draft = {
+    id: DRAFT_ID,
+    position: 1,
+    page: 1,
+    bbox: null,
+    rawText: '',
+    type: 'true_false',
+    stem: 'Water is wet.',
+    options: [true, false],
+    correct: { value: true },
+    points: 1,
+    explanation: null,
+    matchRules: { caseSensitive: false, ignoreAccents: true, ignorePunctuation: false },
+    confidence: 1,
+    flags: [],
+    status: 'approved',
+    questionId: null,
+  };
+
+  it('describes approve-all', () => {
+    const result = { approved: 1, needsFixing: 2, drafts: [draft] };
+    expect(importApproveAllResultSchema.parse(result)).toEqual(result);
+    expect(importApproveAllResultSchema.safeParse({ ...result, approved: -1 }).success).toBe(false);
+  });
+
+  it('describes add-to-exam', () => {
+    const result = { added: 12, examId: EXAM_ID };
+    expect(importAddToExamResultSchema.parse(result)).toEqual(result);
+    expect(importAddToExamResultSchema.safeParse({ ...result, added: 0 }).success).toBe(false);
+  });
+
+  it('describes a page URL, https only', () => {
+    const page = {
+      url: 'https://s3.eu-central-003.backblazeb2.com/uploads/imports/x/pages/1.png?X-Amz-Expires=600',
+      expiresAt: '2026-12-22T10:10:00.000Z',
+    };
+    expect(importPageUrlSchema.parse(page)).toEqual(page);
+    expect(
+      importPageUrlSchema.safeParse({ ...page, url: 'http://storage.test/pages/1.png' }).success,
+    ).toBe(false);
+    expect(importPageUrlSchema.safeParse({ ...page, expiresAt: 'soon' }).success).toBe(false);
   });
 });

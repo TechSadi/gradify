@@ -12,9 +12,11 @@ import { FileTile } from './ProcessingStep';
 
 /**
  * A failed import (decided in step 4.4, not in the mockup): the file, why it failed, **Retry**
- * while the job allows its one retry, and **Upload another file**. The upload is kept.
+ * while the job allows its one retry, and **Upload another file**. The upload is kept. When the
+ * questions found before it stopped were kept (step 4.5), **Review what was found** comes first.
  */
-export function ImportFailed({ job }: { job: ImportJobView }) {
+export function ImportFailed({ job, onReview }: { job: ImportJobView; onReview: () => void }) {
+  const hasDrafts = job.canReview && job.draftCount > 0;
   const retry = useRetryImport(job.id);
   const message = retry.isError
     ? messageOf(retry.error)
@@ -33,9 +35,22 @@ export function ImportFailed({ job }: { job: ImportJobView }) {
         <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
         <p className="min-w-0">{message}</p>
       </div>
+      {hasDrafts && (
+        <p className="text-body font-semibold">{IMPORT.failed.partial(job.draftCount)}</p>
+      )}
       <div className="flex flex-wrap gap-2.5">
+        {hasDrafts && (
+          <Button type="button" onClick={onReview}>
+            {IMPORT.failed.review}
+          </Button>
+        )}
         {job.canRetry && !retry.isError && (
-          <Button type="button" disabled={retry.isPending} onClick={() => retry.mutate()}>
+          <Button
+            type="button"
+            variant={hasDrafts ? 'secondary' : 'primary'}
+            disabled={retry.isPending}
+            onClick={() => retry.mutate()}
+          >
             {retry.isPending && (
               <LoaderCircle
                 aria-hidden="true"
@@ -45,7 +60,10 @@ export function ImportFailed({ job }: { job: ImportJobView }) {
             {IMPORT.failed.retry}
           </Button>
         )}
-        <Button asChild variant={job.canRetry && !retry.isError ? 'secondary' : 'primary'}>
+        <Button
+          asChild
+          variant={hasDrafts || (job.canRetry && !retry.isError) ? 'secondary' : 'primary'}
+        >
           <Link href={importPath(job.examId)}>{IMPORT.failed.another}</Link>
         </Button>
       </div>

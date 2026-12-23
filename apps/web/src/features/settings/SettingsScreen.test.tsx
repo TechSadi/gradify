@@ -415,17 +415,59 @@ describe('Plan and usage, when plans are on', () => {
 });
 
 describe('Notifications', () => {
-  it('shows the saved choices, read-only for now, without usage limits', () => {
+  it('shows the saved choices, without usage limits: only Import finished can change', () => {
     search.value = 'tab=notifications';
     renderScreen({ ...USER, notifyImportFinished: false });
 
     expect(screen.getAllByRole('switch')).toHaveLength(2);
     expect(screen.queryByText('Usage limits')).toBeNull();
+    expect(screen.getByText('Results emails are coming soon.')).toBeDefined();
     const results = screen.getByRole('switch', { name: 'Results are ready' });
     expect(results.getAttribute('aria-checked')).toBe('true');
     expect(results).toHaveProperty('disabled', true);
     const imports = screen.getByRole('switch', { name: 'Import finished' });
     expect(imports.getAttribute('aria-checked')).toBe('false');
-    expect(imports).toHaveProperty('disabled', true);
+    expect(imports).toHaveProperty('disabled', false);
+  });
+
+  it('names the usage email in the note when plans show', () => {
+    plans.shown = true;
+    search.value = 'tab=notifications';
+    renderScreen();
+    expect(screen.getByText('Results and usage emails are coming soon.')).toBeDefined();
+  });
+
+  it('saves Import finished at once', async () => {
+    search.value = 'tab=notifications';
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { ...USER, notifyImportFinished: false }));
+    const { ue, container } = renderScreen();
+
+    const imports = screen.getByRole('switch', { name: 'Import finished' });
+    await ue.click(imports);
+
+    expect(imports.getAttribute('aria-checked')).toBe('false');
+    await waitFor(() => expect(getSession().user?.notifyImportFinished).toBe(false));
+    expect(call(0)).toEqual({
+      url: '/api/users/me',
+      method: 'PATCH',
+      body: { notifyImportFinished: false },
+    });
+    expect(screen.queryByRole('alert')?.textContent ?? '').toBe('');
+    await expectAccessible(container);
+  });
+
+  it('puts Import finished back and says so when the save fails', async () => {
+    search.value = 'tab=notifications';
+    fetchMock.mockResolvedValueOnce(errorResponse(500, 'INTERNAL_ERROR', 'Oops.'));
+    const { ue } = renderScreen();
+
+    const imports = screen.getByRole('switch', { name: 'Import finished' });
+    await ue.click(imports);
+
+    await waitFor(() => expect(imports.getAttribute('aria-checked')).toBe('true'));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'We couldn’t save your email choice. Try again.',
+    );
+    expect(getSession().user?.notifyImportFinished).toBe(true);
   });
 });

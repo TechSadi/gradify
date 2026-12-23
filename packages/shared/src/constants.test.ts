@@ -117,6 +117,7 @@ describe('constants', () => {
     expect(constants.ZIP_MAX_UNCOMPRESSED).toBe(100 * 1024 * 1024);
     expect(constants.ZIP_MAX_ENTRIES).toBe(1_000);
     expect(constants.IMPORT_RATE_LIMIT).toEqual({ max: 10, windowMs: 3_600_000 });
+    expect(constants.IMPORT_PAGE_RENDER_RATE_LIMIT).toEqual({ max: 120, windowMs: 3_600_000 });
   });
 
   it('match the import runner limits in ARCHITECTURE.md and SOCKET-EVENTS.md', () => {
@@ -124,7 +125,9 @@ describe('constants', () => {
     expect(constants.IMPORT_STUCK_AFTER_MS).toBe(10 * 60_000);
     expect(constants.IMPORT_TIMEOUT_MS).toBe(5 * 60_000);
     expect(constants.IMPORT_CPU_SECONDS).toBe(240);
-    expect(constants.IMPORT_STDOUT_MAX_BYTES).toBe(5 * 1024 * 1024);
+    expect(constants.IMPORT_STDOUT_MAX_BYTES).toBe(64 * 1024 * 1024);
+    expect(constants.IMPORT_STDOUT_LINE_MAX_BYTES).toBe(16 * 1024 * 1024);
+    expect(constants.IMPORT_PAGE_RENDER_TIMEOUT_MS).toBe(20_000);
   });
 
   it('match the live classroom timings in SOCKET-EVENTS.md and ARCHITECTURE.md', () => {

@@ -7,6 +7,7 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   ListObjectVersionsCommand,
+  PutObjectCommand,
   type S3Client,
 } from '@aws-sdk/client-s3';
 import { AppError } from '../../common/errors/appError';
@@ -189,6 +190,29 @@ describe('S3StorageService', () => {
       await expect(
         new S3StorageService(CONFIG, client).download('k', join(dir, 'f'), 100),
       ).rejects.toBeInstanceOf(StorageTooLargeError);
+    });
+  });
+
+  describe('upload', () => {
+    it('puts the bytes with their type and length', async () => {
+      const { client, sent } = fakeClient(() => ({}));
+      const body = Buffer.from('png bytes');
+
+      await new S3StorageService(CONFIG, client).upload(
+        'imports/u/j/pages/1.png',
+        body,
+        'image/png',
+      );
+
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toBeInstanceOf(PutObjectCommand);
+      expect(sent[0]?.input).toEqual({
+        Bucket: 'gradify-uploads',
+        Key: 'imports/u/j/pages/1.png',
+        Body: body,
+        ContentType: 'image/png',
+        ContentLength: body.length,
+      });
     });
   });
 

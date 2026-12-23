@@ -61,6 +61,8 @@ test('Settings fits a phone: tabs, rows and dialogs', async ({ page }, testInfo)
   await page.getByRole('tab', { name: 'Notifications' }).click();
   await expect(page).toHaveURL('/settings?tab=notifications');
   await expect(page.getByRole('switch', { name: 'Results are ready' })).toBeDisabled();
+  // The import email is the only one sent so far (step 4.5).
+  await expect(page.getByRole('switch', { name: 'Import finished' })).toBeEnabled();
   await expect(page.getByRole('switch', { name: 'Usage limits' })).toHaveCount(0);
   await expectNoSidewaysScroll(page);
 });

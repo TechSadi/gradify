@@ -65,10 +65,11 @@ def extract_pdf(path: Path) -> Extracted:
     try:
         if not doc.is_pdf or doc.needs_pass or doc.is_encrypted:
             raise UnreadableFile("the PDF is password protected")
-        result = Extracted(lines=[], page_count=doc.page_count, scanned_pages=[])
+        result = Extracted(lines=[], page_count=doc.page_count, scanned_pages=[], page_sizes=[])
         for index in range(doc.page_count):
             page = doc.load_page(index)
             number = index + 1
+            result.page_sizes.append([round(page.rect.width, 2), round(page.rect.height, 2)])
             frags = _page_fragments(page)
             ordered = _reading_order(frags, page.rect.width)
             chars = sum(len(f.text.replace(" ", "")) for f in frags)
@@ -85,8 +86,13 @@ def extract_pdf(path: Path) -> Extracted:
 
 
 def _page_fragments(page: pymupdf.Page) -> list[_Frag]:
-    """One fragment per PyMuPDF text line, spans joined, whitespace collapsed."""
+    """One fragment per PyMuPDF text line, spans joined, whitespace collapsed.
+
+    PyMuPDF gives text positions on the unrotated page; they are moved onto the page as it
+    is shown (page.rect, the OCR image and render.py's PNG), so /Rotate pages line up.
+    """
     frags: list[_Frag] = []
+    to_shown = page.rotation_matrix  # identity for an unrotated page
     data = page.get_text("dict", sort=True)
     for block in data.get("blocks", []):
         if block.get("type") != 0:
@@ -96,7 +102,10 @@ def _page_fragments(page: pymupdf.Page) -> list[_Frag]:
             text = normalize_text(raw)
             if not text:
                 continue
-            x0, y0, x1, y1 = (float(v) for v in line["bbox"])
+            rect = pymupdf.Rect(line["bbox"])
+            if page.rotation:
+                rect = (rect * to_shown).normalize()
+            x0, y0, x1, y1 = (float(v) for v in rect)
             frags.append(_Frag(text, x0, y0, x1, y1))
     return frags
 

@@ -7,5 +7,6 @@ import { QuestionsService } from './questions.service';
   imports: [ExamsModule],
   controllers: [QuestionsController],
   providers: [QuestionsService],
+  exports: [QuestionsService],
 })
 export class QuestionsModule {}

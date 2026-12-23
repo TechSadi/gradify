@@ -13,7 +13,9 @@ import { expectAccessible } from '@/test/axe';
 import { errorResponse, EXAM, jsonResponse } from '@/test/fixtures';
 import { renderWithQuery, stubApi } from '@/test/render';
 import { ImportJobScreen } from './ImportJobScreen';
-import { job, JOB_ID, JOB_PATH } from './importFixtures';
+import { DRAFTS, DRAFTS_PATH, job, JOB_ID, JOB_PATH, reviewJob } from './importFixtures';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 
 const mocks = vi.hoisted(() => ({ createSocket: vi.fn() }));
 vi.mock('@/lib/socket', async (importOriginal) => ({
@@ -46,6 +48,12 @@ function stub(first: ImportJobView, extra: Parameters<typeof stubApi>[0] = {}) {
   const api = stubApi({
     [`GET /api/exams/${EXAM.id}`]: () => jsonResponse(200, DETAIL),
     [`GET ${JOB_PATH}`]: () => jsonResponse(200, current),
+    [`GET ${DRAFTS_PATH}`]: () => jsonResponse(200, { drafts: DRAFTS }),
+    [`GET ${JOB_PATH}/pages/1`]: () =>
+      jsonResponse(200, {
+        url: 'https://f003.backblazeb2.com/file/uploads/page.png',
+        expiresAt: '2026-12-22T10:10:00.000Z',
+      }),
     ...extra,
   });
   return { ...api, set: (next: ImportJobView) => (current = next) };
@@ -183,6 +191,48 @@ describe('ImportJobScreen', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Retry' }));
 
     expect(await screen.findByText(ERROR_MESSAGES.IMPORT_NOT_RETRYABLE)).toBeDefined();
+  });
+
+  it('offers the questions found before a failure, then shows them', async () => {
+    stub(
+      reviewJob({ status: 'failed', errorCode: 'IMPORT_FAILED', canRetry: true, draftCount: 3 }),
+    );
+    const { container } = renderScreen();
+
+    expect(await screen.findByText('We found 3 questions before this stopped.')).toBeDefined();
+    expect(currentStep()).toBe('2Processing');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined();
+    expect(screen.getByRole('link', { name: 'Upload another file' })).toBeDefined();
+    await expectAccessible(container);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Review what was found' }));
+
+    expect(
+      await screen.findByText(
+        'This import stopped early. These are the questions found before it stopped.',
+      ),
+    ).toBeDefined();
+    expect(currentStep()).toBe('3Review questions');
+    expect(await screen.findAllByRole('article')).toHaveLength(3);
+  });
+
+  it('words the partial failure for one question, without Retry after the retry', async () => {
+    stub(reviewJob({ status: 'failed', errorCode: 'IMPORT_FAILED', draftCount: 1 }));
+    renderScreen();
+    expect(await screen.findByText('We found 1 question before this stopped.')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('points to the builder once the questions are in the exam', async () => {
+    stub(reviewJob({ status: 'done', canReview: false, approvedCount: 3 }));
+    const { container } = renderScreen();
+
+    expect(await screen.findByText('These questions were added to your exam.')).toBeDefined();
+    expect(screen.getByRole('link', { name: 'Open the builder' }).getAttribute('href')).toBe(
+      `/exams/${EXAM.id}/edit`,
+    );
+    expect(currentStep()).toBe('3Review questions');
+    await expectAccessible(container);
   });
 
   it('offers Try again when the job can’t be loaded', async () => {

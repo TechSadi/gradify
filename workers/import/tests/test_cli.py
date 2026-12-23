@@ -88,9 +88,19 @@ def test_pdf_with_a_key_prints_progress_then_drafts(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert result.stdout.endswith("\n")
     records = [json.loads(line) for line in result.stdout.splitlines()]
-    *progress, done = records
-    assert [p["stage"] for p in progress] == ["reading", "finding_questions", "matching_key"]
+    assert [r["stage"] for r in records] == [
+        "reading",
+        "partial",
+        "finding_questions",
+        "matching_key",
+        "done",
+    ]
+    *progress, done = [r for r in records if r["stage"] != "partial"]
     assert [p["progress"] for p in progress] == [10, 50, 80]
+    (partial,) = [r for r in records if r["stage"] == "partial"]
+    assert list(partial) == ["stage", "drafts", "pageSizes"]
+    assert partial["drafts"] == done["drafts"]
+    assert partial["pageSizes"] == done["pageSizes"] == [[595.0, 842.0]]
     assert progress[0]["pageCount"] == 1
     assert done["stage"] == "done"
     assert done["pageCount"] == 1
@@ -120,6 +130,42 @@ def test_process_reports_progress_and_returns_done(tmp_path: Path) -> None:
 
     assert [s["stage"] for s in seen] == ["reading", "finding_questions", "matching_key"]
     assert record["drafts"][0]["proposedCorrect"] == {"accepted": ["Paris"]}
+
+
+def test_docx_prints_a_partial_and_null_page_sizes(tmp_path: Path) -> None:
+    result = run_cli(FIXTURES / "docx_mixed.docx", tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    records = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [r["stage"] for r in records] == [
+        "reading",
+        "partial",
+        "finding_questions",
+        "matching_key",
+        "done",
+    ]
+    partial, done = records[1], records[-1]
+    assert partial["pageSizes"] is None
+    assert done["pageSizes"] is None
+    assert partial["drafts"] == done["drafts"]
+
+
+def test_no_partial_line_when_nothing_is_found(tmp_path: Path) -> None:
+    exam = tmp_path / "exam.pdf"
+    make_pdf(exam, ["Welcome to the course.", "There are no questions in this file."])
+
+    result = run_cli(exam, cwd=tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    records = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [r["stage"] for r in records] == [
+        "reading",
+        "finding_questions",
+        "matching_key",
+        "done",
+    ]
+    assert records[-1]["drafts"] == []
+    assert records[-1]["pageSizes"] == [[595.0, 842.0]]
 
 
 def test_process_too_large(tmp_path: Path) -> None:
@@ -172,7 +218,12 @@ def test_scanned_pdf_prints_ocr_progress_per_page(tmp_path: Path) -> None:
     result = run_cli(FIXTURES / "pdf_scanned_limit.pdf", tmp_path)
 
     assert result.returncode == 0, result.stderr
-    *progress, done = [json.loads(line) for line in result.stdout.splitlines()]
+    records = [json.loads(line) for line in result.stdout.splitlines()]
+    # A partial record follows each OCR page.
+    assert [r["stage"] for r in records][1:7] == ["ocr", "partial"] * 3
+    partials = [r for r in records if r["stage"] == "partial"]
+    *progress, done = [r for r in records if r["stage"] != "partial"]
+    assert partials[-1]["drafts"] == done["drafts"]
     assert [p["stage"] for p in progress] == [
         "reading",
         "ocr",
@@ -197,7 +248,8 @@ def test_max_ocr_pages_limits_the_ocr_lines(tmp_path: Path) -> None:
     result = run_cli(FIXTURES / "pdf_scanned_limit.pdf", tmp_path, "--max-ocr-pages", "1")
 
     assert result.returncode == 0, result.stderr
-    *progress, done = [json.loads(line) for line in result.stdout.splitlines()]
+    records = [json.loads(line) for line in result.stdout.splitlines()]
+    *progress, done = [r for r in records if r["stage"] != "partial"]
     assert [p.get("page") for p in progress if p["stage"] == "ocr"] == [1]
     assert done["ocrPages"] == [1]
     assert done["skippedPages"] == [2, 3]

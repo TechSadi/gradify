@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import {
   IMPORT_MAX_BYTES,
   IMPORT_PROGRESS_INTERVAL_MS,
@@ -22,6 +23,7 @@ import {
 import { Prisma } from '../../generated/prisma/client';
 import {
   type ImportDoneLine,
+  type ImportPartialLine,
   ImportProcessError,
   type ImportProgressLine,
 } from '../../lib/importProcess';
@@ -31,8 +33,10 @@ import {
   type StorageService,
   StorageTooLargeError,
 } from '../../lib/storage/storage.service';
-import { PrismaService } from '../../prisma/prisma.service';
+import { PrismaService, type Tx } from '../../prisma/prisma.service';
 import { SocketHub } from '../../realtime/socketHub';
+import { EmailService } from '../email/email.service';
+import { mergeIncoming, UNKEPT_DRAFTS } from '../imports/draftMerge';
 import { LimitsService } from '../limits/limits.service';
 import type { JobQueue } from './jobQueue';
 
@@ -47,6 +51,8 @@ export interface JobRunnerOptions {
   progressIntervalMs?: number;
   /** How long a failed boot recovery waits before it is tried again. */
   retryMs?: number;
+  /** The waits before each new try of a job's final write (review or failed). */
+  writeRetryDelaysMs?: readonly number[];
   /** Epoch milliseconds. */
   now?: () => number;
 }
@@ -63,6 +69,8 @@ export interface ImportRun {
   /** Aborts on shutdown. */
   signal: AbortSignal;
   onProgress: (line: ImportProgressLine) => void;
+  /** The drafts found so far; only the latest is kept, for a run that fails later. */
+  onPartial: (line: ImportPartialLine) => void;
 }
 
 /** Runs the worker. Rejects with ImportProcessError. A provider, so tests can swap the process. */
@@ -77,8 +85,17 @@ export interface ClaimedJob {
   fileKey: string;
 }
 
+/** Drafts not removed, and those among them with a flag: what import:done and the email count. */
+interface DraftTally {
+  draftCount: number;
+  needsAttention: number;
+}
+
 /** A stuck job is claimed again while below this many claims; after that it fails. */
 const MAX_ATTEMPTS = 2;
+
+/** A busy pool refuses a transaction for a few seconds at most: the final write tries 4 times. */
+const WRITE_RETRY_DELAYS_MS = [1_000, 2_000, 4_000] as const;
 
 /** The job was deleted (its exam or owner went) while it ran: nothing is left to update. */
 class JobGoneError extends Error {}
@@ -109,6 +126,7 @@ export class JobRunner implements JobQueue, OnApplicationBootstrap, BeforeApplic
   private readonly stuckAfterMs: number;
   private readonly progressIntervalMs: number;
   private readonly retryMs: number;
+  private readonly writeRetryDelaysMs: readonly number[];
   private readonly now: () => number;
   private loop: Promise<void> | null = null;
   /** A wake arrived while the loop ran: claim once more before stopping. */
@@ -124,12 +142,14 @@ export class JobRunner implements JobQueue, OnApplicationBootstrap, BeforeApplic
     private readonly hub: SocketHub,
     @Inject(STORAGE_TOKEN) private readonly storage: StorageService,
     @Inject(IMPORT_PROCESS) private readonly runProcess: ImportProcessRunner,
+    private readonly email: EmailService,
     @Optional() @Inject(JOB_RUNNER_OPTIONS) options: JobRunnerOptions = {},
   ) {
     this.bootRecovery = options.bootRecovery ?? true;
     this.stuckAfterMs = options.stuckAfterMs ?? IMPORT_STUCK_AFTER_MS;
     this.progressIntervalMs = options.progressIntervalMs ?? IMPORT_PROGRESS_INTERVAL_MS;
     this.retryMs = options.retryMs ?? SWEEP_INTERVAL_MS;
+    this.writeRetryDelaysMs = options.writeRetryDelaysMs ?? WRITE_RETRY_DELAYS_MS;
     this.now = options.now ?? (() => Date.now());
   }
 
@@ -215,6 +235,7 @@ export class JobRunner implements JobQueue, OnApplicationBootstrap, BeforeApplic
       writes: Promise.resolve(),
     };
     let tempDir: string | null = null;
+    let partial: ImportPartialLine | null = null;
     try {
       tempDir = await mkdtemp(join(tmpdir(), 'gradify-job-'));
       const inputPath = join(tempDir, 'input');
@@ -231,13 +252,16 @@ export class JobRunner implements JobQueue, OnApplicationBootstrap, BeforeApplic
         maxOcrPages,
         signal: controller.signal,
         onProgress: (line) => this.onProgress(job, progress, line),
+        onPartial: (line) => {
+          partial = line;
+        },
       });
       await this.settleProgress(progress);
       await this.complete(job, done);
     } catch (error) {
       await this.settleProgress(progress);
       if (controller.signal.aborted) await this.requeue(job);
-      else if (!(error instanceof JobGoneError)) await this.fail(job, error);
+      else if (!(error instanceof JobGoneError)) await this.fail(job, error, partial);
     } finally {
       this.current = null;
       if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
@@ -316,39 +340,77 @@ export class JobRunner implements JobQueue, OnApplicationBootstrap, BeforeApplic
     await state.writes;
   }
 
-  /** Drafts, the job and the OCR pages in one transaction, then import:done. */
+  /** Drafts, the job and the OCR pages in one transaction, then import:done and the email. */
   private async complete(job: ClaimedJob, done: ImportDoneLine): Promise<void> {
     const now = new Date(this.now());
-    await this.prisma.transaction(async (tx) => {
-      const updated = await tx.importJob.updateMany({
-        where: { id: job.id, status: 'processing' },
-        data: {
-          status: 'review',
-          progress: 100,
-          pageCount: done.pageCount,
-          ocrPages: done.ocrPages.length,
-          scannedPages: done.scannedPages,
-          skippedPages: done.skippedPages,
-          error: null,
-          finishedAt: now,
-        },
-      });
-      if (updated.count === 0) throw new JobGoneError();
-      await tx.importDraft.deleteMany({ where: { jobId: job.id } });
-      await tx.importDraft.createMany({ data: done.drafts.map((d) => toDraftRow(job.id, d)) });
-      await this.limits.consume(tx, job.ownerId, 'ocrPages', done.ocrPages.length, now);
-    });
+    const tally = await this.withRetries(job.id, () =>
+      this.prisma.transaction(async (tx) => {
+        const updated = await tx.importJob.updateMany({
+          where: { id: job.id, status: 'processing' },
+          data: {
+            status: 'review',
+            progress: 100,
+            pageCount: done.pageCount,
+            pageSizes: done.pageSizes ?? Prisma.DbNull,
+            ocrPages: done.ocrPages.length,
+            scannedPages: done.scannedPages,
+            skippedPages: done.skippedPages,
+            error: null,
+            finishedAt: now,
+          },
+        });
+        if (updated.count === 0) throw new JobGoneError();
+        const counts = await this.storeDrafts(tx, job.id, done.drafts);
+        await this.limits.consume(tx, job.ownerId, 'ocrPages', done.ocrPages.length, now);
+        return counts;
+      }),
+    );
     this.hub.toTeacher(job.ownerId).emit('import:done', {
       jobId: job.id,
       examId: job.examId,
       status: 'review',
-      draftCount: done.drafts.length,
-      needsAttention: done.drafts.filter((d) => d.flags.length > 0).length,
+      draftCount: tally.draftCount,
+      needsAttention: tally.needsAttention,
     });
+    this.notify(job.id, 'ready', tally.draftCount);
   }
 
-  /** The upload is never deleted here: the teacher can retry, and the file is theirs. */
-  private async fail(job: ClaimedJob, error: unknown): Promise<void> {
+  /**
+   * The worker's drafts next to the ones a retry kept (docs/ARCHITECTURE.md › Import and OCR
+   * pipeline): anything else left from before goes, drafts the kept ones already hold are
+   * skipped, and the new ones are numbered after them.
+   */
+  private async storeDrafts(tx: Tx, jobId: string, drafts: readonly ImportDraft[]) {
+    await tx.importDraft.deleteMany({ where: { jobId, ...UNKEPT_DRAFTS } });
+    const kept = await tx.importDraft.findMany({
+      where: { jobId },
+      select: { page: true, position: true, stem: true },
+    });
+    const fresh = mergeIncoming(kept, drafts);
+    if (fresh.length > 0) {
+      await tx.importDraft.createMany({ data: fresh.map((d) => toDraftRow(jobId, d)) });
+    }
+    return this.tally(tx, jobId);
+  }
+
+  private async tally(db: Tx, jobId: string): Promise<DraftTally> {
+    const listed = { jobId, status: { not: 'removed' as const } };
+    const [draftCount, needsAttention] = await Promise.all([
+      db.importDraft.count({ where: listed }),
+      db.importDraft.count({ where: { ...listed, NOT: { flags: { isEmpty: true } } } }),
+    ]);
+    return { draftCount, needsAttention };
+  }
+
+  /**
+   * The upload is never deleted here: the teacher can retry, and the file is theirs. The drafts
+   * of the last partial line are kept in the same transaction, so nothing found is lost.
+   */
+  private async fail(
+    job: ClaimedJob,
+    error: unknown,
+    partial: ImportPartialLine | null,
+  ): Promise<void> {
     const code = errorCodeFor(error);
     if (error instanceof ImportProcessError) {
       this.logger.warn(
@@ -365,23 +427,89 @@ export class JobRunner implements JobQueue, OnApplicationBootstrap, BeforeApplic
     if (shouldReport(error)) {
       reportError(error, { method: 'job', route: 'import', userId: job.ownerId });
     }
+    let tally: DraftTally;
     try {
-      const updated = await this.prisma.importJob.updateMany({
-        where: { id: job.id, status: 'processing' },
-        data: { status: 'failed', error: code, finishedAt: new Date(this.now()) },
-      });
-      if (updated.count === 0) return;
+      const result = await this.withRetries(job.id, () =>
+        this.prisma.transaction(async (tx) => {
+          const pageSizes = partial?.pageSizes ?? null;
+          const updated = await tx.importJob.updateMany({
+            where: { id: job.id, status: 'processing' },
+            data: {
+              status: 'failed',
+              error: code,
+              finishedAt: new Date(this.now()),
+              ...(pageSizes && { pageSizes, pageCount: pageSizes.length }),
+            },
+          });
+          if (updated.count === 0) return null;
+          return this.storeDrafts(tx, job.id, partial?.drafts ?? []);
+        }),
+      );
+      if (!result) return;
+      tally = result;
     } catch (writeError) {
-      // Left processing: the next boot finds it stuck and requeues it.
+      // Left processing: this process's stuck check requeues or fails it, no restart needed.
       this.logger.error({ err: writeError, jobId: job.id }, 'Could not mark the import job failed');
+      this.checkStuckLater();
       return;
     }
-    this.hub.toTeacher(job.ownerId).emit('import:done', {
-      jobId: job.id,
-      examId: job.examId,
+    this.emitFailed(job.ownerId, job.id, job.examId, code, tally);
+    this.notify(job.id, 'failed', tally.draftCount);
+  }
+
+  private emitFailed(
+    ownerId: string,
+    jobId: string,
+    examId: string,
+    error: ImportJobErrorCode,
+    tally: DraftTally,
+  ): void {
+    this.hub.toTeacher(ownerId).emit('import:done', {
+      jobId,
+      examId,
       status: 'failed',
-      error: code,
+      error,
+      ...(tally.draftCount > 0 && {
+        draftCount: tally.draftCount,
+        needsAttention: tally.needsAttention,
+      }),
     });
+  }
+
+  /**
+   * The import-finished email, after the commit and never waited on by the job, only when the
+   * owner has it on. Tracked, so shutdown and tests can wait for it.
+   */
+  private notify(jobId: string, outcome: 'ready' | 'failed', questionCount: number): void {
+    void this.track(
+      (async () => {
+        try {
+          const job = await this.prisma.importJob.findUnique({
+            where: { id: jobId },
+            select: {
+              id: true,
+              examId: true,
+              fileName: true,
+              exam: { select: { title: true } },
+              owner: { select: { id: true, email: true, notifyImportFinished: true } },
+            },
+          });
+          if (!job?.owner.notifyImportFinished) return;
+          await this.email.sendImportFinished({
+            to: job.owner.email,
+            userId: job.owner.id,
+            outcome,
+            questionCount,
+            fileName: job.fileName,
+            examTitle: job.exam.title,
+            examId: job.examId,
+            jobId: job.id,
+          });
+        } catch (error) {
+          this.logger.warn({ err: error, jobId }, 'Could not send the import-finished email');
+        }
+      })(),
+    );
   }
 
   /** Shutdown: back in the queue, and the claim doesn't count, so a deploy costs no attempt. */
@@ -436,12 +564,11 @@ export class JobRunner implements JobQueue, OnApplicationBootstrap, BeforeApplic
            AND id IS DISTINCT FROM ${running}::uuid`;
 
       for (const job of failed) {
-        this.hub.toTeacher(job.owner_id).emit('import:done', {
-          jobId: job.id,
-          examId: job.exam_id,
-          status: 'failed',
-          error: 'IMPORT_FAILED',
-        });
+        // The process that ran it is gone, and its partial drafts with it; drafts a retry kept
+        // are still there.
+        const tally = await this.tally(this.prisma, job.id);
+        this.emitFailed(job.owner_id, job.id, job.exam_id, 'IMPORT_FAILED', tally);
+        this.notify(job.id, 'failed', tally.draftCount);
       }
       if (failed.length > 0 || requeued > 0) {
         this.logger.log({ failed: failed.length, requeued }, 'Recovered stuck import jobs');
@@ -462,6 +589,32 @@ export class JobRunner implements JobQueue, OnApplicationBootstrap, BeforeApplic
   }
 
   /** One timer for the earliest younger job, not polling. */
+  /**
+   * Runs a job's final write, trying again after each of `writeRetryDelaysMs` when it throws (a
+   * full pool refuses to start a transaction for a while). A job that went is not tried again.
+   */
+  private async withRetries<T>(jobId: string, write: () => Promise<T>): Promise<T> {
+    for (const delay of this.writeRetryDelaysMs) {
+      try {
+        return await write();
+      } catch (error) {
+        if (error instanceof JobGoneError || this.stopped) throw error;
+        this.logger.warn({ err: error, jobId, retryInMs: delay }, 'Saving the import job failed');
+        await sleep(delay);
+      }
+    }
+    return write();
+  }
+
+  /**
+   * A job this process could not settle is stuck once `stuckAfterMs` has passed since now. An
+   * armed check is always due sooner, and each check arms the next for younger jobs, so it is
+   * kept.
+   */
+  private checkStuckLater(): void {
+    if (!this.stuckTimer) this.armStuckCheck(this.now() + this.stuckAfterMs);
+  }
+
   private armStuckCheck(dueAt: number): void {
     if (this.stopped) return;
     if (this.stuckTimer) clearTimeout(this.stuckTimer);

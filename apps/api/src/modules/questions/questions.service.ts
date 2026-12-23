@@ -7,6 +7,7 @@ import {
 } from '@gradify/shared';
 import { Injectable } from '@nestjs/common';
 import { AppError } from '../../common/errors/appError';
+import { uuidv7 } from '../../lib/ids';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
 import { ExamsService } from '../exams/exams.service';
 import {
@@ -19,6 +20,14 @@ import {
 
 const MAX_QUESTIONS = PLANS.free.questionsPerExam;
 const QUESTIONS_CHANGED = 'The questions have changed. Refresh and try again.';
+
+/** An approved import draft on its way into the exam. */
+export interface ImportedQuestion {
+  question: DraftQuestion;
+  /** The draft's confidence, kept on the question. */
+  importConfidence: number;
+  importDraftId: string;
+}
 
 /**
  * Every change starts with ExamsService.touchDraft: it checks the owner and locks the exam, so
@@ -43,6 +52,33 @@ export class QuestionsService {
       });
       return toQuestionDTO(question);
     });
+  }
+
+  /**
+   * Adds imported questions at the end, in the given order, inside the caller's transaction.
+   * All of them or none: the batch must fit under the questions limit. Returns their ids.
+   */
+  async addImported(
+    tx: Tx,
+    ownerId: string,
+    examId: string,
+    items: readonly ImportedQuestion[],
+  ): Promise<string[]> {
+    await this.exams.touchDraft(tx, ownerId, examId);
+    const lastPosition = await this.lastPositionWithRoom(tx, examId, items.length);
+    const rows = items.map((item) => ({ id: uuidv7(), item }));
+    await tx.question.createMany({
+      data: rows.map(({ id, item }, index) => ({
+        ...toQuestionData(item.question),
+        id,
+        examId,
+        position: lastPosition + index + 1,
+        source: 'import' as const,
+        importConfidence: item.importConfidence,
+        importDraftId: item.importDraftId,
+      })),
+    });
+    return rows.map(({ id }) => id);
   }
 
   /** Replaces the question's content. Its id, place and source stay. */
@@ -115,14 +151,17 @@ export class QuestionsService {
     });
   }
 
-  /** The highest position in use (0 without questions). Refuses when the exam is full. */
-  private async lastPositionWithRoom(tx: Tx, examId: string): Promise<number> {
+  /**
+   * The highest position in use (0 without questions). Refuses when `adding` more questions would
+   * pass the limit.
+   */
+  private async lastPositionWithRoom(tx: Tx, examId: string, adding = 1): Promise<number> {
     const { _count, _max } = await tx.question.aggregate({
       where: { examId },
       _count: true,
       _max: { position: true },
     });
-    if (_count >= MAX_QUESTIONS) {
+    if (_count + adding > MAX_QUESTIONS) {
       throw new AppError('LIMIT_REACHED', {
         message: `An exam can have up to ${MAX_QUESTIONS} questions.`,
         details: { limit: 'questionsPerExam' satisfies PlanLimit },

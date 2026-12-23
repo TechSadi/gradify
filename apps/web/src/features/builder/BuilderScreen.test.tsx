@@ -91,8 +91,8 @@ describe('BuilderScreen', () => {
     expect(radio(1, 'Stack').checked).toBe(true);
     expect(radio(2, 'True').checked).toBe(true);
     expect(checklist()).toContain('Ready to publish');
-    expect(button('Import Coming soon').disabled).toBe(true);
     const link = (name: string) => screen.getByRole('link', { name }).getAttribute('href');
+    expect(link('Import')).toBe(`/exams/${EXAM.id}/import`);
     expect(link('Preview')).toBe(`/exams/${EXAM.id}/preview`);
     expect(link('Publish')).toBe(`/exams/${EXAM.id}/publish`);
     await expectAccessible(container);

@@ -94,6 +94,11 @@ async function fakeStorage(page: Page) {
         needsAttention: 0,
         canRetry: false,
         createdAt: new Date().toISOString(),
+        kind: 'pdf',
+        pageSizes: null,
+        skippedPages: [],
+        approvedCount: 0,
+        canReview: false,
       },
     });
   });

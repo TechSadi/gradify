@@ -1,8 +1,13 @@
-import { IMPORT_STDOUT_MAX_BYTES, IMPORT_TIMEOUT_MS } from '@gradify/shared';
+import {
+  IMPORT_STDOUT_LINE_MAX_BYTES,
+  IMPORT_STDOUT_MAX_BYTES,
+  IMPORT_TIMEOUT_MS,
+} from '@gradify/shared';
 import { Module } from '@nestjs/common';
 import { ENV, type Env, readHostEnv } from '../../config/env';
 import { buildImportCommand, runImportProcess } from '../../lib/importProcess';
 import { StorageModule } from '../../lib/storage/storage.module';
+import { EmailModule } from '../email/email.module';
 import { LimitsModule } from '../limits/limits.module';
 import { JOB_QUEUE } from './jobQueue';
 import {
@@ -14,7 +19,7 @@ import {
 
 /** The python worker in its sandbox (lib/importProcess.ts). */
 function importProcessFactory(env: Env): ImportProcessRunner {
-  return ({ inputPath, tempDir, maxOcrPages, signal, onProgress }) =>
+  return ({ inputPath, tempDir, maxOcrPages, signal, onProgress, onPartial }) =>
     runImportProcess({
       command: buildImportCommand({
         pythonBin: env.IMPORT_PYTHON_BIN,
@@ -28,13 +33,15 @@ function importProcessFactory(env: Env): ImportProcessRunner {
       cwd: tempDir,
       timeoutMs: IMPORT_TIMEOUT_MS,
       stdoutMaxBytes: IMPORT_STDOUT_MAX_BYTES,
+      lineMaxBytes: IMPORT_STDOUT_LINE_MAX_BYTES,
       signal,
       onProgress,
+      onPartial,
     });
 }
 
 @Module({
-  imports: [StorageModule, LimitsModule],
+  imports: [StorageModule, LimitsModule, EmailModule],
   providers: [
     JobRunner,
     { provide: JOB_QUEUE, useExisting: JobRunner },

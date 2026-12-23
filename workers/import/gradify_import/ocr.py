@@ -31,6 +31,8 @@ _NUMBER_PREFIX = re.compile(r"(?<!\S)(\d{1,3}[.)])(?=[A-Za-z])")
 
 # on_page(index, page): index counts the pages read so far (0-based), page is 1-based.
 OnPage = Callable[[int, int], None]
+# on_page_done(page, lines): page (1-based) has been read; lines are that page's OCR lines.
+OnPageDone = Callable[[int, list[Line]], None]
 
 
 class OcrUnavailable(RuntimeError):
@@ -50,19 +52,26 @@ def split_number_prefix(text: str) -> str:
     return _NUMBER_PREFIX.sub(r"\1 ", text)
 
 
+def split_pages(pages: list[int], max_pages: int | None) -> tuple[list[int], list[int]]:
+    """(pages OCR will read, pages left out by the limit). max_pages None: no limit."""
+    limit = len(pages) if max_pages is None else max(0, max_pages)
+    return list(pages[:limit]), list(pages[limit:])
+
+
 def ocr_pages(
     pdf_path: Path,
     pages: list[int],
     max_pages: int | None,
     on_page: OnPage | None = None,
+    on_page_done: OnPageDone | None = None,
 ) -> tuple[list[Line], list[int], list[int]]:
     """Read `pages` (1-based, sorted) with OCR, at most `max_pages` of them (None: all).
 
-    Returns (lines, pages read, pages skipped because of the limit). Raises OcrUnavailable
-    when Tesseract is missing.
+    on_page runs as each page starts, on_page_done when it has been read. Returns (lines,
+    pages read, pages skipped because of the limit). Raises OcrUnavailable when Tesseract
+    is missing.
     """
-    limit = len(pages) if max_pages is None else max(0, max_pages)
-    to_read, skipped = list(pages[:limit]), list(pages[limit:])
+    to_read, skipped = split_pages(pages, max_pages)
     if not to_read:
         return [], [], skipped
     try:
@@ -89,7 +98,10 @@ def ocr_pages(
             finally:
                 image.close()
                 del image
-            lines.extend(_lines(number, data, 72 / dpi))
+            page_lines = _lines(number, data, 72 / dpi)
+            lines.extend(page_lines)
+            if on_page_done is not None:
+                on_page_done(number, page_lines)
     finally:
         doc.close()
     return lines, to_read, skipped

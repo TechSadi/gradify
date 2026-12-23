@@ -7,6 +7,7 @@ import {
   HeadObjectCommand,
   ListObjectVersionsCommand,
   type ObjectIdentifier,
+  PutObjectCommand,
   type S3Client,
 } from '@aws-sdk/client-s3';
 import type { ImportContentType } from '@gradify/shared';
@@ -34,6 +35,8 @@ export interface StorageService {
   head(key: string): Promise<ObjectInfo | null>;
   /** Writes the object to `destPath`; throws StorageTooLargeError past `maxBytes`. */
   download(key: string, destPath: string, maxBytes: number): Promise<void>;
+  /** Stores a file the server made itself (a rendered page image). Never a user's upload. */
+  upload(key: string, body: Buffer, contentType: string): Promise<void>;
   deleteAllVersions(key: string): Promise<void>;
   /** Deletes every version and delete marker of every key under `prefix`; returns how many. */
   deletePrefixAllVersions(prefix: string): Promise<number>;
@@ -102,6 +105,19 @@ export class S3StorageService implements StorageService {
       },
     });
     await pipeline(body, limit, createWriteStream(destPath, { mode: 0o600 }));
+  }
+
+  async upload(key: string, body: Buffer, contentType: string): Promise<void> {
+    const { client, bucket } = this.ready();
+    await client.send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+        ContentLength: body.length,
+      }),
+    );
   }
 
   async deleteAllVersions(key: string): Promise<void> {

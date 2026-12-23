@@ -71,4 +71,11 @@ describe('presignGet', () => {
 
     expect(url.searchParams.get('response-content-disposition')).toBe('attachment');
   });
+
+  it('opens inline when asked, for page images shown in an <img>', async () => {
+    const url = new URL(await presignGet(client, CONFIG.bucket, KEY, { inline: true }, NOW));
+
+    expect(url.searchParams.get('response-content-disposition')).toBe('inline');
+    expect(url.searchParams.get('X-Amz-Expires')).toBe('600');
+  });
 });

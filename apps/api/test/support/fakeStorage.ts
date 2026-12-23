@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import type { ImportContentType } from '@gradify/shared';
+import { contentDisposition, type PresignGetOptions } from '../../src/lib/storage/presign';
 import {
   type ObjectInfo,
   type PresignedPut,
@@ -62,8 +63,22 @@ export class FakeStorage implements StorageService {
     };
   }
 
-  async presignGet(key: string): Promise<string> {
-    return `https://storage.test/uploads/${key}?X-Amz-Expires=600`;
+  /** Uploads by the server itself (StorageService.upload), in order. */
+  readonly uploads: { key: string; contentType: string }[] = [];
+
+  async presignGet(key: string, options: PresignGetOptions = {}): Promise<string> {
+    const url = new URL(`https://storage.test/uploads/${key}`);
+    url.searchParams.set('X-Amz-Expires', '600');
+    url.searchParams.set(
+      'response-content-disposition',
+      options.inline ? 'inline' : contentDisposition(options.attachmentName),
+    );
+    return url.href;
+  }
+
+  async upload(key: string, body: Buffer, contentType: string): Promise<void> {
+    this.uploads.push({ key, contentType });
+    this.put(key, body, contentType);
   }
 
   async head(key: string): Promise<ObjectInfo | null> {

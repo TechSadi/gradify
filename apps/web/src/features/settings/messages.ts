@@ -91,7 +91,10 @@ export const SETTINGS = {
   },
 
   notifications: {
-    note: 'Email notifications are coming soon. These are your current choices.', // 1.7
+    // 4.5: only the import email is sent so far.
+    note: 'Results emails are coming soon.',
+    noteWithUsage: 'Results and usage emails are coming soon.',
+    failed: 'We couldn’t save your email choice. Try again.',
     resultsReady: {
       title: 'Results are ready',
       description: 'Email me when a scheduled exam closes',

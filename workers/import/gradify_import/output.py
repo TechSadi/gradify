@@ -80,8 +80,13 @@ def done_record(
     ocr_pages: list[int],
     skipped_pages: list[int],
     drafts: list[Draft],
+    page_sizes: list[list[float]] | None = None,
 ) -> dict[str, Any]:
-    """The last stdout line. ocr_pages and skipped_pages split scanned_pages between them."""
+    """The last stdout line. ocr_pages and skipped_pages split scanned_pages between them.
+
+    pageSizes: one [width, height] in points per PDF page, the space of every bbox; null for
+    a Word file.
+    """
     return {
         "stage": "done",
         "pageCount": page_count,
@@ -89,4 +94,21 @@ def done_record(
         "ocrPages": list(ocr_pages),
         "skippedPages": list(skipped_pages),
         "drafts": [draft_to_dict(d) for d in drafts],
+        "pageSizes": _sizes(page_sizes),
     }
+
+
+def partial_record(drafts: list[Draft], page_sizes: list[list[float]] | None) -> dict[str, Any]:
+    """The drafts found so far (after extraction, then after each OCR page), so a failed
+    import still shows what was read. Drafts and pageSizes are as in the done record."""
+    return {
+        "stage": "partial",
+        "drafts": [draft_to_dict(d) for d in drafts],
+        "pageSizes": _sizes(page_sizes),
+    }
+
+
+def _sizes(page_sizes: list[list[float]] | None) -> list[list[float]] | None:
+    if page_sizes is None:
+        return None
+    return [[round(float(w), 2), round(float(h), 2)] for w, h in page_sizes]

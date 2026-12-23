@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_MATCH_RULES } from '../schemas/question';
-import { validateExam } from './validateExam';
+import { validateExam, validateQuestion } from './validateExam';
 import type { ExamToValidate, QuestionToValidate } from './validateExam';
 
 const common = { matchRules: DEFAULT_MATCH_RULES, points: 1 };
@@ -216,5 +216,51 @@ describe('fill in the blank', () => {
     expect(
       messages(exam({ ...blank, correct: { accepted: ['!'] }, matchRules: ignoring })),
     ).toEqual([message]);
+  });
+});
+
+describe('validateQuestion', () => {
+  it('passes a complete question of each type', () => {
+    expect(validateQuestion(mcq)).toEqual([]);
+    expect(validateQuestion(trueFalse)).toEqual([]);
+    expect(validateQuestion(blank)).toEqual([]);
+  });
+
+  it('needs no id', () => {
+    const { id: _id, ...content } = mcq;
+
+    expect(validateQuestion(content)).toEqual([]);
+  });
+
+  it('uses the builder’s messages', () => {
+    expect(validateQuestion({ ...mcq, correct: null })).toEqual(['Choose the correct answer.']);
+    expect(validateQuestion({ ...trueFalse, correct: null })).toEqual([
+      'Choose the correct answer.',
+    ]);
+    expect(validateQuestion({ ...blank, correct: null })).toEqual([
+      'Add at least one accepted answer.',
+    ]);
+    expect(validateQuestion({ ...mcq, stem: ' ', points: 0, correct: null })).toEqual([
+      'Add the question text.',
+      'Choose the correct answer.',
+      'Points must be a whole number from 1 to 100.',
+    ]);
+  });
+
+  it('gives the same messages as validateExam for the same question', () => {
+    const broken = { ...mcq, stem: '', options: options('A', '', 'A'), correct: null };
+
+    const fromExam = validateExam(exam(broken))
+      .issues.filter((issue) => issue.questionId === broken.id)
+      .map(({ message }) => message);
+
+    expect(validateQuestion(broken, 1)).toEqual(fromExam);
+  });
+
+  it('words identical options without a number when it has none', () => {
+    const same = { ...mcq, options: options('Stack', 'Stack') };
+
+    expect(validateQuestion(same)).toEqual(['This question has two identical options']);
+    expect(validateQuestion(same, 3)).toEqual(['Question 3 has two identical options']);
   });
 });

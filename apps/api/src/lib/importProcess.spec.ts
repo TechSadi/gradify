@@ -6,11 +6,14 @@ import { readHostEnv } from '../config/env';
 import {
   buildImportCommand,
   type BuildImportCommandInput,
+  buildRenderCommand,
   type ImportCommand,
+  type ImportPartialLine,
   ImportProcessError,
   type ImportProgressLine,
   resetImportWarnings,
   runImportProcess,
+  runRenderProcess,
 } from './importProcess';
 
 const FAKE_WORKER = resolve(__dirname, '../../test/fixtures/worker/fakeWorker.mjs');
@@ -141,6 +144,59 @@ describe('buildImportCommand', () => {
   });
 });
 
+describe('buildRenderCommand', () => {
+  beforeEach(() => resetImportWarnings());
+  afterEach(() => jest.restoreAllMocks());
+
+  const render = (change: Partial<BuildImportCommandInput> = {}) => {
+    const { maxOcrPages: _unused, ...sandbox } = input(change);
+    return { ...sandbox, page: 3, outPath: '/tmp/job/page.png' };
+  };
+
+  it('renders one page in the same sandbox as an import run', () => {
+    const command = buildRenderCommand(render());
+
+    expect(command.file).toBe('prlimit');
+    expect(command.args).toEqual([
+      `--as=${300_000 * 1024}`,
+      '--cpu=240',
+      '--',
+      '/opt/venv/bin/python',
+      '-I',
+      '-m',
+      'gradify_import',
+      '--in',
+      '/tmp/job/original.pdf',
+      '--render-page',
+      '3',
+      '--out',
+      '/tmp/job/page.png',
+    ]);
+    expect(command.env).toEqual(buildImportCommand(input()).env);
+  });
+
+  it('gives the child no secrets on any platform', () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const host = {
+      PATH: '/usr/bin',
+      DATABASE_URL: 'postgresql://u:secret@db/x',
+      JWT_SECRET: 'secret',
+    };
+
+    const commands = [
+      buildRenderCommand(render({ host })),
+      buildRenderCommand(render({ host, platform: 'win32' })),
+    ];
+
+    expect(JSON.stringify(commands)).not.toContain('secret');
+    expect(commands[1]?.args.slice(0, 3)).toEqual(['-I', '-m', 'gradify_import']);
+  });
+
+  it.each([0, -1, 1.5])('refuses page %s', (page) => {
+    expect(() => buildRenderCommand({ ...render(), page })).toThrow('Pages start at 1');
+  });
+});
+
 describe('runImportProcess', () => {
   let dir: string;
 
@@ -192,6 +248,49 @@ describe('runImportProcess', () => {
     ]);
     expect(done).toMatchObject({ stage: 'done', pageCount: 2, ocrPages: [2] });
     expect(done.drafts).toHaveLength(1);
+  });
+
+  it('passes partial lines to onPartial, never to onProgress', async () => {
+    const progress: ImportProgressLine[] = [];
+    const partials: ImportPartialLine[] = [];
+
+    const done = await run(fake('partial'), {
+      onProgress: (line) => progress.push(line),
+      onPartial: (line) => partials.push(line),
+    });
+
+    expect(progress.map(({ stage }) => stage)).toEqual(['reading', 'ocr']);
+    expect(partials).toHaveLength(2);
+    expect(partials[0]).toEqual({
+      stage: 'partial',
+      drafts: [],
+      pageSizes: [
+        [612, 792],
+        [612, 792],
+      ],
+    });
+    expect(partials[1]?.drafts).toHaveLength(1);
+    expect(done.pageSizes).toEqual([
+      [612, 792],
+      [612, 792],
+    ]);
+  });
+
+  it('still hands over the partial lines of a run that crashes', async () => {
+    const partials: ImportPartialLine[] = [];
+
+    const error = await failure(
+      run(fake('partial-then-crash'), { onPartial: (line) => partials.push(line) }),
+    );
+
+    expect(error.code).toBe('crash');
+    expect(partials.at(-1)?.drafts).toHaveLength(1);
+  });
+
+  it('kills the worker when one line passes the line cap', async () => {
+    const error = await failure(run(fake('long-line'), { lineMaxBytes: 100_000 }));
+
+    expect(error.code).toBe('output_too_large');
   });
 
   it('runs in the job’s temp dir with the allow-listed environment only', async () => {
@@ -293,5 +392,60 @@ describe('runImportProcess', () => {
     expect(error.code).toBe('crash');
     expect(error.stderrTail.length).toBe(8 * 1024);
     expect(error.stderrTail.endsWith('THE END')).toBe(true);
+  });
+});
+
+describe('runRenderProcess', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'gradify-render-spec-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const fakeRender = (page: number, mode = 'render'): ImportCommand => ({
+    file: process.execPath,
+    args: [
+      FAKE_WORKER,
+      mode,
+      '--in',
+      join(dir, 'original.pdf'),
+      '--render-page',
+      String(page),
+      '--out',
+      join(dir, 'page.png'),
+    ],
+    env: {
+      ...(readHostEnv().PATH !== undefined && { PATH: readHostEnv().PATH ?? '' }),
+      TMPDIR: dir,
+    },
+  });
+
+  it('resolves once the page is written', async () => {
+    await runRenderProcess({ command: fakeRender(2), cwd: dir });
+
+    const png = await readFile(join(dir, 'page.png'));
+    expect(png.subarray(1, 4).toString('latin1')).toBe('PNG');
+  });
+
+  it('rejects with the worker’s error code', async () => {
+    const error: unknown = await runRenderProcess({ command: fakeRender(9), cwd: dir }).catch(
+      (rejection: unknown) => rejection,
+    );
+
+    expect(error).toBeInstanceOf(ImportProcessError);
+    expect((error as ImportProcessError).code).toBe('unreadable');
+  });
+
+  it('kills a render that runs past its timeout', async () => {
+    const error: unknown = await runRenderProcess({
+      command: fakeRender(1, 'render-hang'),
+      cwd: dir,
+      timeoutMs: 300,
+    }).catch((rejection: unknown) => rejection);
+
+    expect((error as ImportProcessError).code).toBe('timeout');
   });
 });

@@ -44,7 +44,7 @@ export type QuestionOption = z.infer<typeof optionSchema>;
 const hasUniqueIds = (items: readonly { id: string }[]) =>
   new Set(items.map(({ id }) => id)).size === items.length;
 
-const mcqOptionsSchema = z
+export const mcqOptionsSchema = z
   .array(optionSchema)
   .max(MAX_MCQ_OPTIONS)
   .refine(hasUniqueIds, 'Option ids must be unique.');
@@ -55,7 +55,12 @@ export const choiceAnswerSchema = z.strictObject({ optionId: optionIdSchema });
 export const trueFalseAnswerSchema = z.strictObject({ value: z.boolean() });
 export const acceptedAnswerSchema = limitedText(MAX_ACCEPTED_ANSWER_LENGTH);
 
-const pointsSchema = z.int().min(MIN_QUESTION_POINTS).max(MAX_QUESTION_POINTS);
+export const pointsSchema = z.int().min(MIN_QUESTION_POINTS).max(MAX_QUESTION_POINTS);
+
+/** A fill in the blank question's accepted answers, as the builder saves them. */
+export const blankCorrectSchema = z.strictObject({
+  accepted: z.array(acceptedAnswerSchema).max(MAX_ACCEPTED_ANSWERS),
+});
 
 const draftFields = {
   stem: limitedText(MAX_STEM_LENGTH),
@@ -81,10 +86,15 @@ const draftBlankSchema = z.strictObject({
   type: z.literal('fill_blank'),
   ...draftFields,
   options: blankOptionsSchema.default((): [] => []),
-  correct: z
-    .strictObject({ accepted: z.array(acceptedAnswerSchema).max(MAX_ACCEPTED_ANSWERS) })
-    .nullable(),
+  correct: blankCorrectSchema.nullable(),
 });
+
+/** The three kinds of draftQuestionSchema, for schemas that add fields to each. */
+export const DRAFT_QUESTION_SCHEMAS = [
+  draftMcqSchema,
+  draftTrueFalseSchema,
+  draftBlankSchema,
+] as const;
 
 /**
  * A question in the builder. It may be unfinished, because drafts save as the teacher types:

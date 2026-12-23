@@ -133,8 +133,18 @@ export const IMPORT_STUCK_AFTER_MS = 10 * 60_000;
 export const IMPORT_TIMEOUT_MS = 5 * 60_000;
 /** CPU-time limit of one worker run (`prlimit --cpu`). */
 export const IMPORT_CPU_SECONDS = 240;
-/** The worker's stdout is cut off, and the run failed, past this. */
-export const IMPORT_STDOUT_MAX_BYTES = 5 * MB;
+/**
+ * The worker's stdout is cut off, and the run failed, past this in total. Partial lines repeat
+ * the drafts found so far after each OCR page, so a long scanned paper prints several copies.
+ */
+export const IMPORT_STDOUT_MAX_BYTES = 64 * MB;
+/**
+ * The longest one stdout line may be: the memory one line can hold. A done or partial line with
+ * 200 drafts at the maximum lengths, every character escaped as \uXXXX, stays under it.
+ */
+export const IMPORT_STDOUT_LINE_MAX_BYTES = 16 * MB;
+/** Wall-clock limit of one page render for the review screen (`--render-page`). */
+export const IMPORT_PAGE_RENDER_TIMEOUT_MS = 20_000;
 
 // Sockets
 export const SOCKET_ACK_TIMEOUT_MS = 8_000;
@@ -189,6 +199,8 @@ export const VERIFY_EMAIL_RATE_LIMIT: RateLimit = { max: 10, windowMs: 15 * 60_0
 export const PUBLISH_RATE_LIMIT: RateLimit = { max: 30, windowMs: 3_600_000 };
 /** POST /api/imports/upload-url and POST /api/imports, one bucket. */
 export const IMPORT_RATE_LIMIT: RateLimit = { max: 10, windowMs: 3_600_000 };
+/** GET /api/imports/:id/pages/:n, every call, rendered or cached. */
+export const IMPORT_PAGE_RENDER_RATE_LIMIT: RateLimit = { max: 120, windowMs: 3_600_000 };
 
 // REST, per participant
 /** POST /api/student/attempt/submit. Retries send the same key, so a few are plenty. */

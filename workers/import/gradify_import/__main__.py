@@ -47,7 +47,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.render_page is not None:
         return run(lambda: render_page(args.source, args.render_page, args.out))
-    return run(lambda: emit(process(args.source, args.max_ocr_pages, on_progress=emit)))
+    return run(
+        lambda: emit(
+            process(args.source, args.max_ocr_pages, on_progress=emit, on_partial=emit)
+        )
+    )
 
 
 def run(task: Callable[[], object]) -> int:

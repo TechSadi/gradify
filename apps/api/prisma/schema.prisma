@@ -508,6 +508,8 @@ model ImportJob {
   scannedPages Int[]        @default([]) @map("scanned_pages")
   /// Scanned pages not read because of the monthly OCR limit: "Not read".
   skippedPages Int[]        @default([]) @map("skipped_pages")
+  /// `[[width, height], ...]` in PDF points, one per page; null for DOCX and until known.
+  pageSizes    Json?        @map("page_sizes")
   /// An error code (IMPORT_FAILED, IMPORT_FILE_INVALID), never free text.
   error        String?
   /// Claims of this job; a stuck job is requeued at boot only while below 2.
@@ -541,10 +543,18 @@ model ImportDraft {
   options         Json              @default("[]")
   /// Only from an answer key in the file, never a guess.
   proposedCorrect Json?             @map("proposed_correct")
+  /// `proposedType`, `options` and `proposedCorrect` hold the teacher's edits once there are any.
+  points          Int               @default(1)
+  explanation     String?
+  /// Null means DEFAULT_MATCH_RULES.
+  matchRules      Json?             @map("match_rules")
   confidence      Float
   flags           String[]          @default([])
   status          ImportDraftStatus @default(pending)
+  /// The teacher changed it: a retry keeps it.
+  edited          Boolean           @default(false)
   questionId      String?           @map("question_id") @db.Uuid
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   job       ImportJob  @relation(fields: [jobId], references: [id], onDelete: Cascade)
   question  Question?  @relation("DraftQuestion", fields: [questionId], references: [id], onDelete: SetNull)

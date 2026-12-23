@@ -9,8 +9,8 @@ from typing import Any
 from gradify_import.extract_docx import extract_docx
 from gradify_import.extract_pdf import extract_pdf
 from gradify_import.model import Extracted, Line, UnreadableFile
-from gradify_import.ocr import ocr_pages
-from gradify_import.output import done_record
+from gradify_import.ocr import ocr_pages, split_pages
+from gradify_import.output import done_record, partial_record
 from gradify_import.parse import parse
 
 MAX_BYTES = 20 * 1024 * 1024  # IMPORT_MAX_BYTES in packages/shared/src/constants.ts
@@ -63,11 +63,14 @@ def process(
     path: Path,
     max_ocr_pages: int | None = None,
     on_progress: Progress | None = None,
+    on_partial: Progress | None = None,
 ) -> dict[str, Any]:
     """Extract, OCR the scanned PDF pages, parse and build the done record.
 
     max_ocr_pages caps how many scanned pages are read with OCR (None: no cap). The rest are
-    reported in skippedPages. Raises WorkerError.
+    reported in skippedPages. on_partial gets a partial record (the drafts so far) after
+    extraction and after each OCR page, skipped when nothing was found; each one parses all
+    lines read so far again. Raises WorkerError.
     """
     report: Progress = on_progress or (lambda _record: None)
     extract = _extractor(check_file(path))
@@ -79,22 +82,48 @@ def process(
     total = extracted.page_count
     report({"stage": "reading", "progress": 10, "pageCount": total})
     lines = extracted.lines
-    if extract is extract_pdf and extracted.scanned_pages:
-        scanned = extracted.scanned_pages
-        reading = len(scanned) if max_ocr_pages is None else min(len(scanned), max_ocr_pages)
+    scanned = extracted.scanned_pages if extract is extract_pdf else []
+    to_read, _ = split_pages(scanned, max_ocr_pages)
+
+    def partial(found: list[Line]) -> None:
+        if on_partial is None:
+            return
+        drafts = parse(found)
+        if drafts:
+            on_partial(partial_record(drafts, extracted.page_sizes))
+
+    # Before OCR: the text layer, without the pages still waiting to be read.
+    waiting = set(to_read)
+    partial([line for line in lines if line.page not in waiting])
+    if scanned:  # also with a zero limit, to report the skipped pages
+        reading = max(len(to_read), 1)
+        ocr_so_far: list[Line] = []
+        read_so_far: list[int] = []
 
         def on_page(index: int, page: int) -> None:
             # 10 up toward 50, one line as each page starts.
             progress = int(10 + 40 * index / reading)
             report({"stage": "ocr", "progress": progress, "page": page, "pageCount": total})
 
+        def on_page_done(page: int, page_lines: list[Line]) -> None:
+            ocr_so_far.extend(page_lines)
+            read_so_far.append(page)
+            waiting.discard(page)
+            kept = [line for line in extracted.lines if line.page not in waiting]
+            partial(_merge(kept, ocr_so_far, read_so_far))
+
         ocr_lines, extracted.ocr_pages, extracted.skipped_pages = ocr_pages(
-            path, scanned, max_ocr_pages, on_page
+            path, scanned, max_ocr_pages, on_page, on_page_done
         )
         lines = _merge(lines, ocr_lines, extracted.ocr_pages)
     report({"stage": "finding_questions", "progress": 50})
     drafts = parse(lines)
     report({"stage": "matching_key", "progress": 80})
     return done_record(
-        total, extracted.scanned_pages, extracted.ocr_pages, extracted.skipped_pages, drafts
+        total,
+        extracted.scanned_pages,
+        extracted.ocr_pages,
+        extracted.skipped_pages,
+        drafts,
+        extracted.page_sizes,
     )

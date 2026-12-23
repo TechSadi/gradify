@@ -77,7 +77,7 @@ gradify/
 │   │       ├── prisma/               # PrismaService with the transaction and purge helpers
 │   │       ├── common/
 │   │       │   ├── guards/           # AuthGuard (teacher), StudentGuard, VerifiedEmailGuard, RateLimitGuard
-│   │       │   ├── pipes/            # ZodValidationPipe
+│   │       │   ├── pipes/            # ZodValidationPipe, uuidParam, pageParam (1-based page number in the path)
 │   │       │   ├── filters/          # AllExceptionsFilter → { error: { code, message } }
 │   │       │   ├── decorators/       # @CurrentUser, @CurrentParticipant, @Public
 │   │       │   └── errors/           # AppError
@@ -88,7 +88,7 @@ gradify/
 │   │       │   ├── exams/
 │   │       │   ├── questions/
 │   │       │   ├── dashboard/        #   the stat cards
-│   │       │   ├── imports/          #   upload URL, create (inspect.ts: magic bytes, ZIP limits, SHA-256), get, retry
+│   │       │   ├── imports/          #   upload URL, create (inspect.ts: magic bytes, ZIP limits, SHA-256), get, retry; importReview.service.ts (drafts: edit, approve, remove, approve all, add to exam), importPages.service.ts + pageRenderer.ts (page PNGs rendered on demand), draftMerge.ts (what a retry keeps)
 │   │       │   ├── sessions/
 │   │       │   ├── student/          #   join, token, attempt read/start/submit/result
 │   │       │   ├── attempts/         #   start, read, watch, saveAnswer, finalize; responseFit.ts (response fits the question)
@@ -100,7 +100,7 @@ gradify/
 │   │       │   ├── exports/          #   xlsx (ExcelJS), pdf (pdfmake)
 │   │       │   ├── limits/           #   LimitsService: check, consume (usage_counters)
 │   │       │   ├── audit/
-│   │       │   ├── email/            #   EmailService, transports/ (SMTP, Resend), templates/*.tsx
+│   │       │   ├── email/            #   EmailService, transports/ (SMTP, Resend), templates/*.tsx (verify-email, reset-password, import-finished)
 │   │       │   └── jobs/             #   jobQueue.ts (JobQueue), jobRunner.ts (JobRunner), jobs.module.ts; MaintenanceService later
 │   │       ├── realtime/
 │   │       │   ├── realtime.module.ts # RealtimeModule: provides the gateway (imports LiveModule)
@@ -162,7 +162,9 @@ gradify/
 │           │   ├── brand/            # Logo
 │           │   └── common/           # ThemeProvider, ThemeToggle, SegmentedRadio, Avatar, StatusPill, StatCard, EmptyState, LoadError, ConfirmDialog, MessageCard, UsageMeter, ConnectionBanner, QrCode
 │           ├── features/             # one folder per feature: components, hooks, api, messages.ts
-│           │   ├── home/  auth/  dashboard/  exams/  builder/  import/  publish/  preview/
+│           │   ├── home/  auth/  dashboard/  exams/  publish/  preview/
+│           │   ├── builder/          # Builder, QuestionCard (drag, store) around QuestionCardBody (shared with the import review), QuestionEditor, AnswerChoices…
+│           │   ├── import/           # ImportScreen + UploadStep, ImportJobScreen, ProcessingStep, ImportFailed, ReviewScreen, PageViewer, DraftCard, DraftBadges, ReviewFooter, ImportDone, api.ts, useUpload, useImportUpdates, importFixtures, messages.ts
 │           │   ├── sessions/  results/  submissions/  settings/
 │           │   ├── live/             # LiveView, LiveLobby, LiveRunning (stats, Pause/Resume, End dialog, Cancel session, Exam ended), RosterTable, RosterStatusPill, useLiveSession, liveReducer, liveFixtures, messages.ts
 │           │   ├── join/             # JoinFlow, JoinCard, Lobby (waiting room with lobby:count)

@@ -125,6 +125,37 @@ def test_on_page_reports_each_page_before_it_is_read(monkeypatch: pytest.MonkeyP
     assert events == ["page 0 1", "render 1", "page 1 2", "render 2"]
 
 
+def test_on_page_done_reports_each_page_with_its_lines_after_it_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    done: list[tuple[int, list]] = []
+    real_render = ocr._render
+
+    def spy_render(page: pymupdf.Page, dpi: int) -> Image.Image:
+        events.append(f"render {page.number + 1}")
+        return real_render(page, dpi)
+
+    def on_page_done(number: int, lines: list) -> None:
+        events.append(f"done {number}")
+        done.append((number, lines))
+
+    monkeypatch.setattr(ocr, "_render", spy_render)
+    lines, read, _ = ocr_pages(
+        LIMIT,
+        [1, 2, 3],
+        2,
+        on_page=lambda i, n: events.append(f"page {i} {n}"),
+        on_page_done=on_page_done,
+    )
+
+    assert events == ["page 0 1", "render 1", "done 1", "page 1 2", "render 2", "done 2"]
+    assert read == [1, 2]
+    assert [n for n, _ in done] == [1, 2]
+    assert all(line.page == n for n, page_lines in done for line in page_lines)
+    assert [line for _, page_lines in done for line in page_lines] == lines
+
+
 def test_page_dpi_is_200_for_a4_and_lower_for_a_huge_page() -> None:
     assert OCR_DPI == 200
     assert page_dpi(pymupdf.Rect(0, 0, 595, 842)) == 200

@@ -4,6 +4,7 @@ import {
   IMPORT_EXTENSIONS,
   IMPORT_MAX_BYTES,
   MAX_ACCEPTED_ANSWERS,
+  MAX_EXPLANATION_LENGTH,
   MAX_MCQ_OPTIONS,
   MAX_OPTION_LENGTH,
   MAX_STEM_LENGTH,
@@ -13,12 +14,18 @@ import {
 import type { ImportStage } from '../types/realtime';
 import {
   acceptedAnswerSchema,
+  blankCorrectSchema,
   blankOptionsSchema,
   choiceAnswerSchema,
+  DRAFT_QUESTION_SCHEMAS,
+  matchRulesSchema,
+  mcqOptionsSchema,
+  pointsSchema,
+  QUESTION_TYPES,
   trueFalseAnswerSchema,
   trueFalseOptionsSchema,
 } from './question';
-import { hasNoNul, limitedText, NUL_MESSAGE } from './text';
+import { clearableText, hasNoNul, limitedText, NUL_MESSAGE } from './text';
 
 // Uploads for the PDF/Word import (docs/ARCHITECTURE.md, Import and OCR pipeline).
 
@@ -107,6 +114,19 @@ export const createImportRequestSchema = z.strictObject({
 });
 export type CreateImportRequest = z.infer<typeof createImportRequestSchema>;
 
+/** The most pages a worker line may describe; the line size cap is what really bounds it. */
+export const MAX_IMPORT_PAGES = 10_000;
+
+/** `[width, height]` of each page in PDF points (1/72 inch), page 1 first. */
+export const pageSizesSchema = z
+  .array(z.tuple([z.number().positive(), z.number().positive()]))
+  .max(MAX_IMPORT_PAGES);
+export type PageSizes = z.infer<typeof pageSizesSchema>;
+
+/** The type of file an import read. */
+export const IMPORT_KINDS = ['pdf', 'docx'] as const;
+export type ImportKind = (typeof IMPORT_KINDS)[number];
+
 /** An import job as the teacher sees it. Never the storage key. */
 export const importJobViewSchema = z.strictObject({
   id: z.uuid(),
@@ -122,11 +142,21 @@ export const importJobViewSchema = z.strictObject({
   pageCount: z.int().min(1).nullable(),
   /** True when any page had no text layer (read with OCR, or skipped over the monthly limit). */
   scanned: z.boolean(),
+  /** Drafts the teacher has not removed. */
   draftCount: z.int().min(0),
-  /** Drafts with at least one flag. */
+  /** Drafts not removed with at least one flag. */
   needsAttention: z.int().min(0),
   /** A failed job that was not retried yet (POST /api/imports/:id/retry, once). */
   canRetry: z.boolean(),
+  kind: z.enum(IMPORT_KINDS),
+  /** Known once the worker has read a PDF; null for DOCX, and before. */
+  pageSizes: pageSizesSchema.nullable(),
+  /** Scanned pages not read because of the monthly OCR limit: "Not read". */
+  skippedPages: z.array(z.int().min(1)),
+  /** Drafts approved and not removed. */
+  approvedCount: z.int().min(0),
+  /** The drafts can be edited and approved: `review`, or `failed` with drafts kept. */
+  canReview: z.boolean(),
 });
 export type ImportJobView = z.infer<typeof importJobViewSchema>;
 
@@ -149,7 +179,8 @@ export const IMPORT_WORKER_ERROR_CODES = ['unreadable', 'empty', 'too_large'] as
 export type ImportWorkerErrorCode = (typeof IMPORT_WORKER_ERROR_CODES)[number];
 
 const pageSchema = z.int().min(1);
-const bboxSchema = z.tuple([z.number(), z.number(), z.number(), z.number()]).nullable();
+/** `[x0, y0, x1, y1]` in PDF points from the page's top left, or null (DOCX). */
+export const bboxSchema = z.tuple([z.number(), z.number(), z.number(), z.number()]).nullable();
 
 const draftCommon = {
   position: z.int().min(1),
@@ -228,10 +259,23 @@ const progressLineSchema = z.strictObject({
   pageCount: pageSchema.optional(),
 });
 
+/**
+ * The drafts found so far, after the text is read and after each OCR page. Each replaces the one
+ * before; kept only so a run that fails later loses nothing. Not a progress stage.
+ */
+const partialLineSchema = z.strictObject({
+  stage: z.literal('partial'),
+  drafts: z.array(importDraftSchema),
+  /** Null for DOCX. */
+  pageSizes: pageSizesSchema.nullable(),
+});
+
 const doneLineSchema = z
   .strictObject({
     stage: z.literal('done'),
     pageCount: pageSchema,
+    /** One per page; null for DOCX. Missing from workers older than step 4.5. */
+    pageSizes: pageSizesSchema.nullable().optional(),
     /** Pages with almost no text layer: they need OCR. */
     scannedPages: z.array(pageSchema),
     /** Scanned pages the worker read with OCR (added to the monthly OCR page count). */
@@ -259,10 +303,90 @@ const errorLineSchema = z.strictObject({
   code: z.enum(IMPORT_WORKER_ERROR_CODES),
 });
 
-/** One line of the worker's stdout: progress, then done or error. */
+/** One line of the worker's stdout: progress and partial lines, then done or error. */
 export const importWorkerLineSchema = z.discriminatedUnion('stage', [
   progressLineSchema,
+  partialLineSchema,
   doneLineSchema,
   errorLineSchema,
 ]);
 export type ImportWorkerLine = z.infer<typeof importWorkerLineSchema>;
+
+// Review (docs/ARCHITECTURE.md › Import and OCR pipeline, review and approve). Teacher only:
+// these carry the correct answer.
+
+export const IMPORT_DRAFT_VIEW_STATUSES = ['pending', 'approved'] as const;
+export type ImportDraftViewStatus = (typeof IMPORT_DRAFT_VIEW_STATUSES)[number];
+
+const draftViewFields = {
+  id: z.uuid(),
+  position: z.int().min(1),
+  page: pageSchema,
+  bbox: bboxSchema,
+  rawText: z.string(),
+  confidence: z.number().min(0).max(1),
+  flags: z.array(z.enum(IMPORT_DRAFT_FLAGS)),
+  status: z.enum(IMPORT_DRAFT_VIEW_STATUSES),
+  /** Set once the draft was added to the exam as this question. */
+  questionId: z.uuid().nullable(),
+};
+
+/**
+ * A draft as the review screen edits it: the builder's question (type, stem, options, correct,
+ * points, explanation, matchRules) plus where it came from. Removed drafts are never listed.
+ */
+export const importDraftViewSchema = z.discriminatedUnion('type', [
+  DRAFT_QUESTION_SCHEMAS[0].extend(draftViewFields),
+  DRAFT_QUESTION_SCHEMAS[1].extend(draftViewFields),
+  DRAFT_QUESTION_SCHEMAS[2].extend(draftViewFields),
+]);
+export type ImportDraftView = z.infer<typeof importDraftViewSchema>;
+
+/** GET /api/imports/:id/drafts: ordered by page, then position. */
+export const importDraftListSchema = z.strictObject({ drafts: z.array(importDraftViewSchema) });
+export type ImportDraftList = z.infer<typeof importDraftListSchema>;
+
+/**
+ * PATCH /api/imports/:id/drafts/:draftId: any of the builder's fields. The server merges them
+ * into the draft and checks the result with draftQuestionSchema; when `type` changes, options
+ * and correct go back to that type's defaults unless they are sent too.
+ */
+export const importDraftUpdateSchema = z
+  .strictObject({
+    type: z.enum(QUESTION_TYPES).optional(),
+    stem: limitedText(MAX_STEM_LENGTH).optional(),
+    options: z.union([trueFalseOptionsSchema, mcqOptionsSchema, blankOptionsSchema]).optional(),
+    correct: z
+      .union([choiceAnswerSchema, trueFalseAnswerSchema, blankCorrectSchema])
+      .nullable()
+      .optional(),
+    points: pointsSchema.optional(),
+    explanation: clearableText(MAX_EXPLANATION_LENGTH).optional(),
+    matchRules: matchRulesSchema.optional(),
+  })
+  .refine((value) => Object.values(value).some((field) => field !== undefined), {
+    message: 'Change at least one field.',
+  });
+export type ImportDraftUpdate = z.infer<typeof importDraftUpdateSchema>;
+
+/** POST /api/imports/:id/drafts/approve-all. `needsFixing`: pending drafts left unapproved. */
+export const importApproveAllResultSchema = z.strictObject({
+  approved: z.int().min(0),
+  needsFixing: z.int().min(0),
+  drafts: z.array(importDraftViewSchema),
+});
+export type ImportApproveAllResult = z.infer<typeof importApproveAllResultSchema>;
+
+/** POST /api/imports/:id/add-to-exam. */
+export const importAddToExamResultSchema = z.strictObject({
+  added: z.int().min(1),
+  examId: z.uuid(),
+});
+export type ImportAddToExamResult = z.infer<typeof importAddToExamResultSchema>;
+
+/** GET /api/imports/:id/pages/:n: a short-lived signed URL of the page's PNG. */
+export const importPageUrlSchema = z.strictObject({
+  url: z.url({ protocol: /^https$/ }),
+  expiresAt: z.iso.datetime(),
+});
+export type ImportPageUrl = z.infer<typeof importPageUrlSchema>;

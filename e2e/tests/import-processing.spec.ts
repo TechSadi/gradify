@@ -1,17 +1,25 @@
-import { randomUUID } from 'node:crypto';
-import { expect, type Page } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { createTeacher, signIn } from './accounts';
-import { choose } from './exams';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
+import {
+  A4,
+  createImportExam,
+  fakeJob,
+  fakeReview,
+  IMPORT_FAILED,
+  jobView,
+  openJob,
+  reviewDrafts,
+  reviewJobView,
+} from './imports';
 import { test } from './test';
 
 // Step 4.4: Import PDF or Word, the Processing step and what follows it. The e2e stack has no
 // Backblaze B2 and no import worker, so GET /api/imports/:id (and the retry) are answered by
 // page.route with each state of the job; live socket progress is checked by hand. Creating the
-// exam is real. Both projects; the sideways-scroll checks run at 390 px.
+// exam is real. Both projects; the sideways-scroll checks run at 390 px. The Review step itself
+// is import-review.spec.ts.
 
-// Copy from ERROR_MESSAGES in packages/shared (the e2e package doesn't depend on it).
-const IMPORT_FAILED = 'We couldn’t read this file. Try exporting it again as PDF.';
 const FOOTER = 'This usually takes under a minute. You can leave this page.';
 const ROWS = [
   'File uploaded',
@@ -19,71 +27,6 @@ const ROWS = [
   'Finding questions and answer options',
   'Matching the answer key',
 ];
-
-type Status = 'uploaded' | 'queued' | 'processing' | 'review' | 'done' | 'failed';
-
-/** Every field of ImportJobView (its schema is strict). */
-interface JobView {
-  id: string;
-  examId: string;
-  fileName: string;
-  fileSize: number;
-  status: Status;
-  stage: 'reading' | 'ocr' | 'finding_questions' | 'matching_key' | null;
-  progress: number;
-  errorCode: 'IMPORT_FILE_INVALID' | 'IMPORT_FAILED' | null;
-  createdAt: string;
-  pageCount: number | null;
-  scanned: boolean;
-  draftCount: number;
-  needsAttention: number;
-  canRetry: boolean;
-}
-
-const jobView = (examId: string, changes: Partial<JobView> = {}): JobView => ({
-  id: randomUUID(),
-  examId,
-  fileName: 'Biology midterm 2026.pdf',
-  // 2.8 MB, 1024-based.
-  fileSize: Math.round(2.8 * 1024 * 1024),
-  status: 'queued',
-  stage: null,
-  progress: 0,
-  errorCode: null,
-  createdAt: new Date().toISOString(),
-  pageCount: null,
-  scanned: false,
-  draftCount: 0,
-  needsAttention: 0,
-  canRetry: false,
-  ...changes,
-});
-
-/** A new exam through /exams/new with Import picked; returns its id. */
-async function createImportExam(page: Page, title = 'Biology midterm') {
-  await page.goto('/exams/new');
-  await choose(page, 'Import PDF or Word');
-  await page.getByLabel('Exam title').fill(title);
-  await page.getByLabel('Time limit').fill('30');
-  await page.getByRole('button', { name: 'Continue to upload' }).click();
-  await expect(page).toHaveURL(/\/exams\/[0-9a-f-]{36}\/import$/);
-  return page.url().split('/').at(-2) as string;
-}
-
-/**
- * Answers GET /api/imports/:id with `state.job`, which a test can change (the page fetches the
- * job again whenever its socket connects). Returns the state and the retry requests seen.
- */
-async function fakeJob(page: Page, job: JobView) {
-  const state = { job, retries: 0 };
-  await page.route(`**/api/imports/${job.id}`, async (route) => {
-    if (route.request().method() !== 'GET') return route.fallback();
-    await route.fulfill({ status: 200, json: state.job });
-  });
-  return state;
-}
-
-const openJob = (page: Page, job: JobView) => page.goto(`/exams/${job.examId}/import/${job.id}`);
 
 test('a running import shows the Processing step with its progress', async ({
   page,
@@ -131,16 +74,13 @@ test('a running import shows the Processing step with its progress', async ({
 test('a finished import shows the Review banner', async ({ page, request }, testInfo) => {
   await signIn(page, await createTeacher(request, 'Binta Sanneh'));
   const examId = await createImportExam(page);
-  const job = jobView(examId, {
-    status: 'review',
+  const job = reviewJobView(examId, {
     stage: 'matching_key',
-    progress: 100,
     pageCount: 4,
-    scanned: true,
+    pageSizes: [A4, A4, A4, A4],
     draftCount: 14,
-    needsAttention: 2,
   });
-  await fakeJob(page, job);
+  await fakeReview(page, job, reviewDrafts());
   await openJob(page, job);
 
   const stepper = page.getByRole('list', { name: 'Import steps' });
@@ -151,6 +91,7 @@ test('a finished import shows the Review banner', async ({ page, request }, test
   await expect(
     review.getByText('We found 14 questions. 2 need your attention before you can add them.'),
   ).toBeVisible();
+  await expect(review.getByRole('article')).toHaveCount(3);
   await expect(page.getByRole('region', { name: 'Processing' })).toHaveCount(0);
 
   if (isPhoneProject(testInfo)) await expectNoSidewaysScroll(page);

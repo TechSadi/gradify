@@ -44,20 +44,28 @@ export async function presignPut(
 export interface PresignGetOptions {
   /** The name the browser saves the file as. */
   attachmentName?: string;
+  /**
+   * `Content-Disposition: inline`, only for the PNG page images the server rendered itself, so an
+   * `<img>` can show them. Uploaded files stay attachments.
+   */
+  inline?: boolean;
 }
 
-/** A 10-minute download URL. Always an attachment, so a file never opens on our origin's behalf. */
+/**
+ * A 10-minute download URL. An attachment unless `inline`, so an uploaded file never opens on
+ * our origin's behalf.
+ */
 export function presignGet(
   client: S3Client,
   bucket: string,
   key: string,
-  { attachmentName }: PresignGetOptions = {},
+  { attachmentName, inline = false }: PresignGetOptions = {},
   now: Date = new Date(),
 ): Promise<string> {
   const command = new GetObjectCommand({
     Bucket: bucket,
     Key: key,
-    ResponseContentDisposition: contentDisposition(attachmentName),
+    ResponseContentDisposition: inline ? 'inline' : contentDisposition(attachmentName),
   });
   return getSignedUrl(client, command, { expiresIn: PRESIGN_GET_TTL_S, signingDate: now });
 }

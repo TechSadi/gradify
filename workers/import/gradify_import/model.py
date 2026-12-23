@@ -38,3 +38,6 @@ class Extracted:
     # The scanned pages read with OCR, and those left unread because of the OCR page limit.
     ocr_pages: list[int] = field(default_factory=list)
     skipped_pages: list[int] = field(default_factory=list)
+    # PDF only: [width, height] in points per page, as the page is shown (after /Rotate,
+    # CropBox at the origin), the space every bbox uses. None for DOCX.
+    page_sizes: list[list[float]] | None = None

@@ -1,4 +1,5 @@
 import { Check } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 interface CorrectRadioProps {
   /** One per question, so only one answer can be ticked. */
@@ -38,20 +39,39 @@ interface AnswerChoicesProps {
   choices: readonly { key: string; text: string; isMissing?: boolean }[];
   correct: string | null;
   onSelect: (key: string) => void;
+  /** Two columns of smaller options (the import review's draft cards). */
+  compact?: boolean;
 }
 
 /** The options of a question, with the correct one ticked. Works without opening the editor. */
-export function AnswerChoices({ name, label, choices, correct, onSelect }: AnswerChoicesProps) {
+export function AnswerChoices({
+  name,
+  label,
+  choices,
+  correct,
+  onSelect,
+  compact = false,
+}: AnswerChoicesProps) {
   return (
     <div
       role="radiogroup"
       aria-label={label}
-      className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,230px),1fr))] gap-2"
+      className={cn(
+        'grid',
+        compact
+          ? 'grid-cols-1 gap-1.5 sm:grid-cols-2'
+          : 'grid-cols-[repeat(auto-fit,minmax(min(100%,230px),1fr))] gap-2',
+      )}
     >
       {choices.map(({ key, text, isMissing }) => (
         <label
           key={key}
-          className="relative flex min-h-11 cursor-pointer items-center gap-2.5 rounded-[10px] border bg-option-ground px-3.5 py-[11px] text-[15px] leading-snug transition-colors duration-150 has-checked:border-success-border has-checked:bg-success-soft has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring"
+          className={cn(
+            'relative flex min-h-11 cursor-pointer items-center leading-snug transition-colors duration-150 has-checked:border-success-border has-checked:bg-success-soft has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring motion-reduce:transition-none',
+            compact
+              ? 'gap-2 rounded-[9px] border px-2.5 py-2 text-[13px] has-checked:font-semibold'
+              : 'gap-2.5 rounded-[10px] border bg-option-ground px-3.5 py-[11px] text-[15px]',
+          )}
         >
           <CorrectRadio name={name} checked={key === correct} onSelect={() => onSelect(key)} />
           <span className={isMissing ? 'text-muted-foreground' : 'min-w-0 wrap-anywhere'}>

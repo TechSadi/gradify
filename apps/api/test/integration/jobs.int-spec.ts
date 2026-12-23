@@ -18,6 +18,7 @@ import {
   type JobRunnerOptions,
   JobRunner,
 } from '../../src/modules/jobs/jobRunner';
+import { PrismaService } from '../../src/prisma/prisma.service';
 import { createTestApp, type TestApp } from '../support/app';
 import { createTestDatabase, type TestDatabase } from '../support/database';
 import { createExam, createTeacher } from '../support/factories';
@@ -405,6 +406,193 @@ describe('JobRunner', () => {
     expect(await job(id)).toMatchObject({ status: 'failed', error: errorCode });
   });
 
+  const partialLine = (drafts: ImportDraft[]) => ({
+    stage: 'partial' as const,
+    drafts,
+    pageSizes: [
+      [612, 792],
+      [595.28, 841.89],
+    ] as [number, number][],
+  });
+
+  it('keeps the drafts found before a crash, with the page sizes, and says so', async () => {
+    const who = await signedIn();
+    const socket = await connectSocket(url, who.token);
+    worker.behaviour = async (run) => {
+      run.onPartial(partialLine([draft(1)]));
+      run.onPartial(partialLine([draft(1), draft(2, ['no_answer'])]));
+      throw new ImportProcessError('crash', 'Traceback: boom');
+    };
+    const done = waitFor(socket, 'import:done');
+
+    const { id } = await importThroughApi(who);
+
+    expect(await done).toEqual({
+      jobId: id,
+      examId: who.exam.id,
+      status: 'failed',
+      error: 'IMPORT_FAILED',
+      draftCount: 2,
+      needsAttention: 1,
+    });
+    await runner.whenIdle();
+    const failed = await job(id);
+    expect(failed).toMatchObject({
+      status: 'failed',
+      pageCount: 2,
+      pageSizes: [
+        [612, 792],
+        [595.28, 841.89],
+      ],
+    });
+    expect(await db.prisma.importDraft.count({ where: { jobId: id } })).toBe(2);
+    const view = await who.api().get(`/api/imports/${id}`).expect(200);
+    expect(view.body).toMatchObject({ draftCount: 2, canReview: true, canRetry: true });
+  });
+
+  it.each(['timeout', 'output_too_large', 'invalid_output'] as const)(
+    'keeps the partial drafts when the run ends in %s',
+    async (code) => {
+      const who = await signedIn();
+      worker.behaviour = async (run) => {
+        run.onPartial(partialLine([draft(1), draft(2)]));
+        throw new ImportProcessError(code);
+      };
+
+      const { id } = await queuedJob(who);
+      runner.wake();
+      await runner.whenIdle();
+
+      expect(await job(id)).toMatchObject({ status: 'failed', error: 'IMPORT_FAILED' });
+      expect(await db.prisma.importDraft.count({ where: { jobId: id } })).toBe(2);
+    },
+  );
+
+  it('stores the page sizes of the done line', async () => {
+    const who = await signedIn();
+    worker.behaviour = async () =>
+      doneLine({
+        pageCount: 2,
+        pageSizes: [
+          [612, 792],
+          [612, 792],
+        ],
+      });
+
+    const { id } = await queuedJob(who);
+    runner.wake();
+    await runner.whenIdle();
+
+    expect(await job(id)).toMatchObject({
+      status: 'review',
+      pageSizes: [
+        [612, 792],
+        [612, 792],
+      ],
+    });
+  });
+
+  it('keeps approved and edited drafts across a retry, without making them twice', async () => {
+    const who = await signedIn();
+    const { id } = await queuedJob(who, { status: 'failed', error: 'IMPORT_FAILED' });
+    const row = (position: number, data: Record<string, unknown>) => ({
+      jobId: id,
+      position,
+      page: 1,
+      rawText: '',
+      proposedType: 'mcq' as const,
+      stem: `What is ${position} + 1?`,
+      options: [
+        { id: 'o1', text: 'a' },
+        { id: 'o2', text: 'b' },
+      ],
+      proposedCorrect: { optionId: 'o2' },
+      confidence: 1,
+      ...data,
+    });
+    await db.prisma.importDraft.createMany({
+      data: [
+        row(1, { status: 'approved', stem: '  what IS 1 +  1? ' }),
+        row(2, { edited: true, stem: 'My own wording' }),
+        row(3, {}),
+      ],
+    });
+    worker.behaviour = async () => doneLine({ drafts: [draft(1), draft(2), draft(3)] });
+
+    await who.api().post(`/api/imports/${id}/retry`).expect(200);
+    await runner.whenIdle();
+
+    const drafts = await db.prisma.importDraft.findMany({
+      where: { jobId: id },
+      orderBy: [{ page: 'asc' }, { position: 'asc' }],
+    });
+    expect(drafts.map((d) => [d.position, d.stem, d.status])).toEqual([
+      // The worker's "What is 1 + 1?" is this one, only spaced and cased differently: skipped.
+      [1, '  what IS 1 +  1? ', 'approved'],
+      [2, 'My own wording', 'pending'],
+      [4, 'What is 2 + 1?', 'pending'],
+      [5, 'What is 3 + 1?', 'pending'],
+    ]);
+    expect((await job(id)).status).toBe('review');
+  });
+
+  describe('the import-finished email', () => {
+    const examTitle = async (who: Teacher) =>
+      (await db.prisma.exam.findUniqueOrThrow({ where: { id: who.exam.id } })).title;
+
+    it('says the questions are ready when the teacher has it on', async () => {
+      const who = await signedIn();
+      worker.behaviour = async () => doneLine({ drafts: [draft(1)] });
+
+      const { id } = await importThroughApi(who);
+      await runner.whenIdle();
+
+      const email = await t.emails.waitFor(who.teacher.email);
+      expect(email.subject).toBe('Your questions are ready to review');
+      expect(email.text).toContain(
+        `We found 1 question in Paper.pdf for ${await examTitle(who)}. Review them before they go into your exam.`,
+      );
+      expect(email.text).toContain(`http://localhost:3000/exams/${who.exam.id}/import/${id}`);
+    });
+
+    it('says the import didn’t finish, with the drafts kept', async () => {
+      const who = await signedIn();
+      worker.behaviour = async (run) => {
+        run.onPartial(partialLine([draft(1), draft(2)]));
+        throw new ImportProcessError('crash');
+      };
+
+      await importThroughApi(who);
+      await runner.whenIdle();
+
+      const email = await t.emails.waitFor(who.teacher.email);
+      expect(email.subject).toBe('Your import didn’t finish');
+      expect(email.text).toContain(
+        `We couldn’t finish reading Paper.pdf for ${await examTitle(who)}.`,
+      );
+      expect(email.text).toContain('We kept the 2 questions found before it stopped.');
+    });
+
+    it('sends nothing when the teacher turned it off', async () => {
+      const who = await signedIn();
+      await db.prisma.user.update({
+        where: { id: who.teacher.id },
+        data: { notifyImportFinished: false },
+      });
+
+      await importThroughApi(who);
+      await runner.whenIdle();
+      worker.behaviour = async () => {
+        throw new ImportProcessError('crash');
+      };
+      await queuedJob(who);
+      runner.wake();
+      await runner.whenIdle();
+
+      expect(t.emails.to(who.teacher.email)).toEqual([]);
+    });
+  });
+
   it('fails the job with IMPORT_FAILED when its file can’t be downloaded', async () => {
     const who = await signedIn();
     const { id, key } = await queuedJob(who);
@@ -565,6 +753,23 @@ describe('JobRunner across restarts', () => {
     expect(worker.calls).toHaveLength(0);
   });
 
+  it('emails the teacher when boot recovery fails a stuck job', async () => {
+    const id = await insertJob({
+      status: 'processing',
+      attempts: 2,
+      startedAt: new Date(Date.now() - 11 * MINUTE),
+    });
+    const { ownerId } = await job(id);
+    const { email } = await db.prisma.user.findUniqueOrThrow({ where: { id: ownerId } });
+
+    const { t, runner } = await boot();
+    await runner.whenIdle();
+
+    const sent = await t.emails.waitFor(email);
+    expect(sent.subject).toBe('Your import didn’t finish');
+    expect(sent.text).not.toContain('We kept');
+  });
+
   it('runs the queued jobs it finds at boot', async () => {
     const id = await insertJob({});
 
@@ -605,5 +810,64 @@ describe('JobRunner across restarts', () => {
     const second = await boot();
     await second.runner.whenIdle();
     expect(await job(id)).toMatchObject({ status: 'review', attempts: 1 });
+  });
+
+  describe('when the final write meets a busy database', () => {
+    const busy = () =>
+      new Error('Transaction API error: Unable to start a transaction in the given time.');
+    const crash = async () => {
+      throw new ImportProcessError('crash', 'No module named gradify_import');
+    };
+    /** Boots, then makes the next `times` transactions fail as a full pool does. */
+    const bootBusy = async (times: number, options: JobRunnerOptions = {}) => {
+      const booted = await boot({ writeRetryDelaysMs: [10, 20, 40], ...options });
+      await booted.runner.whenIdle();
+      const transaction = jest.spyOn(booted.t.app.get(PrismaService), 'transaction');
+      for (let i = 0; i < times; i++) transaction.mockRejectedValueOnce(busy());
+      return { ...booted, transaction };
+    };
+
+    it('tries marking a crashed job failed again, and the job ends failed', async () => {
+      worker.behaviour = crash;
+      const { runner, transaction } = await bootBusy(1);
+
+      const id = await insertJob({});
+      runner.wake();
+      await runner.whenIdle();
+
+      expect(await job(id)).toMatchObject({ status: 'failed', error: 'IMPORT_FAILED' });
+      expect(transaction).toHaveBeenCalledTimes(2);
+    });
+
+    it('tries storing a finished job again, and the job ends in review', async () => {
+      worker.behaviour = async () => doneLine();
+      const { runner, transaction } = await bootBusy(2);
+
+      const id = await insertJob({});
+      runner.wake();
+      await runner.whenIdle();
+
+      expect(await job(id)).toMatchObject({ status: 'review', progress: 100 });
+      expect(await db.prisma.importDraft.count({ where: { jobId: id } })).toBe(1);
+      expect(transaction).toHaveBeenCalledTimes(3);
+    });
+
+    it('hands a job it could not mark failed to the stuck check, without a restart', async () => {
+      let runs = 0;
+      worker.behaviour = async () => {
+        runs += 1;
+        return runs === 1 ? crash() : doneLine();
+      };
+      // 1 try + 3 retries, all refused.
+      const { runner } = await bootBusy(4, { stuckAfterMs: 3_000 });
+
+      const id = await insertJob({});
+      runner.wake();
+      await runner.whenIdle();
+      expect((await job(id)).status).toBe('processing');
+
+      await eventually(async () => (await job(id)).status === 'review', 15_000);
+      expect((await job(id)).attempts).toBe(2);
+    });
   });
 });

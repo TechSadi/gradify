@@ -42,6 +42,10 @@ describe('AppError', () => {
     ['ACCOUNT_LOCKED', 423],
     ['TOKEN_EXPIRED', 401],
     ['EMAIL_NOT_VERIFIED', 403],
+    ['IMPORT_DRAFT_INVALID', 422],
+    ['IMPORT_NOT_IN_REVIEW', 409],
+    ['IMPORT_PAGE_UNAVAILABLE', 422],
+    ['IMPORT_NOTHING_APPROVED', 409],
   ] as const)('%s answers %i', (code, status) => {
     expect(new AppError(code).status).toBe(status);
   });

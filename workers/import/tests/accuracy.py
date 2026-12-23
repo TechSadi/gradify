@@ -176,7 +176,11 @@ DRAFT_KEYS = {
     "position", "page", "bbox", "rawText", "proposedType", "stem", "options",
     "proposedCorrect", "confidence", "flags",
 }
-DONE_KEYS = {"stage", "pageCount", "scannedPages", "ocrPages", "skippedPages", "drafts"}
+DONE_KEYS = {
+    "stage", "pageCount", "scannedPages", "ocrPages", "skippedPages", "drafts", "pageSizes",
+}
+# A bbox may stick out of its page by this much (points): font boxes overhang the ink.
+BBOX_SLACK = 2.0
 WORKER_FLAGS = {
     "ocr", "low_confidence", "no_answer", "ambiguous_type", "duplicate", "duplicate_options",
     "too_long",
@@ -240,6 +244,18 @@ def contract_errors(record: dict[str, Any]) -> list[str]:
             errors.append("ocrPages and skippedPages together must equal scannedPages")
     else:
         ocr_pages = []
+    sizes = record.get("pageSizes")
+    if sizes is not None and not (
+        isinstance(sizes, list)
+        and len(sizes) == page_count
+        and all(
+            isinstance(s, list) and len(s) == 2 and all(_is_number(v) and v > 0 for v in s)
+            and s == [round(v, 2) for v in s]
+            for s in sizes
+        )
+    ):
+        errors.append(f"pageSizes: not one [width, height] per page: {sizes!r}"[:200])
+        sizes = None
     drafts = record.get("drafts")
     if not isinstance(drafts, list):
         return [*errors, "drafts: not a list"]
@@ -261,6 +277,14 @@ def contract_errors(record: dict[str, Any]) -> list[str]:
             isinstance(bbox, list) and len(bbox) == 4 and all(_is_number(v) for v in bbox)
         ):
             errors.append(f"{where}: bbox {bbox!r}")
+        elif bbox is not None and sizes is not None and _is_int(draft["page"]) and (
+            1 <= draft["page"] <= len(sizes)
+        ):
+            width, height = sizes[draft["page"] - 1]
+            x0, y0, x1, y1 = bbox
+            if not (-BBOX_SLACK <= x0 < x1 <= width + BBOX_SLACK
+                    and -BBOX_SLACK <= y0 < y1 <= height + BBOX_SLACK):
+                errors.append(f"{where}: bbox {bbox!r} outside the page {width} x {height}")
         errors += _text_errors(f"{where} rawText", draft["rawText"], None)
         errors += _text_errors(f"{where} stem", draft["stem"], MAX_STEM)
         confidence = draft["confidence"]

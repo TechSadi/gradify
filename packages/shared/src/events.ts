@@ -157,9 +157,9 @@ export interface ServerEventPayloads {
     jobId: string;
     examId: string;
     status: 'review' | 'failed';
-    /** Set when `status` is `review`. */
+    /** Drafts kept: set when `status` is `review`, and when a failed run kept the drafts found. */
     draftCount?: number;
-    /** Drafts with at least one flag; set when `status` is `review`. */
+    /** Kept drafts with at least one flag; set with `draftCount`. */
     needsAttention?: number;
     /** Set when `status` is `failed`; the client shows its ERROR_MESSAGES text. */
     error?: ImportJobErrorCode;

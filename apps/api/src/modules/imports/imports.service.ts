@@ -23,11 +23,13 @@ import {
   type StorageService,
   StorageTooLargeError,
 } from '../../lib/storage/storage.service';
+import { Prisma } from '../../generated/prisma/client';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
 import { JOB_QUEUE, type JobQueue } from '../jobs/jobQueue';
 import { LimitsService } from '../limits/limits.service';
+import { UNKEPT_DRAFTS } from './draftMerge';
 import { inspectFile } from './inspect';
-import { IMPORT_JOB_SELECT, toImportJobView } from './imports.serializer';
+import { IMPORT_JOB_SELECT, LISTED_DRAFTS, toImportJobView } from './imports.serializer';
 
 /**
  * The upload half of the import (docs/ARCHITECTURE.md › Import and OCR pipeline): a presigned
@@ -116,20 +118,23 @@ export class ImportsService {
 
   async get(ownerId: string, id: string): Promise<ImportJobView> {
     const job = await this.prisma.importJob.findFirst({
-      where: { id, ownerId },
+      where: { id, ownerId, exam: { ownerId } },
       select: IMPORT_JOB_SELECT,
     });
     if (!job) throw new AppError('NOT_FOUND');
-    const [draftCount, needsAttention] = await Promise.all([
-      this.prisma.importDraft.count({ where: { jobId: id } }),
-      this.prisma.importDraft.count({ where: { jobId: id, NOT: { flags: { isEmpty: true } } } }),
+    const listed = { jobId: id, ...LISTED_DRAFTS };
+    const [draftCount, needsAttention, approvedCount] = await Promise.all([
+      this.prisma.importDraft.count({ where: listed }),
+      this.prisma.importDraft.count({ where: { ...listed, NOT: { flags: { isEmpty: true } } } }),
+      this.prisma.importDraft.count({ where: { jobId: id, status: 'approved' } }),
     ]);
-    return toImportJobView(job, { draftCount, needsAttention });
+    return toImportJobView(job, { draftCount, needsAttention, approvedCount });
   }
 
   /**
    * A failed job goes back to the queue, once (docs/ARCHITECTURE.md › Import and OCR pipeline):
-   * the same upload, a fresh run. Its drafts, if any, go.
+   * the same upload, a fresh run. Drafts the teacher approved or edited stay (the next run skips
+   * the questions they already hold); the rest go.
    */
   async retry(ownerId: string, id: string): Promise<ImportJobView> {
     await this.countRequest(ownerId);
@@ -151,6 +156,7 @@ export class ImportsService {
           progress: 0,
           pageCount: null,
           ocrPages: 0,
+          pageSizes: Prisma.DbNull,
           scannedPages: [],
           skippedPages: [],
           startedAt: null,
@@ -158,7 +164,7 @@ export class ImportsService {
         },
       });
       if (count === 0) throw new AppError('IMPORT_NOT_RETRYABLE');
-      await tx.importDraft.deleteMany({ where: { jobId: id } });
+      await tx.importDraft.deleteMany({ where: { jobId: id, ...UNKEPT_DRAFTS } });
     });
 
     this.queue.wake();

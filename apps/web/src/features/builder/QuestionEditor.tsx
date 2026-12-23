@@ -15,9 +15,10 @@ import { hasValidPoints, parsePoints, withoutNul } from './questionDraft';
 interface QuestionEditorProps {
   question: QuestionDTO;
   number: number;
-  total: number;
   onChange: (change: (question: QuestionDTO) => QuestionDTO) => void;
-  onMove: (by: -1 | 1) => void;
+  /** Only where questions can be reordered: shows Move up and Move down. */
+  total?: number;
+  onMove?: (by: -1 | 1) => void;
   /** The true/false choices, which look the same as outside the editor. */
   children?: ReactNode;
 }
@@ -125,16 +126,23 @@ export function QuestionEditor({
       </Field>
 
       {/* The way to reorder without dragging (WCAG 2.2, 2.5.7). */}
-      <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" size="sm" disabled={number === 1} onClick={() => onMove(-1)}>
-          <ArrowUp aria-hidden="true" />
-          {EDITOR.moveUp}
-        </Button>
-        <Button variant="secondary" size="sm" disabled={number === total} onClick={() => onMove(1)}>
-          <ArrowDown aria-hidden="true" />
-          {EDITOR.moveDown}
-        </Button>
-      </div>
+      {onMove && (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" disabled={number === 1} onClick={() => onMove(-1)}>
+            <ArrowUp aria-hidden="true" />
+            {EDITOR.moveUp}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={number === total}
+            onClick={() => onMove(1)}
+          >
+            <ArrowDown aria-hidden="true" />
+            {EDITOR.moveDown}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

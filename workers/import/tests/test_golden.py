@@ -63,6 +63,16 @@ def test_done_record_follows_the_contract(golden) -> None:
     assert not errors, "\n".join(errors)
 
 
+@pytest.mark.parametrize("golden", GOLDENS, ids=IDS)
+def test_page_sizes_follow_the_kind(golden) -> None:
+    sizes = run(golden)["pageSizes"]
+    if golden.kind == "docx":
+        assert sizes is None
+    else:
+        assert isinstance(sizes, list)
+        assert len(sizes) == golden.page_count
+
+
 def test_overall_accuracy() -> None:
     items = []
     for golden in GOLDENS:

@@ -3,7 +3,7 @@
 import json
 
 from gradify_import.model import Line
-from gradify_import.output import done_record, draft_to_dict, sanitize
+from gradify_import.output import done_record, draft_to_dict, partial_record, sanitize
 from gradify_import.parse import Draft, parse
 
 DRAFT_KEYS = [
@@ -145,7 +145,12 @@ def test_sanitize_keeps_newline_and_tab() -> None:
 def test_done_record() -> None:
     drafts = parse([Line(1, "1. What is 2 + 2?"), Line(1, "A. 3"), Line(1, "B. 4")])
     record = done_record(
-        page_count=3, scanned_pages=[2, 3], ocr_pages=[2], skipped_pages=[3], drafts=drafts
+        page_count=3,
+        scanned_pages=[2, 3],
+        ocr_pages=[2],
+        skipped_pages=[3],
+        drafts=drafts,
+        page_sizes=[[595.0, 842.0], [595.0, 842.0], [842.0, 595.0]],
     )
     assert list(record) == [
         "stage",
@@ -154,7 +159,9 @@ def test_done_record() -> None:
         "ocrPages",
         "skippedPages",
         "drafts",
+        "pageSizes",
     ]
+    assert record["pageSizes"] == [[595.0, 842.0], [595.0, 842.0], [842.0, 595.0]]
     assert record["stage"] == "done"
     assert record["pageCount"] == 3
     assert record["scannedPages"] == [2, 3]
@@ -203,3 +210,32 @@ def test_ocr_draft_confidence_uses_its_ocr_confidence() -> None:
     blurry = draft_to_dict(mcq(flags={"ocr"}, ocr_confidence=0.4))
     assert blurry["confidence"] == 0.5
     assert blurry["flags"] == ["low_confidence", "ocr"]
+
+
+def test_done_record_page_sizes_default_to_null() -> None:
+    record = done_record(
+        page_count=1, scanned_pages=[], ocr_pages=[], skipped_pages=[], drafts=[]
+    )
+    assert record["pageSizes"] is None
+
+
+def test_partial_record_drafts_match_the_done_record() -> None:
+    drafts = parse([Line(1, "1. What is 2 + 2?", (72.0, 90.0, 200.0, 103.0)), Line(1, "A. 3"),
+                    Line(1, "B. 4")])
+    sizes = [[595.0, 842.0]]
+    partial = partial_record(drafts, sizes)
+    done = done_record(
+        page_count=1, scanned_pages=[], ocr_pages=[], skipped_pages=[], drafts=drafts,
+        page_sizes=sizes,
+    )
+    assert list(partial) == ["stage", "drafts", "pageSizes"]
+    assert partial["stage"] == "partial"
+    assert partial["drafts"] == done["drafts"]
+    assert partial["pageSizes"] == sizes
+    for item in partial["drafts"]:
+        assert list(item) == DRAFT_KEYS
+
+
+def test_partial_record_without_page_sizes() -> None:
+    drafts = parse([Line(1, "1. Name a colour.")])
+    assert partial_record(drafts, None)["pageSizes"] is None
