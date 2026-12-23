@@ -7,6 +7,7 @@ import {
   IMPORT_EXTENSIONS,
   IMPORT_MAX_BYTES,
   IMPORT_RATE_LIMIT,
+  IMPORT_UPLOAD_URL_RATE_LIMIT,
   IMPORT_UNCLAIMED_DELETE_AFTER_MS,
   importContentTypeOf,
   type ImportJobView,
@@ -60,7 +61,8 @@ export class ImportsService {
     ownerId: string,
     input: ImportUploadUrlRequest,
   ): Promise<ImportUploadUrlResponse> {
-    await this.countRequest(ownerId);
+    const { max, windowMs } = IMPORT_UPLOAD_URL_RATE_LIMIT;
+    refuseIfOver(await this.store.hit(rateLimitKey('import-upload', ownerId), max, windowMs));
     await this.assertExamOwned(this.prisma, ownerId, input.examId);
     await this.limits.check(ownerId, 'uploadMaxBytes', input.size);
     // Uploads not yet imported hold space too, until they become a job or are deleted.
@@ -264,7 +266,7 @@ export class ImportsService {
     return pending;
   }
 
-  /** One bucket for every POST (upload URL, create, retry): 10 an hour per teacher. */
+  /** Create and retry share one bucket: 10 imports an hour per teacher. Upload URLs count apart. */
   private async countRequest(ownerId: string): Promise<void> {
     const { max, windowMs } = IMPORT_RATE_LIMIT;
     refuseIfOver(await this.store.hit(rateLimitKey('imports', ownerId), max, windowMs));

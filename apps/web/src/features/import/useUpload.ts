@@ -8,6 +8,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { messageOf } from '@/features/auth/formErrors';
 import { ApiError, NetworkError } from '@/lib/api';
+import { formatRetryIn } from '@/lib/format';
 import { createImport, requestUploadUrl } from './api';
 import { IMPORT } from './messages';
 
@@ -80,6 +81,11 @@ function failureOf(error: unknown): UploadState {
   }
   if (error instanceof ApiError && error.code === 'LIMIT_REACHED') {
     return { status: 'error', message: error.message, retry: false };
+  }
+  // Trying again at once would be refused too, so say when instead of offering it.
+  if (error instanceof ApiError && error.code === 'RATE_LIMITED') {
+    const wait = error.retryAfterSec ? ` ${formatRetryIn(error.retryAfterSec)}` : '';
+    return { status: 'error', message: `${messageOf(error)}${wait}`, retry: false };
   }
   return { status: 'error', message: messageOf(error), retry: true };
 }

@@ -58,3 +58,9 @@ export function formatAgo(iso: string, now: Date): string {
 /** "1 question", "15 questions", "1,200 attempts". */
 export const formatCount = (count: number, noun: string) =>
   `${count.toLocaleString('en')} ${noun}${count === 1 ? '' : 's'}`;
+
+/** When to try again after a 429's Retry-After: seconds under a minute, else whole minutes up. */
+export const formatRetryIn = (seconds: number) =>
+  seconds < 60
+    ? `Try again in ${formatCount(seconds, 'second')}.`
+    : `Try again in ${formatCount(Math.ceil(seconds / 60), 'minute')}.`;

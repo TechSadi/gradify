@@ -79,6 +79,9 @@ describe('/api/imports', () => {
     return { key: res.body.key as string, name };
   };
 
+  /** Someone else's key: create counts the call, then answers 404 before touching storage. */
+  const FOREIGN_KEY = `imports/${UNKNOWN_ID}/${UNKNOWN_ID}/original.pdf`;
+
   const create = (who: Teacher, body: Record<string, unknown>) =>
     who
       .api()
@@ -598,8 +601,9 @@ describe('/api/imports', () => {
     it('shares the imports rate limit', async () => {
       const who = await signedIn();
       const { id } = await failedJob(who);
-      // failedJob used 2 of the 10 calls.
-      for (let i = 0; i < 8; i++) await uploadUrl(who).expect(200);
+      // failedJob made 1 of the 10 imports; a refused create still counts.
+      for (let i = 0; i < 9; i++)
+        await create(who, { key: FOREIGN_KEY, name: 'a.pdf' }).expect(404);
 
       const res = await who.api().post(`/api/imports/${id}/retry`).expect(429);
 
@@ -607,20 +611,33 @@ describe('/api/imports', () => {
     });
   });
 
-  it('limits each teacher to 10 upload calls an hour', async () => {
+  it('limits each teacher to 10 imports an hour', async () => {
     const who = await signedIn();
-    for (let i = 0; i < 10; i++) await uploadUrl(who).expect(200);
+    for (let i = 0; i < 10; i++) {
+      await create(who, { key: FOREIGN_KEY, name: 'a.pdf' }).expect(404);
+    }
+
+    const res = await create(who, { key: FOREIGN_KEY, name: 'a.pdf' }).expect(429);
+
+    expect(res.body.error.code).toBe('RATE_LIMITED');
+    expect(res.headers['retry-after']).toBeDefined();
+    // Upload URLs have their own bucket, so the teacher can still pick a file.
+    await uploadUrl(who).expect(200);
+    // Another teacher is not affected.
+    const other = await signedIn();
+    await create(other, { key: FOREIGN_KEY, name: 'a.pdf' }).expect(404);
+  });
+
+  it('limits each teacher to 30 upload URLs an hour, apart from imports', async () => {
+    const who = await signedIn();
+    for (let i = 0; i < 30; i++) await uploadUrl(who).expect(200);
 
     const res = await uploadUrl(who).expect(429);
 
     expect(res.body.error.code).toBe('RATE_LIMITED');
     expect(res.headers['retry-after']).toBeDefined();
-    // POST /api/imports shares the bucket.
-    await create(who, {
-      key: `imports/${who.teacher.id}/${UNKNOWN_ID}/original.pdf`,
-      name: 'a.pdf',
-    }).expect(429);
-    // Another teacher is not affected.
+    // Asking for upload URLs used none of the 10 imports.
+    await create(who, { key: FOREIGN_KEY, name: 'a.pdf' }).expect(404);
     await uploadUrl(await signedIn()).expect(200);
   });
 
