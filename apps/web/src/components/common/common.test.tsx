@@ -32,6 +32,17 @@ describe('StatCard', () => {
     expect(screen.getByText('+4 pts').className).toContain('text-success-text');
     expect(screen.getByText('of 1,000').className).toContain('text-muted-foreground');
   });
+
+  it('has a compact size for rows of many cards', () => {
+    render(
+      <>
+        <StatCard label="Average" value="71%" size="compact" />
+        <StatCard label="Exams" value="12" />
+      </>,
+    );
+    expect(screen.getByText('71%').className).toContain('text-[26px]');
+    expect(screen.getByText('12').className).toContain('text-[32px]');
+  });
 });
 
 describe('EmptyState', () => {

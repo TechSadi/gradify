@@ -2,6 +2,7 @@ import { ChevronLeft } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { ThemeToggle } from '@/components/common/ThemeToggle';
+import { cn } from '@/lib/utils';
 
 interface FocusHeaderProps {
   title: string;
@@ -13,12 +14,19 @@ interface FocusHeaderProps {
   status?: ReactNode;
   /** The page's actions. */
   children?: ReactNode;
+  /** A row of tabs under the title, sitting on the header's bottom border. */
+  tabs?: ReactNode;
 }
 
 /** For the full-width teacher screens, which have no sidebar or tab bar. */
-export function FocusHeader({ title, parent, subtitle, status, children }: FocusHeaderProps) {
+export function FocusHeader({ title, parent, subtitle, status, children, tabs }: FocusHeaderProps) {
   return (
-    <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b bg-card px-4 py-3 md:px-7">
+    <header
+      className={cn(
+        'sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b bg-card px-4 md:px-7',
+        tabs ? 'pt-3' : 'py-3',
+      )}
+    >
       <div className="flex min-w-0 items-center gap-3.5">
         <Link
           href="/dashboard"
@@ -56,6 +64,7 @@ export function FocusHeader({ title, parent, subtitle, status, children }: Focus
         <ThemeToggle variant="square" />
         {children}
       </div>
+      {tabs && <div className="w-full min-w-0 basis-full">{tabs}</div>}
     </header>
   );
 }

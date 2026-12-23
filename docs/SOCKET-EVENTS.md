@@ -120,6 +120,10 @@ While the server shuts down (after `server:restarting`) a new event is dropped w
 | --- | --- | --- | --- | --- |
 | `sessions:changed` | server → `teacher:<userId>` (the session's owner) | `{ sessionId }` | Server only, after the commit. Sent by publish (`PublishService`), Run again (`SessionsService.duplicate`), `session:start`, `session:pause`, `session:resume`, `session:end`, the live end timer and the scheduled window close (`SessionCommandsService.closeWindow`), these six through `SessionCommandsService.broadcast`. Carries no session data: the client reads it from `GET /api/sessions` | The Sessions page and the dashboard refetch the sessions list (and the dashboard's stat cards), so a session moves between Live now, Upcoming and Past and the LIVE NOW banners follow without a reload. A scheduled window that opens is marked by no write, so the client also sets one timeout at the next `opensAt`, `closesAt` or `endsAt` still ahead (`nextBoundary`); there is no polling. Decided in step 3.4 |
 
+## Results page (teacher, step 5.1)
+
+No new events. While its session hasn't ended (`state !== 'ended'`), `/sessions/[sessionId]/results` (`useResultsLiveUpdates`) opens a teacher socket and sends `live:watch { sessionId }` on every connect, only to join `session:<id>:teacher`; it ignores the ack's snapshot and the roster rows. It refetches `GET /api/sessions/:id/results` when a `roster:update` carries a different `counts.submitted` from the results on screen, on `session:ended`, and after a reconnect (an update may have been missed). Every other change of the roster is ignored. Once the results say the session has ended it sends `live:unwatch` and closes the socket (also on leaving the page), and opens none for an ended session. No polling.
+
 ## Events: teacher import progress
 
 | Event | Direction | Payload | Who may send it | Response |
@@ -157,5 +161,6 @@ REST rate limits (join, auth, exports) are in `docs/SECURITY.md` › Rate limits
 | Teacher's live view drops and reconnects | The same banner with **Retry now**, without the second sentence. On reconnect, re-sends `live:watch` and replaces its state with the snapshot. If that watch fails while the socket is up, it is sent again after 2, 4, 8 and then every 10 s (plus up to 0.5 s at random), and the last state stays on screen under the quiet "Reconnecting…" |
 | The lobby can't read the attempt (no connection, 429, 5xx) | Tries again after 1, 2, 4… s, at most 30 s apart, partly at random and after `Retry-After`; a reconnect asks at once if only the network was missing |
 | A scheduled session's window opens or closes while the live view is open | Re-sends `live:watch` 500 ms after the boundary, once (step 3.5) |
+| Results page of a running session reconnects | Re-sends `live:watch` and refetches the results, since a `roster:update` may have been missed (step 5.1) |
 | Sessions page or dashboard reconnects | Refetches the sessions list (and the dashboard's numbers), since a `sessions:changed` may have been missed while offline (step 3.4) |
 | Render restart (`server:restarting`) | As a drop, with the quiet "Reconnecting…" banner for at most 90 s, then the normal one; boot recovery on the server auto-submits anything that expired while it was down |

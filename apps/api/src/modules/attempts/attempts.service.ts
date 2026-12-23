@@ -33,6 +33,7 @@ import { PrismaService, type Tx } from '../../prisma/prisma.service';
 import { DeadlineScheduler } from '../../realtime/deadlineScheduler';
 import { RosterBatcher } from '../../realtime/rosterBatcher';
 import { SocketHub } from '../../realtime/socketHub';
+import { AnalyticsService } from '../analytics/analytics.service';
 import { AuditService } from '../audit/audit.service';
 import { stateAt } from '../exams/examStatus';
 import { ACCESS_SELECT } from '../student/access';
@@ -164,6 +165,7 @@ export class AttemptsService implements OnModuleInit {
     private readonly hub: SocketHub,
     private readonly roster: RosterBatcher,
     @Inject(RATE_LIMIT_STORE) private readonly store: RateLimitStore,
+    private readonly analytics: AnalyticsService,
   ) {}
 
   /** Timers and sweeps submit through here; the scheduler can't depend on this module. */
@@ -543,6 +545,9 @@ export class AttemptsService implements OnModuleInit {
       this.hub.toParticipant(outcome.participantId).emit('attempt:submitted', outcome.result);
       if (outcome.sessionId !== undefined) {
         this.roster.queue(outcome.sessionId, outcome.participantId);
+        // The results' cache (docs/ARCHITECTURE.md, Results): coalesced, so ending a session
+        // rebuilds it once or twice, not once per student.
+        this.analytics.scheduleRebuild(outcome.sessionId);
       }
     }
     return outcome;

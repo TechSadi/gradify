@@ -1,16 +1,13 @@
 import type { Metadata } from 'next';
-import { NotBuiltYet } from '@/components/common/NotBuiltYet';
-import { FocusHeader } from '@/components/layout/FocusHeader';
+import { ResultsView } from '@/features/results/ResultsView';
 
 export const metadata: Metadata = { title: 'Results and analytics' };
 
-export default function ResultsAndAnalyticsPage() {
-  return (
-    <>
-      <FocusHeader title="Results and analytics" />
-      <main>
-        <NotBuiltYet />
-      </main>
-    </>
-  );
+export default async function ResultsAndAnalyticsPage({
+  params,
+}: {
+  params: Promise<{ sessionId: string }>;
+}) {
+  const { sessionId } = await params;
+  return <ResultsView sessionId={sessionId} />;
 }

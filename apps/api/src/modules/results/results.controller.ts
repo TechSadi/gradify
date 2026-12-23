@@ -1,0 +1,20 @@
+import type { SessionResults } from '@gradify/shared';
+import { Controller, Get, Header, Param } from '@nestjs/common';
+import { type AuthenticatedUser, CurrentUser } from '../../common/decorators/currentUser.decorator';
+import { uuidParam } from '../../common/pipes/uuidParam.pipe';
+import { ResultsService } from './results.service';
+
+@Controller('sessions')
+export class ResultsController {
+  constructor(private readonly results: ResultsService) {}
+
+  /** The Overview tab: aggregates only, never a student's answers. */
+  @Get(':id/results')
+  @Header('Cache-Control', 'no-store')
+  forSession(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', uuidParam) id: string,
+  ): Promise<SessionResults> {
+    return this.results.forSession(user.id, id);
+  }
+}

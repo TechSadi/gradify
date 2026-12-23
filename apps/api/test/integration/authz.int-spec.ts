@@ -42,6 +42,7 @@ const ROUTES: Route[] = [
   { method: 'get', path: '/api/dashboard/stats' },
   { method: 'get', path: '/api/sessions' },
   { method: 'post', path: '/api/sessions/:id/duplicate' },
+  { method: 'get', path: '/api/sessions/:id/results' },
   { method: 'get', path: '/api/exams' },
   { method: 'post', path: '/api/exams', body: () => ({ title: 'Mine', timeLimitSec: 900 }) },
   { method: 'get', path: '/api/exams/:id' },
