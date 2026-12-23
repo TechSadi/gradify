@@ -8,8 +8,9 @@ import { resetJoinLimit } from './limits';
 import { joinFromPhone, type LiveExam, publishLiveExam } from './live';
 import { test } from './test';
 
-// Step 5.1: /sessions/[sessionId]/results, Overview tab (DESIGN-NOTES 2.2 row 16; mockup
-// tpl-Results / tpl-ResultsMobile). Copy from apps/web/src/features/results/messages.ts.
+// Step 5.1: /sessions/[sessionId]/results, Overview tab; step 5.2: Questions and Students tabs
+// and the Across sessions table (DESIGN-NOTES 2.2 row 16; mockup tpl-Results /
+// tpl-ResultsMobile). Copy from apps/web/src/features/results/messages.ts.
 // The numbers come from GET /api/sessions/:id/results (the session_stats cache,
 // docs/ARCHITECTURE.md). While the session runs the page follows the roster over the socket
 // (live:watch, roster:update, session:ended), with no polling.
@@ -52,6 +53,12 @@ const bar = (page: Page, count: number, range: string) =>
     name: `${count} students scored ${range} percent`,
     exact: true,
   });
+/** The Questions and Students tables (each scrolls inside its own region on phones). */
+const questionsTable = (page: Page) =>
+  page.getByRole('region', { name: 'Questions', exact: true }).getByRole('table');
+const studentsTable = (page: Page) =>
+  page.getByRole('region', { name: 'Students', exact: true }).getByRole('table');
+const bodyRows = (table: Locator) => table.locator('tbody tr');
 const liveBadge = (page: Page) => page.locator('header').getByText('Live', { exact: true });
 const subtitle = (page: Page) => page.locator('header h1 + p');
 
@@ -251,6 +258,78 @@ test.describe('session results', () => {
     await expect(stat(results, 'Submitted')).toHaveText('3 / 3');
     await expect(stat(results, 'Average')).toHaveText('50%');
     await expect(liveBadge(results)).toBeHidden();
+    // One session of this exam: no "Across sessions" table to compare with.
+    await expect(results.getByRole('heading', { name: 'Across sessions' })).toBeHidden();
+
+    // Step 5.2, Questions tab: hardest first, aggregates only.
+    await results.getByRole('tab', { name: 'Questions' }).click();
+    const questions = questionsTable(results);
+    await expect(questions.getByRole('columnheader')).toHaveText([
+      'Question',
+      'Type',
+      'Correct',
+      'Discrimination',
+      'Avg time',
+      'Most common wrong answer',
+    ]);
+    const questionRows = bodyRows(questions);
+    await expect(questionRows).toHaveCount(2);
+    // Q1: only Lamine was right; Coumba chose "Tree". Three students, so no discrimination yet.
+    // Q2: Lamine and Coumba were right; Pape left it unanswered, which counts as wrong but gives
+    // no wrong answer to show.
+    await expect(questionRows.nth(0).getByRole('cell')).toHaveText([
+      `Q1 ${Q1}`,
+      'Multiple choice',
+      '33%',
+      '—',
+      /^\d+:\d{2}$/,
+      'Tree',
+    ]);
+    await expect(questionRows.nth(1).getByRole('cell')).toHaveText([
+      `Q2 ${Q2}`,
+      'True / False',
+      '67%',
+      '—',
+      /^\d+:\d{2}$/,
+      '—',
+    ]);
+    await expect(
+      results.getByText('Discrimination shows once 10 students have submitted.', { exact: true }),
+    ).toBeVisible();
+    await expectNoSidewaysScroll(results);
+    await expectNoA11yViolations(results, { label: 'results questions' });
+
+    // Students tab: by rank, with how each attempt ended. Never their answers.
+    await results.getByRole('tab', { name: 'Students' }).click();
+    const students = studentsTable(results);
+    await expect(students.getByRole('columnheader')).toHaveText([
+      'Rank',
+      'Student',
+      'Score',
+      'Time',
+      'Submitted',
+      'Proctoring',
+    ]);
+    const studentRows = bodyRows(students);
+    await expect(studentRows).toHaveCount(3);
+    const expected = [
+      ['1', ALL_RIGHT, '2 / 2', 'By student'],
+      ['2', HALF_RIGHT, '1 / 2', 'By student'],
+      // Submitted with nothing answered when the teacher ended the exam.
+      ['3', NOTHING, '0 / 2', 'Ended by teacher'],
+    ] as const;
+    for (const [i, [rank, name, score, ending]] of expected.entries()) {
+      await expect(studentRows.nth(i).getByRole('cell')).toHaveText([
+        rank,
+        name,
+        score,
+        /^\d+:\d{2}$/,
+        ending,
+        'No events',
+      ]);
+    }
+    await expectNoSidewaysScroll(results);
+    await expectNoA11yViolations(results, { label: 'results students' });
 
     for (const student of [allRight, halfRight, nothing]) await student.context().close();
   });

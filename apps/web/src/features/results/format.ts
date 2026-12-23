@@ -1,4 +1,4 @@
-import type { SessionResults } from '@gradify/shared';
+import type { QuestionType, SessionResults } from '@gradify/shared';
 import { formatDay, formatTime } from '@/lib/format';
 import { RESULTS } from './messages';
 
@@ -36,12 +36,39 @@ export function subtitleOf(session: ResultsSession, now: Date): string {
   return parts.join(' · ');
 }
 
+/**
+ * Every question, hardest first: lowest share correct, then in exam order. Questions with no
+ * share yet come last.
+ */
+export function byDifficulty(questions: readonly ResultsQuestion[]): ResultsQuestion[] {
+  return questions.toSorted(
+    (a, b) =>
+      (a.percentCorrect ?? Infinity) - (b.percentCorrect ?? Infinity) || a.position - b.position,
+  );
+}
+
 /** The four with the lowest share correct, lowest first; questions with no share are left out. */
 export function hardestQuestions(
   questions: readonly ResultsQuestion[],
 ): (ResultsQuestion & { percentCorrect: number })[] {
-  return questions
+  return byDifficulty(questions)
     .filter((q): q is ResultsQuestion & { percentCorrect: number } => q.percentCorrect !== null)
-    .toSorted((a, b) => a.percentCorrect - b.percentCorrect || a.position - b.position)
     .slice(0, HARDEST_COUNT);
+}
+
+/** "0.64", "−0.09" with a true minus sign, or a dash below the submissions it needs. */
+export function formatDiscrimination(value: number | null): string {
+  if (value === null) return RESULTS.none;
+  const text = Math.abs(value).toFixed(2);
+  return value < 0 ? `−${text}` : text;
+}
+
+/** "14 / 15", or a dash for a student who hasn't submitted. */
+export const formatScore = (score: number | null, maxScore: number | null) =>
+  score === null || maxScore === null ? RESULTS.none : `${score} / ${maxScore}`;
+
+/** A typed answer in quotes ("n/2"), as the mockup writes it; an option's text as it is. */
+export function formatWrongAnswer(type: QuestionType, answer: string | null): string {
+  if (answer === null) return RESULTS.none;
+  return type === 'fill_blank' ? `"${answer}"` : answer;
 }

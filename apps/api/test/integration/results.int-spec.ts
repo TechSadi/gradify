@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { sessionResultsSchema, studentAttemptSchema } from '@gradify/shared';
+import {
+  sessionResultsSchema,
+  sessionStudentsSchema,
+  sessionTrendsSchema,
+  studentAttemptSchema,
+} from '@gradify/shared';
 import { DEMO_EMAIL, seedDemo } from '../../prisma/seed/demo';
 import { AnalyticsService } from '../../src/modules/analytics/analytics.service';
 import { TokensService } from '../../src/modules/auth/tokens';
@@ -9,7 +14,9 @@ import {
   createAttempt,
   createExamSession,
   createParticipant,
+  createSession,
   createTeacher,
+  createVersion,
 } from '../support/factories';
 
 const NOW = new Date('2026-12-10T08:00:00Z');
@@ -93,7 +100,9 @@ describe('GET /api/sessions/:id/results', () => {
       const version = await db.prisma.examVersion.findUniqueOrThrow({
         where: { id: session.versionId },
       });
-      const snapshot = version.snapshot as { questions: { id: string; stem: string }[] };
+      const snapshot = version.snapshot as {
+        questions: { id: string; stem: string; type: string }[];
+      };
       const answers = await db.prisma.answer.groupBy({
         by: ['questionId'],
         where: { isCorrect: true, attempt: { sessionId: session.id } },
@@ -105,11 +114,16 @@ describe('GET /api/sessions/:id/results', () => {
 
       expect(results.questions).toHaveLength(15);
       expect(results.questions).toEqual(
-        snapshot.questions.map(({ id }, index) => ({
+        snapshot.questions.map(({ id, type }, index) => ({
           questionId: id,
           position: index + 1,
           title: expect.any(String) as unknown as string,
+          type,
           percentCorrect: Math.round(((correct.get(id) ?? 0) * 100) / 38),
+          // 38 submissions: enough for the discrimination index.
+          discrimination: expect.any(Number) as unknown as number,
+          averageTimeSec: expect.any(Number) as unknown as number,
+          commonWrongAnswer: expect.anything() as unknown as string | null,
         })),
       );
       expect(results.questions[0]?.title).toBe(snapshot.questions[0]?.stem.replace(/\s+/g, ' '));
@@ -251,6 +265,309 @@ describe('GET /api/sessions/:id/results', () => {
       const { token } = await demo();
 
       await get(randomUUID(), token).expect(404);
+    });
+  });
+});
+
+describe('question analytics, students and trends', () => {
+  let db: TestDatabase;
+  let t: TestApp;
+  let tokens: TokensService;
+
+  beforeAll(async () => {
+    db = await createTestDatabase();
+    t = await createTestApp(db);
+    tokens = t.app.get(TokensService);
+  });
+  afterAll(async () => {
+    await t.close();
+    await db.close();
+  });
+
+  const tokenOf = (teacher: { id: string; sessionVersion: number }) => tokens.signAccess(teacher);
+  const getJson = (path: string, token?: string) => {
+    const req = t.http().get(path);
+    return token === undefined ? req : req.set('Authorization', `Bearer ${token}`);
+  };
+  const ended = {
+    mode: 'live' as const,
+    state: 'ended' as const,
+    startedAt: new Date(Date.now() - 3_600_000),
+    endedAt: new Date(),
+  };
+
+  /** A submitted attempt of a named student, with its answers. */
+  async function submitted(
+    session: { id: string; versionId: string },
+    name: string,
+    score: number,
+    answers: {
+      questionId: string;
+      response: object;
+      isCorrect: boolean;
+      timeSpentMs?: number;
+    }[] = [],
+    data: {
+      durationSec?: number;
+      submitReason?: 'student' | 'time_up';
+      violationCount?: number;
+    } = {},
+  ) {
+    const attempt = await createAttempt(db.prisma, session, {
+      status: 'submitted',
+      startedAt: new Date(Date.now() - 900_000),
+      submittedAt: new Date(),
+      score,
+      maxScore: 5,
+      durationSec: data.durationSec ?? 600,
+      submitReason: data.submitReason ?? 'student',
+      violationCount: data.violationCount ?? 0,
+    });
+    await db.prisma.participant.update({
+      where: { id: attempt.participantId },
+      data: { name, nameKey: name.toLowerCase() },
+    });
+    for (const [index, answer] of answers.entries()) {
+      await db.prisma.answer.create({
+        data: {
+          attemptId: attempt.id,
+          questionId: answer.questionId,
+          response: answer.response,
+          isCorrect: answer.isCorrect,
+          timeSpentMs: answer.timeSpentMs ?? 0,
+          clientSeq: index + 1,
+        },
+      });
+    }
+    return attempt;
+  }
+
+  describe('GET /api/sessions/:id/results, per question', () => {
+    it('gives the type, average time and most common wrong answer as aggregates', async () => {
+      const { teacher, session, snapshot } = await createExamSession(db.prisma, ended);
+      const [mcq, tf, blank] = snapshot.questions;
+      await submitted(session, 'Aminata K.', 5, [
+        { questionId: mcq!.id, response: { optionId: 'o2' }, isCorrect: true, timeSpentMs: 20_000 },
+        { questionId: tf!.id, response: { value: true }, isCorrect: true },
+        { questionId: blank!.id, response: { text: 'n/2' }, isCorrect: false },
+      ]);
+      await submitted(session, 'Moussa D.', 2, [
+        {
+          questionId: mcq!.id,
+          response: { optionId: 'o3' },
+          isCorrect: false,
+          timeSpentMs: 40_000,
+        },
+        { questionId: tf!.id, response: { value: false }, isCorrect: false },
+        { questionId: blank!.id, response: { text: 'N/2 ' }, isCorrect: false },
+      ]);
+      await submitted(session, 'Fatou S.', 1, [
+        { questionId: blank!.id, response: { text: 'zebra-only-me' }, isCorrect: false },
+      ]);
+
+      const res = await getJson(`/api/sessions/${session.id}/results`, tokenOf(teacher)).expect(
+        200,
+      );
+      const { questions } = sessionResultsSchema.parse(res.body);
+
+      expect(questions).toEqual([
+        expect.objectContaining({
+          type: 'mcq',
+          percentCorrect: 33,
+          discrimination: null,
+          averageTimeSec: 30,
+          commonWrongAnswer: 'Heap',
+        }),
+        expect.objectContaining({
+          type: 'true_false',
+          percentCorrect: 33,
+          commonWrongAnswer: 'False',
+        }),
+        // Two students typed n/2; one student's own words are never shown.
+        expect.objectContaining({
+          type: 'fill_blank',
+          percentCorrect: 0,
+          commonWrongAnswer: 'n/2',
+        }),
+      ]);
+      expect(JSON.stringify(res.body)).not.toContain('zebra-only-me');
+    });
+
+    it('hides a typed wrong answer only one student gave', async () => {
+      const { teacher, session, snapshot } = await createExamSession(db.prisma, ended);
+      const blank = snapshot.questions[2]!;
+      await submitted(session, 'A', 0, [
+        { questionId: blank.id, response: { text: 'stack' }, isCorrect: false },
+      ]);
+      await submitted(session, 'B', 0, [
+        { questionId: blank.id, response: { text: 'heap' }, isCorrect: false },
+      ]);
+
+      const res = await getJson(`/api/sessions/${session.id}/results`, tokenOf(teacher)).expect(
+        200,
+      );
+
+      expect(sessionResultsSchema.parse(res.body).questions[2]?.commonWrongAnswer).toBeNull();
+    });
+  });
+
+  describe('GET /api/sessions/:id/students', () => {
+    const path = (id: string) => `/api/sessions/${id}/students`;
+
+    it('lists every participant, ranked by score with ties sharing a rank', async () => {
+      const { teacher, session } = await createExamSession(db.prisma, ended);
+      await submitted(session, 'Cheikh T.', 3, [], { durationSec: 900, submitReason: 'time_up' });
+      await submitted(session, 'Aminata K.', 5, [], { durationSec: 662 });
+      await submitted(session, 'Awa B.', 3, [], { violationCount: 2 });
+      await submitted(session, 'Moussa D.', 4.5);
+      const waiting = await createAttempt(db.prisma, session, { status: 'in_progress' });
+      const joined = await createParticipant(db.prisma, session.id);
+
+      const res = await getJson(path(session.id), tokenOf(teacher)).expect(200);
+      const { students } = sessionStudentsSchema.parse(res.body);
+
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(students.map(({ name, rank }) => [name, rank])).toEqual([
+        ['Aminata K.', 1],
+        ['Moussa D.', 2],
+        ['Awa B.', 3],
+        ['Cheikh T.', 3],
+        [expect.any(String), null],
+        [joined.name, null],
+      ]);
+      expect(students[0]).toEqual({
+        participantId: expect.any(String) as unknown as string,
+        name: 'Aminata K.',
+        status: 'submitted',
+        score: 5,
+        maxScore: 5,
+        percent: 100,
+        durationSec: 662,
+        submitReason: 'student',
+        rank: 1,
+        violationCount: 0,
+      });
+      expect(students[1]).toMatchObject({ score: 4.5, percent: 90 });
+      expect(students[2]).toMatchObject({ violationCount: 2 });
+      expect(students[3]).toMatchObject({ submitReason: 'time_up', durationSec: 900 });
+      expect(students[4]).toMatchObject({
+        participantId: waiting.participantId,
+        status: 'in_progress',
+        score: null,
+        maxScore: null,
+        percent: null,
+        durationSec: null,
+        submitReason: null,
+        rank: null,
+      });
+      expect(students[5]).toMatchObject({ status: 'not_started', violationCount: 0 });
+    });
+
+    it('never sends a student’s answers', async () => {
+      const { teacher, session, snapshot } = await createExamSession(db.prisma, ended);
+      await submitted(session, 'Aminata K.', 2, [
+        {
+          questionId: snapshot.questions[2]!.id,
+          response: { text: 'zebra-secret' },
+          isCorrect: false,
+          timeSpentMs: 5_000,
+        },
+      ]);
+
+      const res = await getJson(path(session.id), tokenOf(teacher)).expect(200);
+
+      const keys = keysOf(res.body);
+      for (const key of [
+        'response',
+        'answers',
+        'answer',
+        'isCorrect',
+        'questionId',
+        'timeSpentMs',
+        'pointsAwarded',
+      ]) {
+        expect(keys).not.toContain(key);
+      }
+      expect(JSON.stringify(res.body)).not.toContain('zebra-secret');
+    });
+
+    it('hides another teacher’s session and checks the id', async () => {
+      const { session } = await createExamSession(db.prisma, ended);
+      const other = await createTeacher(db.prisma, { emailVerifiedAt: new Date() });
+
+      await getJson(path(session.id), tokenOf(other)).expect(404);
+      await getJson(path('not-a-uuid'), tokenOf(other)).expect(400);
+      await getJson(path(session.id)).expect(401);
+    });
+  });
+
+  describe('GET /api/sessions/:id/trends', () => {
+    const path = (id: string) => `/api/sessions/${id}/trends`;
+
+    it('compares the sessions of the same exam, newest first', async () => {
+      const first = await createExamSession(db.prisma, {
+        ...ended,
+        startedAt: new Date('2026-11-01T09:00:00Z'),
+        createdAt: new Date('2026-11-01T08:00:00Z'),
+      });
+      await submitted(first.session, 'A', 2);
+      await submitted(first.session, 'B', 4);
+      const version2 = await createVersion(db.prisma, first.exam, { versionNo: 2 });
+      const second = await createSession(db.prisma, version2, {
+        ...ended,
+        startedAt: new Date('2026-12-01T09:00:00Z'),
+        createdAt: new Date('2026-12-01T08:00:00Z'),
+      });
+      await submitted(second, 'C', 5);
+      await submitted(second, 'D', 4);
+      await submitted(second, 'E', 1);
+      // Not started yet: no average.
+      const third = await createSession(db.prisma, version2, { state: 'lobby' });
+      // Another teacher's exam is never mixed in.
+      await createExamSession(db.prisma, ended);
+
+      const res = await getJson(path(second.id), tokenOf(first.teacher)).expect(200);
+      const { sessions } = sessionTrendsSchema.parse(res.body);
+
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(sessions).toEqual([
+        {
+          sessionId: third.id,
+          date: third.createdAt.toISOString(),
+          versionNo: 2,
+          submitted: 0,
+          average: null,
+          median: null,
+          current: false,
+        },
+        {
+          sessionId: second.id,
+          date: '2026-12-01T09:00:00.000Z',
+          versionNo: 2,
+          submitted: 3,
+          average: 67,
+          median: 80,
+          current: true,
+        },
+        {
+          sessionId: first.session.id,
+          date: '2026-11-01T09:00:00.000Z',
+          versionNo: 1,
+          submitted: 2,
+          average: 60,
+          median: 60,
+          current: false,
+        },
+      ]);
+    });
+
+    it('hides another teacher’s session and checks the id', async () => {
+      const { session } = await createExamSession(db.prisma, ended);
+      const other = await createTeacher(db.prisma, { emailVerifiedAt: new Date() });
+
+      await getJson(path(session.id), tokenOf(other)).expect(404);
+      await getJson(path('not-a-uuid'), tokenOf(other)).expect(400);
+      await getJson(path(session.id)).expect(401);
     });
   });
 });

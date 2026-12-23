@@ -1,10 +1,10 @@
-import { sessionResultsSchema } from '@gradify/shared';
+import { matchRulesSchema, sessionResultsSchema } from '@gradify/shared';
 import { Inject, Injectable, Logger, type OnModuleDestroy, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import type { Prisma } from '../../generated/prisma/client';
 import { reportError } from '../../lib/sentry';
 import { PrismaService } from '../../prisma/prisma.service';
-import { buildStats, type ResultsStats, toHundredths } from './stats';
+import { buildStats, type ResultsStats, type StatsQuestion, toHundredths } from './stats';
 
 /** Options, a provider so tests can change the timing. */
 export const ANALYTICS_OPTIONS = Symbol('ANALYTICS_OPTIONS');
@@ -37,14 +37,48 @@ type StoredStats = z.infer<typeof storedStatsSchema>;
 export type FreshStats = ResultsStats & { computedAt: string };
 
 /**
- * Only the question ids and prompts are read from the snapshot; the answer keys in it never
- * leave this service. Anything unreadable has no questions.
+ * What the stats read from a snapshot question: id, prompt, type, MCQ option texts and the match
+ * rules. The answer keys are not read; nothing of the snapshot leaves this service except through
+ * the aggregates. A question that can't be read is left out, and an unreadable snapshot has none.
  */
+const base = { id: z.uuid(), stem: z.string() };
+const snapshotQuestionSchema = z.discriminatedUnion('type', [
+  z.object({
+    ...base,
+    type: z.literal('mcq'),
+    options: z.array(z.object({ id: z.string(), text: z.string() })),
+  }),
+  z.object({ ...base, type: z.literal('true_false') }),
+  z.object({ ...base, type: z.literal('fill_blank'), matchRules: matchRulesSchema }),
+]);
 const snapshotQuestionsSchema = z
-  .object({
-    questions: z.array(z.object({ id: z.uuid(), stem: z.string() })).catch([]),
-  })
-  .catch({ questions: [] });
+  .object({ questions: z.array(z.unknown()).catch([]) })
+  .catch({ questions: [] })
+  .transform(({ questions }) =>
+    questions.flatMap((question): StatsQuestion[] => {
+      const parsed = snapshotQuestionSchema.safeParse(question);
+      if (!parsed.success) return [];
+      const { data } = parsed;
+      // Only the fields the stats use, so no other key of the snapshot is carried along.
+      switch (data.type) {
+        case 'mcq':
+          return [
+            {
+              id: data.id,
+              stem: data.stem,
+              type: 'mcq',
+              options: data.options.map(({ id, text }) => ({ id, text })),
+            },
+          ];
+        case 'true_false':
+          return [{ id: data.id, stem: data.stem, type: 'true_false' }];
+        case 'fill_blank':
+          return [
+            { id: data.id, stem: data.stem, type: 'fill_blank', matchRules: data.matchRules },
+          ];
+      }
+    }),
+  );
 
 interface Rebuild {
   timer: NodeJS.Timeout | null;
@@ -103,25 +137,30 @@ export class AnalyticsService implements OnModuleDestroy {
     const watermark = await this.watermarkOf(sessionId);
     const attempts = await this.prisma.attempt.findMany({
       where: { sessionId, status: 'submitted', score: { not: null } },
-      select: { score: true, maxScore: true, durationSec: true },
+      select: { id: true, score: true, maxScore: true, durationSec: true },
     });
-    const correct = await this.prisma.answer.groupBy({
-      by: ['questionId'],
-      where: { isCorrect: true, attempt: { sessionId, status: 'submitted' } },
-      _count: { _all: true },
+    // The submitted answers, read here only to be aggregated: they never leave this method.
+    const answers = await this.prisma.answer.findMany({
+      where: { attempt: { sessionId, status: 'submitted' } },
+      select: {
+        attemptId: true,
+        questionId: true,
+        isCorrect: true,
+        response: true,
+        timeSpentMs: true,
+      },
     });
 
     const stats = buildStats({
       participants: watermark.participants,
-      attempts: attempts.map(({ score, maxScore, durationSec }) => ({
+      attempts: attempts.map(({ id, score, maxScore, durationSec }) => ({
+        id,
         score: toHundredths(score ?? 0),
         maxScore: toHundredths(maxScore),
         durationSec,
       })),
-      questions: snapshotQuestionsSchema.parse(session.version.snapshot).questions,
-      correctByQuestion: new Map(
-        correct.map(({ questionId, _count }) => [questionId, _count._all]),
-      ),
+      questions: snapshotQuestionsSchema.parse(session.version.snapshot),
+      answers,
     });
     const data: StoredStats = { watermark, ...stats };
     const computedAt = new Date();

@@ -192,21 +192,61 @@ async function createScheduledExam(
   });
 }
 
-/** Yesterday's live session at 14:00 UTC, ended, with everybody's results. */
+/**
+ * Quiz 3: yesterday's live session at 14:00 UTC, ended, with everybody's results, and an earlier
+ * run of the same exam a week before it, so the results page has trends to compare.
+ */
 async function createClosedQuiz(tx: Tx, ownerId: string, now: Date): Promise<void> {
   const minutes = 15;
-  const twoPm = new Date(now.getTime() - DAY_MS).setUTCHours(14, 0, 0, 0);
-  const startedAt = new Date(twoPm + SESSION_START_SEC * 1000);
-  const endsAt = new Date(startedAt.getTime() + minutes * MINUTE_MS);
-  const publishedAt = new Date(twoPm - 10 * MINUTE_MS);
+  const yesterday = new Date(now.getTime() - DAY_MS).setUTCHours(14, 0, 0, 0);
+  const weekBefore = yesterday - 7 * DAY_MS;
 
   const { version, questions } = await createPublishedExam(tx, ownerId, {
     title: 'Data Structures — Quiz 3',
     course: 'CS 201',
     minutes,
     questions: DATA_STRUCTURES,
-    editedAt: publishedAt,
+    editedAt: new Date(weekBefore - 10 * MINUTE_MS),
   });
+  const quiz = { ownerId, version, questions, minutes };
+  // The earlier run: a smaller class that did a little worse, and no flags.
+  const earlier = STUDENTS.slice(0, 30).map((student) => ({
+    ...student,
+    score: Math.max(0, student.score - 1),
+    flags: [],
+  }));
+  await createQuizSession(tx, {
+    ...quiz,
+    twoPm: weekBefore,
+    joinCode: '271604',
+    students: earlier,
+    seed: 7,
+  });
+  await createQuizSession(tx, {
+    ...quiz,
+    twoPm: yesterday,
+    joinCode: '482913',
+    students: STUDENTS,
+    seed: 3,
+  });
+}
+
+interface DemoQuizSession {
+  ownerId: string;
+  version: ExamVersion;
+  questions: Question[];
+  minutes: number;
+  /** 14:00 UTC of the day it ran. */
+  twoPm: number;
+  joinCode: string;
+  students: DemoStudent[];
+  seed: number;
+}
+
+async function createQuizSession(tx: Tx, demo: DemoQuizSession): Promise<void> {
+  const { ownerId, version, questions, minutes, twoPm } = demo;
+  const startedAt = new Date(twoPm + SESSION_START_SEC * 1000);
+  const endsAt = new Date(startedAt.getTime() + minutes * MINUTE_MS);
   const session = await tx.examSession.create({
     data: {
       examId: version.examId,
@@ -214,7 +254,7 @@ async function createClosedQuiz(tx: Tx, ownerId: string, now: Date): Promise<voi
       ownerId,
       mode: 'live',
       state: 'ended',
-      joinCode: '482913',
+      joinCode: demo.joinCode,
       timeLimitSec: minutes * 60,
       startedAt,
       endsAt,
@@ -223,12 +263,12 @@ async function createClosedQuiz(tx: Tx, ownerId: string, now: Date): Promise<voi
       // The mockup shows full-screen flags, which only strict monitoring records.
       settings: { ...SETTINGS, monitoring: 'strict' },
       maxStudents: MAX_STUDENTS_PER_SESSION,
-      createdAt: publishedAt,
+      createdAt: new Date(twoPm - 10 * MINUTE_MS),
     },
   });
 
-  const random = createRandom(3);
-  for (const [index, student] of STUDENTS.entries()) {
+  const random = createRandom(demo.seed);
+  for (const [index, student] of demo.students.entries()) {
     await createResult(tx, { student, index, session, version, questions, twoPm, random });
   }
 }
@@ -313,15 +353,20 @@ function createAnswers(
     (question) => demoOf(question).difficulty,
     random,
   );
-  const perQuestionMs = Math.floor((student.durationSec * 1000) / order.length);
+  // Harder questions take longer: each gets a share of the time weighted by its difficulty.
+  const weightOf = (question: Question) => 0.5 + demoOf(question).difficulty;
+  const totalWeight = order.reduce((sum, question) => sum + weightOf(question), 0);
+  let elapsedMs = 0;
   const answers = order.map((question, index) => {
     const right = !missed.has(question);
+    const timeSpentMs = Math.floor((student.durationSec * 1000 * weightOf(question)) / totalWeight);
+    elapsedMs += timeSpentMs;
     return {
       questionId: question.id,
       response: responseTo(demoOf(question), right),
       clientSeq: index + 1,
-      savedAt: new Date(startedAt.getTime() + (index + 1) * perQuestionMs),
-      timeSpentMs: perQuestionMs,
+      savedAt: new Date(startedAt.getTime() + elapsedMs),
+      timeSpentMs,
       isCorrect: right,
       pointsAwarded: right ? question.points : 0,
     };

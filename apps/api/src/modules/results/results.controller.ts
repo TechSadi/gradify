@@ -1,4 +1,4 @@
-import type { SessionResults } from '@gradify/shared';
+import type { SessionResults, SessionStudents, SessionTrends } from '@gradify/shared';
 import { Controller, Get, Header, Param } from '@nestjs/common';
 import { type AuthenticatedUser, CurrentUser } from '../../common/decorators/currentUser.decorator';
 import { uuidParam } from '../../common/pipes/uuidParam.pipe';
@@ -16,5 +16,25 @@ export class ResultsController {
     @Param('id', uuidParam) id: string,
   ): Promise<SessionResults> {
     return this.results.forSession(user.id, id);
+  }
+
+  /** The Students tab: totals and rank per participant, never a per-question answer. */
+  @Get(':id/students')
+  @Header('Cache-Control', 'no-store')
+  students(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', uuidParam) id: string,
+  ): Promise<SessionStudents> {
+    return this.results.studentsFor(user.id, id);
+  }
+
+  /** Average and median of the sessions of the same exam. */
+  @Get(':id/trends')
+  @Header('Cache-Control', 'no-store')
+  trends(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', uuidParam) id: string,
+  ): Promise<SessionTrends> {
+    return this.results.trendsFor(user.id, id);
   }
 }

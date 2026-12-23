@@ -5,7 +5,6 @@ import { ChartNoAxesColumn, SearchX } from 'lucide-react';
 import { useState } from 'react';
 import { EmptyState } from '@/components/common/EmptyState';
 import { LoadError } from '@/components/common/LoadError';
-import { NotBuiltYet } from '@/components/common/NotBuiltYet';
 import { StatusPill } from '@/components/common/StatusPill';
 import { FocusHeader } from '@/components/layout/FocusHeader';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -17,7 +16,10 @@ import { HardestQuestions } from './HardestQuestions';
 import { RESULTS } from './messages';
 import { ResultsStats } from './ResultsStats';
 import { type ResultsTab, ResultsTabs } from './ResultsTabs';
+import { QuestionsTab } from './QuestionsTab';
 import { ScoreDistribution } from './ScoreDistribution';
+import { SessionTrends } from './SessionTrends';
+import { StudentsTab } from './StudentsTab';
 import { useResultsLiveUpdates } from './useResultsLiveUpdates';
 
 /** Another teacher's session, or an id that can't be one. */
@@ -41,28 +43,37 @@ function Loading() {
   );
 }
 
-function Overview({ results }: { results: SessionResults }) {
-  if (results.summary.submitted === 0) {
-    return (
-      <EmptyState
-        icon={ChartNoAxesColumn}
-        title={RESULTS.empty.title}
-        description={RESULTS.empty.body}
-        className="rounded-card border bg-card py-14"
-      />
-    );
-  }
+function NoSubmissions() {
   return (
-    <div className="flex flex-wrap gap-[18px]">
-      <ScoreDistribution distribution={results.distribution} />
-      <HardestQuestions questions={results.questions} />
+    <EmptyState
+      icon={ChartNoAxesColumn}
+      title={RESULTS.empty.title}
+      description={RESULTS.empty.body}
+      className="rounded-card border bg-card py-14"
+    />
+  );
+}
+
+function Overview({ results }: { results: SessionResults }) {
+  return (
+    <div className="flex flex-col gap-[18px]">
+      {results.summary.submitted === 0 ? (
+        <NoSubmissions />
+      ) : (
+        <div className="flex flex-wrap gap-[18px]">
+          <ScoreDistribution distribution={results.distribution} />
+          <HardestQuestions questions={results.questions} />
+        </div>
+      )}
+      <SessionTrends sessionId={results.session.id} />
     </div>
   );
 }
 
 /**
  * Results and analytics of one session (DESIGN-NOTES 2.2 row 16): the stats above the
- * Overview / Questions / Students tabs. Aggregates only. While the session runs, the numbers
+ * Overview / Questions / Students tabs. Aggregates only: the Students tab lists scores, never
+ * answers. While the session runs, the numbers
  * follow the roster (useResultsLiveUpdates).
  */
 export function ResultsView({ sessionId }: { sessionId: string }) {
@@ -114,10 +125,14 @@ export function ResultsView({ sessionId }: { sessionId: string }) {
           <Overview results={data} />
         </TabsContent>
         <TabsContent value="questions" className="pt-0">
-          <NotBuiltYet />
+          {data.summary.submitted === 0 ? (
+            <NoSubmissions />
+          ) : (
+            <QuestionsTab questions={data.questions} />
+          )}
         </TabsContent>
         <TabsContent value="students" className="pt-0">
-          <NotBuiltYet />
+          <StudentsTab sessionId={sessionId} />
         </TabsContent>
       </main>
     </Tabs>

@@ -4,7 +4,7 @@ import { renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 import { fakeTeacherSocket } from '@/features/sessions/socketFake';
-import { resultsKey } from './api';
+import { resultsKey, studentsKey, trendsKey } from './api';
 import { SESSION_ID } from './resultsFixtures';
 import { useResultsLiveUpdates } from './useResultsLiveUpdates';
 
@@ -86,6 +86,17 @@ describe('useResultsLiveUpdates', () => {
     expect(refreshes()).toBe(1);
     await fake.send('roster:update', update(5, OTHER_ID));
     expect(refreshes()).toBe(1);
+  });
+
+  it('marks the students and trends stale along with the results', async () => {
+    client.setQueryData(studentsKey(SESSION_ID), { students: [] });
+    client.setQueryData(trendsKey(SESSION_ID), { sessions: [] });
+    renderLive({ isUnderWay: true, submitted: 2 });
+    await fake.connect();
+
+    await fake.send('roster:update', update(3));
+    expect(client.getQueryState(studentsKey(SESSION_ID))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(trendsKey(SESSION_ID))?.isInvalidated).toBe(true);
   });
 
   it('compares with the last results fetched', async () => {

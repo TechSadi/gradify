@@ -5,6 +5,7 @@ import { RealtimeGateway } from '../../src/realtime/gateway';
 import { createTestApp, type TestApp } from '../support/app';
 import { createTestDatabase, type TestDatabase } from '../support/database';
 import {
+  createAttempt,
   createExam,
   createExamSession,
   createParticipant,
@@ -43,6 +44,8 @@ const ROUTES: Route[] = [
   { method: 'get', path: '/api/sessions' },
   { method: 'post', path: '/api/sessions/:id/duplicate' },
   { method: 'get', path: '/api/sessions/:id/results' },
+  { method: 'get', path: '/api/sessions/:id/students' },
+  { method: 'get', path: '/api/sessions/:id/trends' },
   { method: 'get', path: '/api/exams' },
   { method: 'post', path: '/api/exams', body: () => ({ title: 'Mine', timeLimitSec: 900 }) },
   { method: 'get', path: '/api/exams/:id' },
@@ -482,6 +485,131 @@ describe('authorization matrix', () => {
       expect(
         await db.prisma.answer.findMany({ where: { attemptId }, select: { clientSeq: true } }),
       ).toEqual(event === 'answer:save' ? [{ clientSeq: 1 }] : []);
+    });
+  });
+
+  describe('per-student per-question answers', () => {
+    let url: string;
+
+    beforeAll(async () => {
+      // The socket-events block may already have started the server: reuse it.
+      const server = t.app.getHttpServer() as import('node:http').Server;
+      if (server.listening) {
+        const { port } = server.address() as import('node:net').AddressInfo;
+        url = `http://127.0.0.1:${port}`;
+      } else {
+        url = await listenTestApp(t);
+      }
+    });
+    afterAll(() => closeSockets());
+
+    /** Typed by one student only: no teacher response may ever contain it. */
+    const SENTINEL = 'zebra-sentinel-only-one-student-typed-this';
+    /** Keys that name a student. */
+    const IDENTITY_KEYS = new Set(['participantId', 'name']);
+    /** Keys that hold one question's answer. */
+    const PER_QUESTION_KEYS = new Set([
+      'questionId',
+      'response',
+      'responses',
+      'isCorrect',
+      'pointsAwarded',
+      'timeSpentMs',
+      'answer',
+      'answers',
+    ]);
+
+    function objectsIn(value: unknown, found: Record<string, unknown>[] = []) {
+      if (Array.isArray(value)) {
+        for (const item of value) objectsIn(item, found);
+      } else if (value !== null && typeof value === 'object') {
+        found.push(value as Record<string, unknown>);
+        for (const item of Object.values(value)) objectsIn(item, found);
+      }
+      return found;
+    }
+
+    /** Objects that pair a student with a question's answer, anywhere in a body. */
+    const pairings = (body: unknown) =>
+      objectsIn(body).filter((object) => {
+        const keys = Object.keys(object);
+        return (
+          keys.some((key) => IDENTITY_KEYS.has(key)) &&
+          keys.some((key) => PER_QUESTION_KEYS.has(key))
+        );
+      });
+
+    it('no teacher route or socket snapshot exposes them', async () => {
+      const exam = await createExamSession(db.prisma);
+      const [mcq, tf, blank] = exam.snapshot.questions;
+      const students = [
+        { text: SENTINEL, optionId: 'o1', value: false, score: 0 },
+        { text: 'shared wrong', optionId: 'o2', value: true, score: 3 },
+        { text: 'shared wrong', optionId: 'o3', value: true, score: 1 },
+      ];
+      for (const student of students) {
+        const attempt = await createAttempt(db.prisma, exam.session, {
+          status: 'submitted',
+          startedAt: new Date(Date.now() - 600_000),
+          submittedAt: new Date(),
+          score: student.score,
+          maxScore: 5,
+          durationSec: 600,
+          submitReason: 'student',
+        });
+        const answers = [
+          {
+            questionId: mcq!.id,
+            response: { optionId: student.optionId },
+            isCorrect: student.optionId === 'o2',
+          },
+          { questionId: tf!.id, response: { value: student.value }, isCorrect: student.value },
+          { questionId: blank!.id, response: { text: student.text }, isCorrect: false },
+        ];
+        for (const [index, answer] of answers.entries()) {
+          await db.prisma.answer.create({
+            data: { attemptId: attempt.id, ...answer, clientSeq: index + 1, timeSpentMs: 10_000 },
+          });
+        }
+      }
+      const token = tokens.signAccess(exam.teacher);
+      const ids: Record<string, string> = {
+        '/api/sessions/': exam.session.id,
+        '/api/exams/': exam.exam.id,
+      };
+
+      // Every GET route the app registers, as the owner of the session. Student routes are left
+      // out: they give a student only their own attempt.
+      const routes = registeredRoutes(t).filter(
+        (route) => route.startsWith('GET ') && !route.includes(' /api/student'),
+      );
+      const statuses: Record<string, number> = {};
+      for (const route of routes) {
+        const template = route.slice('GET '.length);
+        const prefix = Object.keys(ids).find((start) => template.startsWith(start));
+        const path = template
+          .replace(':id', prefix ? ids[prefix]! : randomUUID())
+          .replace(/:[a-zA-Z]+/g, '1');
+        const res = await t.http().get(path).set('Authorization', `Bearer ${token}`);
+        statuses[template] = res.status;
+        const raw = `${JSON.stringify(res.body ?? null)}${res.text ?? ''}`;
+
+        expect({ route, leaks: raw.includes(SENTINEL) }).toEqual({ route, leaks: false });
+        expect({ route, pairings: pairings(res.body) }).toEqual({ route, pairings: [] });
+      }
+      // The routes that read answers were really reached.
+      expect(statuses).toMatchObject({
+        '/api/sessions/:id/results': 200,
+        '/api/sessions/:id/students': 200,
+        '/api/sessions/:id/trends': 200,
+      });
+
+      // The live monitor's snapshot: roster counts only.
+      const socket = await connectSocket(url, token);
+      const ack = await emitAck(socket, 'live:watch', { sessionId: exam.session.id });
+      expect(ack.ok).toBe(true);
+      expect(JSON.stringify(ack)).not.toContain(SENTINEL);
+      expect(pairings(ack)).toEqual([]);
     });
   });
 

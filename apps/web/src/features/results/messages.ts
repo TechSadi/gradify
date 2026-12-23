@@ -2,7 +2,9 @@ import { ERROR_MESSAGES } from '@gradify/shared';
 
 // Results and analytics. Copy from the mockup: docs/design/Gradify interactive ui design.html,
 // tpl-Results / tpl-ResultsMobile, and DESIGN-NOTES 2.2 row 16. "No submissions yet" and the
-// Live badge while the session runs are not in the mockups (step 5.1).
+// Live badge while the session runs are not in the mockups (step 5.1). Step 5.2 added the
+// Discrimination and Avg time columns, the Rank column, the endings the mockup doesn't show, the
+// "N events" monitoring pill and the Across sessions table (DESIGN-NOTES 2.2 row 16).
 
 export const RESULTS = {
   page: 'Results and analytics',
@@ -46,5 +48,65 @@ export const RESULTS = {
   hardest: {
     title: 'Hardest questions',
     sub: 'Share of students who answered correctly',
+  },
+  questions: {
+    label: 'Questions',
+    columns: {
+      question: 'Question',
+      type: 'Type',
+      correct: 'Correct',
+      discrimination: 'Discrimination',
+      averageTime: 'Avg time',
+      commonWrong: 'Most common wrong answer',
+    },
+    /** Under the table while some discrimination is still a dash. */
+    discriminationLater: 'Discrimination shows once 10 students have submitted.',
+  },
+  students: {
+    label: 'Students',
+    loadFailed: 'We couldn’t load the students',
+    columns: {
+      rank: 'Rank',
+      student: 'Student',
+      score: 'Score',
+      time: 'Time',
+      submitted: 'Submitted',
+      proctoring: 'Proctoring',
+    },
+    /** How a submitted attempt ended. */
+    reasons: {
+      student: 'By student',
+      time_up: 'Auto at time limit',
+      teacher_ended: 'Ended by teacher',
+      window_closed: 'Window closed',
+      violations: 'Auto at event limit',
+    },
+    /** In place of how it ended, for a student who hasn't submitted. */
+    statuses: {
+      in_progress: 'In progress',
+      not_started: 'Not started',
+      voided: 'Voided',
+    },
+    noEvents: 'No events',
+    /** "1 event", "3 events" */
+    events: (count: number) => (count === 1 ? '1 event' : `${count} events`),
+    empty: {
+      title: 'No students yet',
+      body: 'Students appear here as they join.',
+    },
+  },
+  trends: {
+    title: 'Across sessions',
+    sub: 'Average and median score of each session of this exam',
+    /** Names the scrolling table apart from its section. */
+    tableLabel: 'Sessions of this exam',
+    columns: {
+      session: 'Session',
+      version: 'Version',
+      submitted: 'Submitted',
+      average: 'Average',
+      median: 'Median',
+    },
+    current: 'This session',
   },
 } as const;

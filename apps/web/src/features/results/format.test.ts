@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { CLOSED, RUNNING_EMPTY } from './resultsFixtures';
 import {
   binRange,
+  byDifficulty,
+  formatDiscrimination,
   formatDuration,
   formatPercent,
+  formatScore,
+  formatWrongAnswer,
   hardestQuestions,
   isUnderWay,
   subtitleOf,
@@ -101,5 +105,50 @@ describe('hardestQuestions', () => {
       percentCorrect: 50,
     }));
     expect(hardestQuestions(questions).map((q) => q.position)).toEqual([3, 7, 12]);
+  });
+});
+
+describe('byDifficulty', () => {
+  it('lists every question, lowest share correct first, then in exam order', () => {
+    expect(byDifficulty(CLOSED.questions).map((q) => q.position)).toEqual([9, 4, 12, 7, 2, 1]);
+  });
+
+  it('puts questions with no share yet last, in exam order', () => {
+    const questions = [
+      { ...CLOSED.questions[0]!, position: 5, percentCorrect: null },
+      { ...CLOSED.questions[0]!, position: 3, percentCorrect: null },
+      { ...CLOSED.questions[0]!, position: 8, percentCorrect: 100 },
+    ];
+    expect(byDifficulty(questions).map((q) => q.position)).toEqual([8, 3, 5]);
+  });
+});
+
+describe('formatDiscrimination', () => {
+  it.each([
+    [0.64, '0.64'],
+    [1, '1.00'],
+    [0, '0.00'],
+    [-0.09, '−0.09'],
+    [null, '—'],
+  ])('%s is %s', (value, text) => {
+    expect(formatDiscrimination(value)).toBe(text);
+  });
+});
+
+describe('formatScore', () => {
+  it('writes the marks out of the maximum, or a dash', () => {
+    expect(formatScore(14, 15)).toBe('14 / 15');
+    expect(formatScore(7.5, 15)).toBe('7.5 / 15');
+    expect(formatScore(null, 15)).toBe('—');
+    expect(formatScore(3, null)).toBe('—');
+  });
+});
+
+describe('formatWrongAnswer', () => {
+  it('quotes a typed answer, as the mockup does, and leaves options as they are', () => {
+    expect(formatWrongAnswer('fill_blank', 'n/2')).toBe('"n/2"');
+    expect(formatWrongAnswer('mcq', 'Queue')).toBe('Queue');
+    expect(formatWrongAnswer('true_false', 'True')).toBe('True');
+    expect(formatWrongAnswer('fill_blank', null)).toBe('—');
   });
 });

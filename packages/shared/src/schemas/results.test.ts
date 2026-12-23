@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   RESULTS_DISTRIBUTION_BINS,
   RESULTS_QUESTION_TITLE_LENGTH,
+  RESULTS_TRENDS_LIMIT,
   sessionResultsSchema,
+  sessionStudentsSchema,
+  sessionTrendsSchema,
 } from './results';
 
 const results = {
@@ -28,7 +31,11 @@ const results = {
       questionId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c',
       position: 1,
       title: 'What is the time complexity of binary search?',
+      type: 'mcq',
       percentCorrect: 84,
+      discrimination: 0.42,
+      averageTimeSec: 31,
+      commonWrongAnswer: 'O(n)',
     },
   ],
   computedAt: '2026-12-20T10:31:00.000Z',
@@ -59,7 +66,15 @@ describe('sessionResultsSchema', () => {
         averageDurationSec: null,
       },
       distribution: Array.from({ length: 10 }, () => 0),
-      questions: [{ ...results.questions[0], percentCorrect: null }],
+      questions: [
+        {
+          ...results.questions[0],
+          percentCorrect: null,
+          discrimination: null,
+          averageTimeSec: null,
+          commonWrongAnswer: null,
+        },
+      ],
     };
     expect(sessionResultsSchema.parse(empty)).toEqual(empty);
   });
@@ -86,5 +101,123 @@ describe('sessionResultsSchema', () => {
       { ...results, questions: [{ ...results.questions[0], explanation: 'because' }] },
     ];
     for (const leak of leaks) expect(sessionResultsSchema.safeParse(leak).success).toBe(false);
+  });
+});
+
+describe('sessionResultsSchema question analytics', () => {
+  const withQuestion = (patch: Record<string, unknown>) => ({
+    ...results,
+    questions: [{ ...results.questions[0], ...patch }],
+  });
+
+  it('keeps the discrimination index between -1 and 1', () => {
+    expect(sessionResultsSchema.safeParse(withQuestion({ discrimination: -1 })).success).toBe(true);
+    expect(sessionResultsSchema.safeParse(withQuestion({ discrimination: 1 })).success).toBe(true);
+    expect(sessionResultsSchema.safeParse(withQuestion({ discrimination: 1.01 })).success).toBe(
+      false,
+    );
+    expect(sessionResultsSchema.safeParse(withQuestion({ discrimination: -1.5 })).success).toBe(
+      false,
+    );
+  });
+
+  it('knows only the three question types', () => {
+    for (const type of ['mcq', 'true_false', 'fill_blank']) {
+      expect(sessionResultsSchema.safeParse(withQuestion({ type })).success).toBe(true);
+    }
+    expect(sessionResultsSchema.safeParse(withQuestion({ type: 'essay' })).success).toBe(false);
+  });
+
+  it('has a whole, non-negative average time', () => {
+    expect(sessionResultsSchema.safeParse(withQuestion({ averageTimeSec: 1.5 })).success).toBe(
+      false,
+    );
+    expect(sessionResultsSchema.safeParse(withQuestion({ averageTimeSec: -1 })).success).toBe(
+      false,
+    );
+  });
+});
+
+const student = {
+  participantId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a60',
+  name: 'Aminata K.',
+  status: 'submitted',
+  score: 14,
+  maxScore: 15,
+  percent: 93,
+  durationSec: 662,
+  submitReason: 'student',
+  rank: 1,
+  violationCount: 0,
+};
+
+describe('sessionStudentsSchema', () => {
+  it('accepts submitted and unsubmitted students', () => {
+    const students = {
+      students: [
+        student,
+        { ...student, score: 12.5, rank: 2, submitReason: 'time_up' },
+        {
+          ...student,
+          participantId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61',
+          status: 'in_progress',
+          score: null,
+          maxScore: null,
+          percent: null,
+          durationSec: null,
+          submitReason: null,
+          rank: null,
+        },
+      ],
+    };
+    expect(sessionStudentsSchema.parse(students)).toEqual(students);
+  });
+
+  it('refuses any per-question answer on a student row', () => {
+    const leaks = [
+      { ...student, answers: [] },
+      { ...student, response: { optionId: 'o1' } },
+      { ...student, isCorrect: true },
+      { ...student, questionId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62' },
+      { ...student, timeSpentMs: 1000 },
+    ];
+    for (const leak of leaks) {
+      expect(sessionStudentsSchema.safeParse({ students: [leak] }).success).toBe(false);
+    }
+    expect(sessionStudentsSchema.safeParse({ students: [], answers: [] }).success).toBe(false);
+  });
+
+  it('ranks from 1', () => {
+    expect(sessionStudentsSchema.safeParse({ students: [{ ...student, rank: 0 }] }).success).toBe(
+      false,
+    );
+  });
+});
+
+const trend = {
+  sessionId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a63',
+  date: '2026-12-20T10:00:00.000Z',
+  versionNo: 2,
+  submitted: 38,
+  average: 71,
+  median: 73,
+  current: true,
+};
+
+describe('sessionTrendsSchema', () => {
+  it('accepts sessions of the same exam', () => {
+    const trends = {
+      sessions: [trend, { ...trend, current: false, submitted: 0, average: null, median: null }],
+    };
+    expect(sessionTrendsSchema.parse(trends)).toEqual(trends);
+  });
+
+  it('has a limit and nothing else per session', () => {
+    expect(RESULTS_TRENDS_LIMIT).toBe(20);
+    const many = { sessions: Array.from({ length: RESULTS_TRENDS_LIMIT + 1 }, () => trend) };
+    expect(sessionTrendsSchema.safeParse(many).success).toBe(false);
+    expect(sessionTrendsSchema.safeParse({ sessions: [{ ...trend, scores: [1] }] }).success).toBe(
+      false,
+    );
   });
 });
