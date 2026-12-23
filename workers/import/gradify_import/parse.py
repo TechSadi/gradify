@@ -20,21 +20,66 @@ MAX_NUMBER_JUMP = 20
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
-_KEY_HEADING = re.compile(r"^\s*(answers?|answer\s*key|key|answer\s*sheet)\s*:?\s*$", re.I)
-_QUESTION_START = re.compile(
-    r"^\s*(?:question\s+(?P<a>\d+)\s*[.):]?\s*"
-    r"|q\s*(?P<b>\d+)\s*[.):]?(?:\s+|$)"
-    r"|(?P<c>\d+)[.)](?:\s+|$))",
+_DASH = "\\-\u2013\u2014"  # hyphen, en dash, em dash (inside a character class)
+_KEY_WORDS = (
+    r"answers?|answers?\s*keys?|key|answer\s*sheet|solutions?|marking\s+scheme"
+    r"|correct\s+answers?"
+)
+_KEY_HEADING = re.compile(rf"^\s*(?:{_KEY_WORDS})\s*:?\s*$", re.I)
+# A heading with its first entries on the same line: "Answer Key: 1. A 2. B". The singular
+# "Answer:" and "Correct answer:" are left out: they are inline answers ("Answer: 3 apples").
+_KEY_HEADING_ENTRIES = re.compile(
+    rf"^\s*(?!(?:correct\s+)?answer\b\s*[:{_DASH}]?\s*\d)(?:{_KEY_WORDS})\s*[:{_DASH}]?\s*"
+    r"(?P<rest>(?:q\s*)?\d.*)$",
     re.I,
 )
-# A key entry marker: "1.", "1)", "1-", "1:", "1" or "Q1." followed by a space.
-_KEY_MARK = re.compile(r"(?<!\S)(?:q\s*)?(\d+)\s*([.):\-]?)(?=\s)", re.I)
-_ANSWER_LINE = re.compile(r"^\s*\(?\s*(?:answer|ans)\s*[:\-.]\s*(.+?)\)?\s*$", re.I)
-_TRAILING_ANSWER = re.compile(r"\s*\(\s*(?:answer|ans)\s*[:\-.]\s*([^()]+?)\s*\)\s*$", re.I)
+_QUESTION_START = re.compile(
+    rf"^\s*(?:question\s+(?P<a>\d+)\s*[.):{_DASH}]?\s*"
+    rf"|q\s*[.{_DASH}]?\s*(?P<b>\d+)\s*[.):{_DASH}]?(?:\s+|$)"
+    r"|(?P<c>\d+)[.)](?:\s+|$)"
+    # Looser forms "1 -", "1- " and "1 .": only in sequence (see _blocks), and not before a
+    # digit or an operator, so "2 - 1 + 3" on a wrapped line stays text.
+    rf"|(?P<d>\d+)(?:\s*[{_DASH}]|\s+\.)\s+(?=[^\d\s=+*/\u00d7\u00f7{_DASH}]))",
+    re.I,
+)
+# "Q1", "Q.1", "Q-1": the question prefix a key entry may carry, as in the numbering.
+_KEY_Q = rf"q\s*(?:[.{_DASH}]\s*)?"
+# A key entry marker: "1.", "1)", "1-", "1 –", "1:", "1", "Q1." or "Q.1" followed by a
+# space. It may follow a comma or semicolon right after an answer: "1. A,2. B".
+_KEY_MARK = re.compile(
+    rf"(?:^|(?<=\s)|(?<=[A-Za-z.)\]][,;]))(?:{_KEY_Q})?(\d+)\s*([.):{_DASH}]?)(?=\s)", re.I
+)
+# A compact entry: "1A", "1.A", "1-A", "1)A", "1:True". Rewritten to "1. A" before reading;
+# kept only when its answer is one letter, roman numeral or true/false (see _key_entries).
+_COMPACT_ENTRY = re.compile(
+    rf"(?:^|(?<=\s)|(?<=[A-Za-z.)\]][,;]))(?P<mark>(?:{_KEY_Q})?\d+)(?P<p>[.):{_DASH}]?)"
+    r"(?P<ans>true|false|[ivx]+|[a-z])(?=[\s,;.]|$)",
+    re.I,
+)
+_COMPACT_ANSWER = re.compile(r"^(?:true|false|[ivx]+|[a-z])$", re.I)
+_ANSWER_LINE = re.compile(
+    rf"^\s*\(?\s*(?:correct\s+)?(?:answer|ans)\s*[:.{_DASH}]\s*(.+?)\)?\s*$", re.I
+)
+# Looser inline answers, accepted only when short (_SHORT_ANSWER_WORDS): "Correct: B" and
+# "The (correct) answer is B." ("The" capitalised, so a wrapped "the answer is ..." stays).
+_SHORT_ANSWER_LINE = re.compile(
+    r"^\s*(?:correct\s*:|(?-i:T)he\s+(?:correct\s+)?answer\s+is\s*:?)\s*(.+?)\.?\s*$", re.I
+)
+_SHORT_ANSWER_WORDS = 3
+_TRAILING_ANSWER = re.compile(
+    rf"\s*\(\s*(?:(?:correct\s+)?(?:answer|ans)|correct)\s*[:.{_DASH}]\s*([^()]+?)\s*\)\s*$",
+    re.I,
+)
 _TF_MARKER = re.compile(
     r"\s*(?:\(\s*)?(?<![A-Za-z])(?:true\s*/\s*false|true\s+or\s+false|t\s*/\s*f)"
     r"(?:\s*\))?\s*[?.]?\s*$",
     re.I,
+)
+# The same marker at the start of the stem, followed by ":" or "-" or in parentheses:
+# "T/F: ...", "(True/False) ...", "True or False: ...".
+_TF_WORDS = r"true\s*/\s*false|true\s+or\s+false|t\s*/\s*f"
+_TF_LEAD = re.compile(
+    rf"^\s*(?:\(\s*(?:{_TF_WORDS})\s*\)\s*[:.{_DASH}]?|(?:{_TF_WORDS})\s*[:{_DASH}])\s*", re.I
 )
 _BLANK = re.compile(r"_{3,}|\u2026{2,}|\.{4,}|\[blank\]", re.I)
 # Answer alternatives: " / " or "/" (not inside a number like 3/4), " or ", ";".
@@ -111,8 +156,28 @@ def parse(lines: list[Line]) -> list[Draft]:
 
 
 def _key_entries(text: str) -> list[tuple[int, str]] | None:
-    """Reads "1. B   2. C" style entries. None when the line doesn't start with one."""
+    """Reads "1. B   2. C" style entries. None when the line doesn't start with one.
+
+    Compact entries ("1A", "1.A", "1-A") are read as "1. A" when every one of them then has a
+    one-token answer; otherwise the line is read as written ("1. 2D shape" stays one entry).
+    """
     s = text.strip()
+    compact: set[int] = set()
+
+    def spaced(match: re.Match[str]) -> str:
+        compact.add(int(re.sub(r"\D", "", match["mark"])))
+        return f"{match['mark']}{match['p'] or '.'} {match['ans']}"
+
+    rewritten = _COMPACT_ENTRY.sub(spaced, s)
+    if compact:
+        entries = _read_entries(rewritten)
+        answers = dict(entries or [])
+        if all(n in answers and _COMPACT_ANSWER.match(answers[n]) for n in compact):
+            return entries
+    return _read_entries(s)
+
+
+def _read_entries(s: str) -> list[tuple[int, str]] | None:
     marks = list(_KEY_MARK.finditer(s))
     if not marks or marks[0].start() != 0:
         return None
@@ -130,7 +195,8 @@ def _key_entries(text: str) -> list[tuple[int, str]] | None:
     entries = []
     for index, mark in enumerate(chosen):
         end = chosen[index + 1].start() if index + 1 < len(chosen) else len(s)
-        entries.append((int(mark.group(1)), s[mark.end() : end].strip()))
+        # "1. A, 2. B": the comma or semicolon separates entries, it isn't part of the answer.
+        entries.append((int(mark.group(1)), s[mark.end() : end].strip().rstrip(",;").strip()))
     return entries
 
 
@@ -144,6 +210,24 @@ def _short_key_line(text: str) -> list[tuple[int, str]] | None:
     return entries
 
 
+def _heading_entries(text: str) -> list[tuple[int, str]] | None:
+    """Entries after a key heading on the same line ("Answer Key: 1. A 2. B").
+
+    One entry is enough only with a punctuated number ("Answers: 1. A"), so a line such as
+    "Answers: 4 or four" isn't read as a key.
+    """
+    match = _KEY_HEADING_ENTRIES.match(text)
+    if not match:
+        return None
+    rest = match["rest"]
+    entries = _key_entries(rest)
+    if not entries or any(not answer for _, answer in entries):
+        return None
+    if len(entries) == 1 and not _KEY_MARK.match(rest).group(2):
+        return None
+    return entries
+
+
 def _question_numbers(lines: list[Line]) -> set[int]:
     return {block.number for block in _blocks(lines)}
 
@@ -151,12 +235,19 @@ def _question_numbers(lines: list[Line]) -> set[int]:
 def _split_key(lines: list[Line]) -> tuple[list[Line], dict[int, str]]:
     """Separates the answer key from the questions."""
     start: int | None = None
+    first: list[tuple[int, str]] = []  # entries written on the heading line itself
     for index in range(len(lines) - 1, -1, -1):
-        if _KEY_HEADING.match(lines[index].text) and _question_numbers(lines[:index]):
+        text = lines[index].text
+        heading = _KEY_HEADING.match(text)
+        if not heading:
+            first = _heading_entries(text) or []
+        if (heading or first) and _question_numbers(lines[:index]):
             start = index
             break
     if start is not None:
         key: dict[int, str] = {}
+        for number, answer in first:
+            key.setdefault(number, answer)
         for line in lines[start + 1 :]:
             for number, answer in _key_entries(line.text) or []:
                 if answer:
@@ -187,9 +278,14 @@ def _blocks(lines: list[Line]) -> list[_Block]:
     for line in lines:
         match = _QUESTION_START.match(line.text)
         if match:
-            number = int(match.group("a") or match.group("b") or match.group("c"))
+            loose = match.group("d") is not None
+            number = int(match.group("a") or match.group("b") or match.group("c") or match["d"])
             prev = blocks[-1].number if blocks else None
-            if prev is None or prev < number <= prev + MAX_NUMBER_JUMP:
+            if loose:  # "1 -", "1 .": exactly the next number, and the first must be 1
+                accepted = number == (1 if prev is None else prev + 1)
+            else:
+                accepted = prev is None or prev < number <= prev + MAX_NUMBER_JUMP
+            if accepted:
                 blocks.append(_Block(number, [line], line.text[match.end() :]))
                 continue
         if blocks:
@@ -197,14 +293,22 @@ def _blocks(lines: list[Line]) -> list[_Block]:
     return blocks
 
 
-def _label_at_start(label: str) -> re.Pattern[str]:
+def _label_forms(label: str) -> str:
+    """ "(A)", "[A]", "A.", "A)", "A]", and "A:", "A -", "A-" except for upper-case roman
+    labels: "I:" and "I -" start lines of dialogue and verse, not options."""
     x = re.escape(label)
-    return re.compile(rf"^\s*(\({x}\)|{x}[.)])(?=\s|$)")
+    forms = rf"\({x}\)|\[{x}\]|{x}[.)\]]"
+    if label not in SCHEMES["I"]:
+        forms += rf"|{x}:|{x}\s?[{_DASH}]"
+    return forms
+
+
+def _label_at_start(label: str) -> re.Pattern[str]:
+    return re.compile(rf"^\s*({_label_forms(label)})(?=\s|$)")
 
 
 def _label_inside(label: str) -> re.Pattern[str]:
-    x = re.escape(label)
-    return re.compile(rf"(?<=\s)(\({x}\)|{x}[.)])(?=\s|$)")
+    return re.compile(rf"(?<=\s)({_label_forms(label)})(?=\s|$)")
 
 
 def _split_inline(text: str, labels: list[str], index: int) -> list[tuple[str, str]]:
@@ -252,9 +356,14 @@ def _read_block(block: _Block) -> tuple[list[str], list[_Option], str | None, li
     labels: list[str] = []
     answer: str | None = None
     texts = [block.first_text] + [line.text for line in block.lines[1:]]
-    for text in texts:
+    for line_no, text in enumerate(texts):
         match = _ANSWER_LINE.match(text)
         if match:
+            answer = answer or match.group(1).strip()
+            continue
+        # Not on the stem's first line: "1. The answer is ____." is a question.
+        match = _SHORT_ANSWER_LINE.match(text) if line_no > 0 else None
+        if match and len(match.group(1).split()) <= _SHORT_ANSWER_WORDS:
             answer = answer or match.group(1).strip()
             continue
         match = _TRAILING_ANSWER.search(text)
@@ -299,9 +408,16 @@ def _union(lines: list[Line]) -> BBox | None:
     )
 
 
+_TF_VALUES = {"true": True, "t": True, "false": False, "f": False}
+
+
+def _tf_value(text: str) -> bool | None:
+    """True for "True"/"T", False for "False"/"F" (any case, a final dot allowed)."""
+    return _TF_VALUES.get(text.casefold().rstrip("."))
+
+
 def _is_true_false(texts: list[str]) -> bool:
-    words = sorted(t.casefold().rstrip(".") for t in texts)
-    return words == ["false", "true"]
+    return len(texts) == 2 and {_tf_value(t) for t in texts} == {True, False}
 
 
 def _draft(position: int, block: _Block, key: dict[int, str]) -> Draft:
@@ -313,10 +429,8 @@ def _draft(position: int, block: _Block, key: dict[int, str]) -> Draft:
 
     if len(options) >= 2 and _is_true_false(texts):
         kind = "true_false"
-        tf_values = {
-            labels[i].casefold(): texts[i].casefold().rstrip(".") == "true" for i in range(2)
-        }
-        stem = _TF_MARKER.sub("", stem).rstrip()
+        tf_values = {labels[i].casefold(): _tf_value(texts[i]) is True for i in range(2)}
+        stem = _TF_LEAD.sub("", _TF_MARKER.sub("", stem)).strip()
         texts = []
     elif len(options) >= 2:
         kind = "mcq"
@@ -331,9 +445,9 @@ def _draft(position: int, block: _Block, key: dict[int, str]) -> Draft:
         stem = collapse(f"{stem} {option.label} {option.text}")
         texts = []
         flags.add("ambiguous_type")
-    elif _TF_MARKER.search(stem):
+    elif _TF_MARKER.search(stem) or _TF_LEAD.match(stem):
         kind = "true_false"
-        stem = _TF_MARKER.sub("", stem).rstrip()
+        stem = _TF_LEAD.sub("", _TF_MARKER.sub("", stem)).strip()
     else:
         kind = "fill_blank"
         if not _BLANK.search(stem):
@@ -372,11 +486,11 @@ def _draft(position: int, block: _Block, key: dict[int, str]) -> Draft:
 
 
 def _token(answer: str) -> str:
-    """ "(b)", "B.", "b)" -> "b"."""
+    """ "(b)", "[b]", "B.", "b)", "b]" -> "b"."""
     token = answer.strip()
-    if token.startswith("(") and token.endswith(")"):
+    if (token[:1], token[-1:]) in (("(", ")"), ("[", "]")):
         token = token[1:-1].strip()
-    return token.rstrip(".)").strip()
+    return token.rstrip(".)]").strip()
 
 
 def _map_answer(

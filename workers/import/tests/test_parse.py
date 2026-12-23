@@ -657,3 +657,414 @@ def test_cleaning_keeps_the_ocr_fields() -> None:
     drafts = parse([Line(1, "1. Wh\x00at is ____?", ocr=True, ocr_conf=0.5)])
     assert drafts[0].stem == "What is ____?"
     assert "ocr" in drafts[0].flags
+
+
+# --- More option label forms (step 4.6) -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "option_lines",
+    [
+        ["A: 3", "B: 4", "C: 5"],
+        ["A - 3", "B - 4", "C - 5"],
+        ["A- 3", "B- 4", "C- 5"],
+        ["A \u2013 3", "B \u2013 4", "C \u2013 5"],
+        ["a- 3", "b- 4", "c- 5"],
+        ["a: 3", "b: 4", "c: 5"],
+        ["[A] 3", "[B] 4", "[C] 5"],
+        ["A] 3", "B] 4", "C] 5"],
+        ["[a] 3", "[b] 4", "[c] 5"],
+        ["a] 3", "b] 4", "c] 5"],
+        ["[i] 3", "[ii] 4", "[iii] 5"],
+        ["i] 3", "ii] 4", "iii] 5"],
+        ["i: 3", "ii: 4", "iii: 5"],
+    ],
+)
+def test_more_option_label_forms(option_lines: list[str]) -> None:
+    d = one("1. What is 2 + 2?", *option_lines, "Answers", "1. 4")
+    assert d.proposed_type == "mcq"
+    assert d.stem == "What is 2 + 2?"
+    assert d.options == ["3", "4", "5"]
+    assert d.proposed_correct == {"optionId": "o2"}
+
+
+@pytest.mark.parametrize(
+    "line", ["A: 3   B: 4   C: 5", "A - 3   B - 4   C - 5", "[A] 3 [B] 4 [C] 5", "a] 3 b] 4 c] 5"]
+)
+def test_more_option_label_forms_inline(line: str) -> None:
+    d = one("1. What is 2 + 2?", line)
+    assert d.options == ["3", "4", "5"]
+
+
+def test_more_label_forms_on_the_stem_line() -> None:
+    d = one("1. What is 2 + 2? A: 3 B: 4 C: 5")
+    assert d.stem == "What is 2 + 2?"
+    assert d.options == ["3", "4", "5"]
+
+
+def test_hyphenated_words_and_colons_mid_sentence_are_not_options() -> None:
+    d = one("1. Explain how an X-ray works, using the term a: frequency ____")
+    assert d.options == []
+    assert d.stem == "Explain how an X-ray works, using the term a: frequency ____"
+
+
+def test_the_pronoun_i_with_a_colon_or_dash_is_not_an_option() -> None:
+    d = one("1. Read the dialogue.", "I: Where is the station?", "Fill in the reply ____")
+    assert d.options == []
+    assert d.stem == "Read the dialogue. I: Where is the station? Fill in the reply ____"
+    d = one("1. Read the poem.", "I - the narrator - walk alone ____")
+    assert d.options == []
+
+
+@pytest.mark.parametrize("answer", ["B", "[B]", "B]", "(b)"])
+def test_key_letter_written_like_a_bracket_label(answer: str) -> None:
+    d = one("1. What is 2 + 2?", "[A] 3", "[B] 4", "Answers", f"1. {answer}")
+    assert d.proposed_correct == {"optionId": "o2"}
+
+
+def test_true_false_from_colon_labels() -> None:
+    d = one("1. The sun is a star.", "A: True", "B: False", "Answers", "1. A")
+    assert d.proposed_type == "true_false"
+    assert d.proposed_correct == {"value": True}
+
+
+# --- More inline answer forms (step 4.6) ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Correct answer: B",
+        "Correct Answer - B",
+        "Correct: B",
+        "The answer is B",
+        "The answer is B.",
+        "The correct answer is (B)",
+        "(Correct answer: B)",
+    ],
+)
+def test_more_inline_answer_forms(line: str) -> None:
+    d = one("1. What is 2 + 2?", "A. 3", "B. 4", "C. 5", line)
+    assert d.options == ["3", "4", "5"]
+    assert d.proposed_correct == {"optionId": "o2"}
+    assert line in d.raw_text
+
+
+def test_trailing_correct_answer_on_the_stem_line() -> None:
+    d = one("1. The capital of France is ____. (Correct answer: Paris)")
+    assert d.stem == "The capital of France is ____."
+    assert d.proposed_correct == {"accepted": ["Paris"]}
+
+
+def test_the_answer_is_on_a_true_false_question() -> None:
+    d = one("1. The sun is a star. (True/False)", "The answer is True.")
+    assert d.stem == "The sun is a star."
+    assert d.proposed_correct == {"value": True}
+
+
+def test_correct_inside_an_option_is_option_text() -> None:
+    d = one("1. Which statement is right?", "A. Correct: the cell divides", "B. Wrong")
+    assert d.options == ["Correct: the cell divides", "Wrong"]
+    assert d.proposed_correct is None
+
+
+def test_correct_as_an_option_word_is_not_an_answer() -> None:
+    d = one("1. Is the sentence right?", "A. Correct", "B. Incorrect")
+    assert d.options == ["Correct", "Incorrect"]
+    assert d.proposed_correct is None
+
+
+def test_a_wrapped_line_saying_the_answer_is_stays_in_the_stem() -> None:
+    d = one("1. Explain why", "the answer is always positive when x is large ____")
+    assert d.stem == "Explain why the answer is always positive when x is large ____"
+    assert d.proposed_correct is None
+
+
+def test_correct_the_sentence_is_not_an_answer() -> None:
+    d = one("1. Correct the sentence: he go to school ____")
+    assert d.stem == "Correct the sentence: he go to school ____"
+    assert d.proposed_correct is None
+
+
+def test_a_long_correct_line_stays_in_the_stem() -> None:
+    d = one("1. Read the note.", "Correct: the meeting moved to the big hall today", "Where? ____")
+    assert d.proposed_correct is None
+    assert "Correct: the meeting moved" in d.stem
+
+
+# --- More key headings (step 4.6) -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Solutions",
+        "Solution:",
+        "Marking scheme",
+        "MARKING SCHEME:",
+        "Answers Key",
+        "Correct answers",
+        "Correct Answers:",
+        "Answer keys",
+    ],
+)
+def test_more_key_heading_forms(heading: str) -> None:
+    d = one("1. Pick", "A. x", "B. y", heading, "1. A")
+    assert d.proposed_correct == {"optionId": "o1"}
+    assert d.options == ["x", "y"]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Answer Key: 1. A 2. B",
+        "Answers: 1. A, 2. B",
+        "Solutions - 1) A 2) B",
+        "Marking scheme: 1-A 2-B",
+        "ANSWER KEY 1. A   2. B",
+    ],
+)
+def test_key_entries_on_the_heading_line(heading: str) -> None:
+    drafts = parse(lines("1. Pick", "A. x", "B. y", "2. Pick", "A. x", "B. y", heading))
+    assert [d.options for d in drafts] == [["x", "y"], ["x", "y"]]
+    assert [d.proposed_correct for d in drafts] == [{"optionId": "o1"}, {"optionId": "o2"}]
+
+
+def test_key_entries_on_the_heading_line_and_after_it() -> None:
+    drafts = parse(
+        lines("1. Pick", "A. x", "B. y", "2. Pick", "A. x", "B. y", "Answer key: 1. B", "2. A")
+    )
+    assert [d.proposed_correct for d in drafts] == [{"optionId": "o2"}, {"optionId": "o1"}]
+
+
+def test_solutions_inside_a_stem_is_not_a_heading() -> None:
+    drafts = parse(
+        lines(
+            "1. Which of these solutions is acidic?", "A. Vinegar", "B. Soap", "Solutions", "1. A"
+        )
+    )
+    assert drafts[0].stem == "Which of these solutions is acidic?"
+    assert drafts[0].proposed_correct == {"optionId": "o1"}
+
+
+def test_an_inline_answer_with_a_number_is_not_a_heading_with_entries() -> None:
+    drafts = parse(
+        lines("1. Two plus two is ____.", "2. Count the apples: ____", "Answer: 3 apples")
+    )
+    assert drafts[1].proposed_correct == {"accepted": ["3 apples"]}
+    assert drafts[0].proposed_correct is None
+
+
+def test_a_heading_word_with_one_unpunctuated_number_is_not_a_key() -> None:
+    drafts = parse(lines("1. Pick a number ____", "2. Name two numbers ____", "Answers: 4 or four"))
+    assert [d.proposed_correct for d in drafts] == [None, None]
+    assert drafts[1].stem == "Name two numbers ____ Answers: 4 or four"
+
+
+# --- More key entry forms (step 4.6) ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "1-C",
+        "1.C",
+        "1)C",
+        "1C",
+        "1 \u2013 C",
+        "1\u2013C",
+        "1. C,",
+        "Q1-C",
+        "1:C",
+        "1.c",
+        "Q.1 C",
+        "Q.1. C",
+        "Q-1 C",
+        "Q.1-C",
+        "Q.1C",
+    ],
+)
+def test_more_key_entry_forms(entry: str) -> None:
+    d = one("1. Pick", "A. x", "B. y", "C. z", "Answers", entry)
+    assert d.proposed_correct == {"optionId": "o3"}
+
+
+@pytest.mark.parametrize("heading", [["Answer key"], []])
+def test_q_dot_numbering_with_a_q_dot_key(heading: list[str]) -> None:
+    drafts = parse(
+        lines(
+            "Q.1 Capital of France?",
+            "A. Paris",
+            "B. Rome",
+            "Q.2 2 + 2?",
+            "A. 3",
+            "B. 4",
+            *heading,
+            "Q.1 A",
+            "Q.2 B",
+        )
+    )
+    assert [d.proposed_correct for d in drafts] == [{"optionId": "o1"}, {"optionId": "o2"}]
+    assert drafts[1].options == ["3", "4"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "1. A, 2. B, 3. True",
+        "1.A, 2.B, 3.True",
+        "1-A 2-B 3. True",
+        "1A 2B 3. True",
+        "1)A  2)B  3) T",
+        "1 \u2013 A   2 \u2013 B   3 \u2013 True",
+        "1.A,2.B,3.T",
+        "1. A; 2. B; 3. True",
+    ],
+)
+def test_several_compact_or_comma_separated_entries(line: str) -> None:
+    drafts = parse(
+        lines(
+            "1. Pick",
+            "A. x   B. y",
+            "2. Pick",
+            "A. x   B. y",
+            "3. The sun is a star. (T/F)",
+            "Answers",
+            line,
+        )
+    )
+    assert [d.proposed_correct for d in drafts] == [
+        {"optionId": "o1"},
+        {"optionId": "o2"},
+        {"value": True},
+    ]
+
+
+def test_compact_trailing_key_without_heading() -> None:
+    drafts = parse(lines("1. Pick", "A. x", "B. y", "2. Pick", "A. x", "B. y", "1-B", "2-A"))
+    assert [d.proposed_correct for d in drafts] == [{"optionId": "o2"}, {"optionId": "o1"}]
+    assert drafts[1].options == ["x", "y"]
+
+
+def test_lines_that_look_like_1a_are_not_a_trailing_key() -> None:
+    drafts = parse(
+        lines(
+            "1. Which room is the class in? ____",
+            "2. Which rooms are on the first floor? ____",
+            "1A or 1B",
+            "2A and 2B",
+        )
+    )
+    assert [d.proposed_correct for d in drafts] == [None, None]
+    assert drafts[1].stem == "Which rooms are on the first floor? ____ 1A or 1B 2A and 2B"
+
+
+def test_a_number_and_word_in_the_key_keeps_its_space() -> None:
+    d = one("1. Name the shape ____", "Answers", "1. 2D shape")
+    assert d.proposed_correct == {"accepted": ["2D shape"]}
+
+
+def test_a_compact_entry_needs_a_single_letter() -> None:
+    d = one("1. Name the shape ____", "Answers", "1D shapes")
+    assert d.proposed_correct is None
+
+
+# --- More question number forms (step 4.6) ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        ["Q.1 First question here?", "Q.2 Second question here?"],
+        ["Q-1 First question here?", "Q-2. Second question here?"],
+        ["Q.1) First question here?", "q-2: Second question here?"],
+        ["1 - First question here?", "2 - Second question here?"],
+        ["1 \u2013 First question here?", "2 \u2013 Second question here?"],
+        ["1- First question here?", "2- Second question here?"],
+        ["1 . First question here?", "2 . Second question here?"],
+        ["Question 1 - First question here?", "Question 2 \u2013 Second question here?"],
+        ["1. First question here?", "2 - Second question here?"],
+    ],
+)
+def test_more_question_number_forms(texts: list[str]) -> None:
+    drafts = parse(lines(*texts))
+    assert [d.stem for d in drafts] == ["First question here?", "Second question here?"]
+    assert [d.number for d in drafts] == [1, 2]
+
+
+def test_q_dash_number_mid_sentence_is_not_a_question() -> None:
+    d = one("1. What is the value of Q-1 when Q is 5? ____")
+    assert d.stem == "What is the value of Q-1 when Q is 5? ____"
+
+
+def test_a_subtraction_on_a_wrapped_line_is_not_a_question() -> None:
+    drafts = parse(lines("1. Work out the value of", "2 - 1 + 3 ____", "2. Next question ____"))
+    assert [d.number for d in drafts] == [1, 2]
+    assert drafts[0].stem == "Work out the value of 2 - 1 + 3 ____"
+
+
+def test_a_dash_number_must_follow_in_sequence() -> None:
+    drafts = parse(lines("1. First question ____", "3 - not a question", "2 - Second ____"))
+    assert [d.number for d in drafts] == [1, 2]
+    assert drafts[0].stem == "First question ____ 3 - not a question"
+
+
+def test_a_dash_number_first_question_must_be_one() -> None:
+    drafts = parse(lines("Page 4 - Science", "5 - Not a question", "1 - First question ____"))
+    assert [d.number for d in drafts] == [1]
+    assert drafts[0].stem == "First question ____"
+
+
+def test_a_space_dot_number_must_follow_in_sequence() -> None:
+    drafts = parse(lines("1 . First question ____", "7 . Seven days ____", "2 . Second ____"))
+    assert [d.number for d in drafts] == [1, 2]
+
+
+# --- More true/false forms (step 4.6) ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "1. T/F: The sun is a star.",
+        "1. (True/False) The sun is a star.",
+        "1. True or False: The sun is a star.",
+        "1. TRUE/FALSE - The sun is a star.",
+        "1. (T/F) The sun is a star.",
+        "1. (true or false): The sun is a star.",
+    ],
+)
+def test_true_false_marker_at_the_start_of_the_stem(text: str) -> None:
+    d = one(text, "Answers", "1. T")
+    assert d.proposed_type == "true_false"
+    assert d.stem == "The sun is a star."
+    assert d.proposed_correct == {"value": True}
+
+
+def test_true_or_false_words_at_the_start_without_a_mark_stay() -> None:
+    d = one("1. True or false statements are called ____.")
+    assert d.proposed_type == "fill_blank"
+    assert d.stem == "True or false statements are called ____."
+
+
+@pytest.mark.parametrize(
+    ("options", "answer", "value"),
+    [
+        (["A. T", "B. F"], "A", True),
+        (["A. T", "B. F"], "B", False),
+        (["a) F", "b) T"], "a", False),
+        (["A. T   B. F"], "F", False),
+    ],
+)
+def test_true_false_from_t_and_f_options(options: list[str], answer: str, value: bool) -> None:
+    d = one("1. The sun is a star.", *options, "Answers", f"1. {answer}")
+    assert d.proposed_type == "true_false"
+    assert d.options == []
+    assert d.stem == "The sun is a star."
+    assert d.proposed_correct == {"value": value}
+
+
+def test_t_and_f_with_a_third_option_stay_mcq() -> None:
+    d = one("1. Which letter?", "A. T", "B. F", "C. G")
+    assert d.proposed_type == "mcq"
+    assert d.options == ["T", "F", "G"]

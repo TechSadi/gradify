@@ -1,0 +1,202 @@
+{
+  "fixture": "pdf_q_dot_numbering.pdf",
+  "kind": "pdf",
+  "pageCount": 1,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which planet is the largest?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Mars"
+        },
+        {
+          "id": "o2",
+          "text": "Jupiter"
+        },
+        {
+          "id": "o3",
+          "text": "Venus"
+        },
+        {
+          "id": "o4",
+          "text": "Earth"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which part of the body pumps blood?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Lungs"
+        },
+        {
+          "id": "o2",
+          "text": "Liver"
+        },
+        {
+          "id": "o3",
+          "text": "Heart"
+        },
+        {
+          "id": "o4",
+          "text": "Brain"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What is the value of the expression 4 - 2 x 1?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "1"
+        },
+        {
+          "id": "o2",
+          "text": "2"
+        },
+        {
+          "id": "o3",
+          "text": "3"
+        },
+        {
+          "id": "o4",
+          "text": "6"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Water freezes at 0 degrees Celsius.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": []
+    },
+    {
+      "position": 5,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which gas do we need to breathe?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Oxygen"
+        },
+        {
+          "id": "o2",
+          "text": "Neon"
+        },
+        {
+          "id": "o3",
+          "text": "Helium"
+        },
+        {
+          "id": "o4",
+          "text": "Methane"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": []
+    },
+    {
+      "position": 6,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "The Moon orbits the Earth.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": []
+    },
+    {
+      "position": 7,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Bats are birds.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": false
+      },
+      "flags": []
+    },
+    {
+      "position": 8,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Lions are mammals.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": []
+    },
+    {
+      "position": 9,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "The chemical formula for water is ________.",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["H2O"]
+      },
+      "flags": []
+    },
+    {
+      "position": 10,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which force pulls objects toward the Earth?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Friction"
+        },
+        {
+          "id": "o2",
+          "text": "Magnetism"
+        },
+        {
+          "id": "o3",
+          "text": "Tension"
+        },
+        {
+          "id": "o4",
+          "text": "Gravity"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o4"
+      },
+      "flags": []
+    }
+  ]
+}

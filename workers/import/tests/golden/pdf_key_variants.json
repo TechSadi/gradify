@@ -1,0 +1,253 @@
+{
+  "fixture": "pdf_key_variants.pdf",
+  "kind": "pdf",
+  "pageCount": 1,
+  "drafts": [
+    {
+      "position": 1,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which crop is the main source of rice flour?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Maize"
+        },
+        {
+          "id": "o2",
+          "text": "Rice"
+        },
+        {
+          "id": "o3",
+          "text": "Millet"
+        },
+        {
+          "id": "o4",
+          "text": "Sorghum"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 2,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which animal gives us wool?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Goat"
+        },
+        {
+          "id": "o2",
+          "text": "Cow"
+        },
+        {
+          "id": "o3",
+          "text": "Sheep"
+        },
+        {
+          "id": "o4",
+          "text": "Pig"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 3,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "What do bees collect from flowers?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Nectar"
+        },
+        {
+          "id": "o2",
+          "text": "Seeds"
+        },
+        {
+          "id": "o3",
+          "text": "Bark"
+        },
+        {
+          "id": "o4",
+          "text": "Roots"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": []
+    },
+    {
+      "position": 4,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which tool is used to dig soil?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Sickle"
+        },
+        {
+          "id": "o2",
+          "text": "Rake"
+        },
+        {
+          "id": "o3",
+          "text": "Shears"
+        },
+        {
+          "id": "o4",
+          "text": "Hoe"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o4"
+      },
+      "flags": []
+    },
+    {
+      "position": 5,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which nutrient makes leaves green?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Calcium"
+        },
+        {
+          "id": "o2",
+          "text": "Nitrogen"
+        },
+        {
+          "id": "o3",
+          "text": "Sodium"
+        },
+        {
+          "id": "o4",
+          "text": "Iron"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o2"
+      },
+      "flags": []
+    },
+    {
+      "position": 6,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which season is best for planting most crops?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Rainy season"
+        },
+        {
+          "id": "o2",
+          "text": "Dry season"
+        },
+        {
+          "id": "o3",
+          "text": "Harmattan"
+        },
+        {
+          "id": "o4",
+          "text": "Winter"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o1"
+      },
+      "flags": []
+    },
+    {
+      "position": 7,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which of these is a cash crop?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Cassava"
+        },
+        {
+          "id": "o2",
+          "text": "Yam"
+        },
+        {
+          "id": "o3",
+          "text": "Cocoa"
+        },
+        {
+          "id": "o4",
+          "text": "Okra"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o3"
+      },
+      "flags": []
+    },
+    {
+      "position": 8,
+      "page": 1,
+      "proposedType": "true_false",
+      "stem": "Earthworms help to make soil fertile.",
+      "options": [true, false],
+      "proposedCorrect": {
+        "value": true
+      },
+      "flags": []
+    },
+    {
+      "position": 9,
+      "page": 1,
+      "proposedType": "fill_blank",
+      "stem": "The capital of France is ________.",
+      "options": [],
+      "proposedCorrect": {
+        "accepted": ["Paris"]
+      },
+      "flags": []
+    },
+    {
+      "position": 10,
+      "page": 1,
+      "proposedType": "mcq",
+      "stem": "Which farm animal lays eggs?",
+      "options": [
+        {
+          "id": "o1",
+          "text": "Goat"
+        },
+        {
+          "id": "o2",
+          "text": "Sheep"
+        },
+        {
+          "id": "o3",
+          "text": "Cow"
+        },
+        {
+          "id": "o4",
+          "text": "Hen"
+        }
+      ],
+      "proposedCorrect": {
+        "optionId": "o4"
+      },
+      "flags": []
+    }
+  ]
+}

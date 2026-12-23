@@ -24,7 +24,7 @@ also means the flag no_answer. Other flags are listed explicitly (never low_conf
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 PAGE_BREAK = "\f"
 
@@ -94,6 +94,18 @@ def mcq(number: str, stem: str, options: tuple[str, ...], correct: int | None, *
         flags=flags,
         page=page,
     )
+
+
+def blank(number: str, stem: str, correct: tuple[str, ...] | None, *, page: int = 1,
+          flags: tuple[str, ...] = (), prefix: str = "{}. ") -> Item:
+    """A fill-in-the-blank question printed on one line."""
+    return Item(printed=(prefix.format(number) + stem,), type="fill_blank", stem=stem,
+                correct=correct, flags=flags, page=page)
+
+
+def with_lines(item: Item, *extra: str) -> Item:
+    """The same question with more printed lines after it (an inline answer, say)."""
+    return replace(item, printed=item.printed + extra)
 
 
 ROMAN = ("i", "ii", "iii", "iv", "v", "vi")
@@ -458,6 +470,110 @@ FIXTURES: tuple[Fixture, ...] = (
         key=("1. B   2. E   3. F   4. B", "6. C   7. True   8. B", "9. gravity   10. D   11. A"),
     ),
 
+
+    # --- Step 4.6: forms the parser learned in the accuracy pass ----------------------------
+    # Key entries with no space ("3-A", "4.D", "6A"), an en dash, commas, and a "Marking
+    # scheme:" heading with entries on the same line.
+    Fixture(
+        name="pdf_key_variants",
+        kind="pdf",
+        page_count=1,
+        preamble=("Agriculture Quiz", "Choose the best answer."),
+        items=(
+            mcq("1", "Which crop is the main source of rice flour?",
+                ("Maize", "Rice", "Millet", "Sorghum"), 2),
+            mcq("2", "Which animal gives us wool?", ("Goat", "Cow", "Sheep", "Pig"), 3),
+            mcq("3", "What do bees collect from flowers?", ("Nectar", "Seeds", "Bark", "Roots"),
+                1, inline=(4,)),
+            mcq("4", "Which tool is used to dig soil?", ("Sickle", "Rake", "Shears", "Hoe"), 4,
+                inline=(4,)),
+            mcq("5", "Which nutrient makes leaves green?",
+                ("Calcium", "Nitrogen", "Sodium", "Iron"), 2, inline=(4,)),
+            mcq("6", "Which season is best for planting most crops?",
+                ("Rainy season", "Dry season", "Harmattan", "Winter"), 1),
+            mcq("7", "Which of these is a cash crop?", ("Cassava", "Yam", "Cocoa", "Okra"), 3,
+                inline=(2, 2)),
+            true_false("8", "Earthworms help to make soil fertile.", True),
+            blank("9", "The capital of France is ________.", ("Paris",)),
+            mcq("10", "Which farm animal lays eggs?", ("Goat", "Sheep", "Cow", "Hen"), 4,
+                inline=(4,)),
+        ),
+        key_heading="Marking scheme: 1. B, 2. C",
+        key=("3-A   4.D   5)B", "6A   7 \u2013 C", "8. True, 9. Paris, 10.D"),
+    ),
+    # Word: options labelled "A:", "A -", "[a]", "A]", "a-", and inline answers written as
+    # "Correct answer: C", "Correct: B", "The answer is True" and "(Correct answer: ...)". The
+    # other questions take their answers from a "Correct answers" key.
+    Fixture(
+        name="docx_option_colon",
+        kind="docx",
+        page_count=1,
+        preamble=("Civics Quiz",),
+        items=(
+            mcq("1", "How many regions does Ghana have?", ("Ten", "Twelve", "Sixteen", "Twenty"),
+                3, fmt="{}: {}"),
+            mcq("2", "Which body makes laws in a democracy?",
+                ("Parliament", "Police", "Army", "Courts"), 1, fmt="{} - {}"),
+            mcq("3", "What is the head of a city council called?",
+                ("Governor", "Mayor", "Chief Justice", "Minister"), 2, labels="abcdef",
+                fmt="[{}] {}"),
+            mcq("4", "How often are national elections held in Senegal?",
+                ("Every year", "Every three years", "Every five years", "Every ten years"), 3,
+                fmt="{}] {}"),
+            mcq("5", "Which document lists the rights of citizens?",
+                ("A receipt", "A passport", "A ticket", "The constitution"), 4, labels="abcdef",
+                fmt="{}- {}"),
+            mcq("6", "Which colour is on the flag of Senegal?", ("Green", "Purple", "Pink"), 1,
+                fmt="{}: {}", inline=(3,)),
+            with_lines(mcq("7", "Who leads the government in a presidential system?",
+                           ("The president", "The mayor", "The judge", "The teacher"), 1,
+                           fmt="{}: {}"), "Correct answer: A"),
+            Item(printed=("8. Voting is a right of citizens. (True/False)",
+                          "The answer is True."),
+                 type="true_false", stem="Voting is a right of citizens.", options=(True, False),
+                 correct=True),
+            with_lines(mcq("9", "What do we call money paid to the government?",
+                           ("Salary", "Tax", "Profit", "Loan"), 2, fmt="{} - {}"), "Correct: B"),
+            Item(printed=("10. The capital of Ghana is ________. (Correct answer: Accra)",),
+                 type="fill_blank", stem="The capital of Ghana is ________.", correct=("Accra",)),
+        ),
+        key_heading="Correct answers",
+        key=("1. C   2. A   3. b", "4. C   5. d   6. A"),
+    ),
+    # "Q.1", "Q-2", "3 -", "4 .", "Question 5 -" numbering, a wrapped line starting "4 - 2",
+    # true/false marked at the start of the stem and options "A. T" / "B. F", "Solutions" key.
+    Fixture(
+        name="pdf_q_dot_numbering",
+        kind="pdf",
+        page_count=1,
+        preamble=("Science Test",),
+        items=(
+            mcq("1", "Which planet is the largest?", ("Mars", "Jupiter", "Venus", "Earth"), 2,
+                prefix="Q.{} "),
+            mcq("2", "Which part of the body pumps blood?",
+                ("Lungs", "Liver", "Heart", "Brain"), 3, prefix="Q-{} "),
+            mcq("3", "What is the value of the expression 4 - 2 x 1?", ("1", "2", "3", "6"), 2,
+                prefix="{} - ", stem_lines=("What is the value of the expression",
+                                            "4 - 2 x 1?")),
+            Item(printed=("4 . T/F: Water freezes at 0 degrees Celsius.",), type="true_false",
+                 stem="Water freezes at 0 degrees Celsius.", options=(True, False), correct=True),
+            mcq("5", "Which gas do we need to breathe?",
+                ("Oxygen", "Neon", "Helium", "Methane"), 1, prefix="Question {} - "),
+            Item(printed=("6 - (True/False) The Moon orbits the Earth.",), type="true_false",
+                 stem="The Moon orbits the Earth.", options=(True, False), correct=True),
+            Item(printed=("Q.7 True or False: Bats are birds.",), type="true_false",
+                 stem="Bats are birds.", options=(True, False), correct=False),
+            Item(printed=("8 - Lions are mammals.", "  A. T", "  B. F"), type="true_false",
+                 stem="Lions are mammals.", options=(True, False), correct=True),
+            blank("9", "The chemical formula for water is ________.", ("H2O",),
+                  prefix="Question {} \u2013 "),
+            mcq("10", "Which force pulls objects toward the Earth?",
+                ("Friction", "Magnetism", "Tension", "Gravity"), 4, prefix="Q-{} "),
+        ),
+        key_heading="Solutions",
+        key=("1. B   2. C   3. B   4. True", "5. A   6. T   7. False   8. A", "9. H2O   10. D"),
+    ),
+
     # --- Scanned (image-only) pages, read with OCR -------------------------------------------
     # Every page scanned, answer key at the end of the last page.
     Fixture(
@@ -539,6 +655,90 @@ FIXTURES: tuple[Fixture, ...] = (
         key_heading="Answer Key",
         key=("1. B   2. B   3. C", "4. True   5. C"),
         scanned_pages=(1, 2, 3),
+        font_size=12,
+    ),
+    # The largest scanned file: four dense A4 pages, all image-only, every question type,
+    # the answer key at the end of page 4. Only forms the parser already read before step 4.6.
+    Fixture(
+        name="pdf_scanned_large",
+        kind="pdf",
+        page_count=4,
+        preamble=("Scanned General Knowledge Test", "Answer every question."),
+        items=(
+            mcq("1", "Which planet is called the Red Planet?",
+                ("Venus", "Mars", "Jupiter", "Saturn"), 2, flags=OCR, page=1),
+            mcq("2", "What is the capital of Ghana?",
+                ("Accra", "Kumasi", "Tamale", "Takoradi"), 1, inline=(4,), flags=OCR, page=1),
+            true_false("3", "The Sun rises in the east.", True, flags=OCR, page=1),
+            blank("4", "The largest ocean on Earth is the [blank] Ocean.", ("Pacific",), flags=OCR,
+                  page=1),
+            mcq("5", "Which animal is the tallest?",
+                ("Giraffe", "Horse", "Camel", "Zebra"), 1, inline=(4,), flags=OCR, page=1),
+            mcq("6", "Which gas do plants give off?",
+                ("Oxygen", "Nitrogen", "Helium", "Argon"), 1, flags=OCR, page=1),
+            true_false("7", "Fish breathe through gills.", True, flags=OCR, page=1),
+            mcq("8", "Which shape has three sides?",
+                ("Square", "Triangle", "Circle", "Hexagon"), 2, inline=(2, 2), flags=OCR, page=1),
+            blank("9", "Water freezes to become [blank].", ("ice",), flags=OCR, page=1),
+            mcq("10", "Which season is the coldest?",
+                ("Summer", "Spring", "Winter", "Autumn"), 3, inline=(4,), flags=OCR, page=1),
+            mcq("11", "Who wrote the play Romeo and Juliet?",
+                ("Dickens", "Shakespeare", "Austen", "Orwell"), 2, flags=OCR, page=2),
+            true_false("12", "Spiders have six legs.", False, flags=OCR, page=2),
+            mcq("13", "Which metal is used in electric wires?",
+                ("Copper", "Gold", "Iron", "Tin"), 1, inline=(4,), flags=OCR, page=2),
+            blank("14", "The opposite of hot is [blank].", ("cold",), flags=OCR, page=2),
+            mcq("15", "How many days are in a week?",
+                ("Five", "Six", "Seven", "Eight"), 3, inline=(4,), flags=OCR, page=2),
+            true_false("16", "The Moon gives off its own light.", False, flags=OCR, page=2),
+            mcq("17", "Which organ helps us breathe?",
+                ("Heart", "Lungs", "Stomach", "Kidney"), 2, flags=OCR, page=2),
+            blank("18", "A baby cat is called a [blank].", ("kitten",), flags=OCR, page=2),
+            mcq("19", "Which colour do you get by mixing blue and yellow?",
+                ("Green", "Purple", "Orange", "Brown"), 1, inline=(2, 2), flags=OCR, page=2),
+            true_false("20", "Penguins can fly.", False, flags=OCR, page=2),
+            mcq("21", "Which continent is Egypt in?",
+                ("Asia", "Europe", "Africa", "Australia"), 3, flags=OCR, page=3),
+            blank("22", "The capital of Senegal is [blank].", ("Dakar",), flags=OCR, page=3),
+            mcq("23", "Which instrument has keys?",
+                ("Drum", "Piano", "Flute", "Harp"), 2, inline=(4,), flags=OCR, page=3),
+            true_false("24", "Rain falls from clouds.", True, flags=OCR, page=3),
+            mcq("25", "Which bird cannot fly?",
+                ("Eagle", "Ostrich", "Sparrow", "Pigeon"), 2, inline=(4,), flags=OCR, page=3),
+            blank("26", "Bees make [blank].", ("honey",), flags=OCR, page=3),
+            mcq("27", "What do we call frozen rain?",
+                ("Hail", "Mist", "Dew", "Steam"), 1, flags=OCR, page=3),
+            true_false("28", "Whales are mammals.", True, flags=OCR, page=3),
+            mcq("29", "Which tool cuts paper?",
+                ("Hammer", "Scissors", "Spoon", "Brush"), 2, inline=(2, 2), flags=OCR, page=3),
+            blank("30", "The colour of the clear sky is [blank].", ("blue",), flags=OCR, page=3),
+            mcq("31", "Which country is famous for the pyramids?",
+                ("Mexico", "Egypt", "Peru", "India"), 2, flags=OCR, page=4),
+            true_false("32", "Ice is colder than steam.", True, flags=OCR, page=4),
+            mcq("33", "Which sense uses the nose?",
+                ("Sight", "Smell", "Touch", "Taste"), 2, inline=(4,), flags=OCR, page=4),
+            blank("34", "The young of a dog is a [blank].", ("puppy",), flags=OCR, page=4),
+            mcq("35", "Which number is even?",
+                ("Three", "Five", "Six", "Nine"), 3, inline=(4,), flags=OCR, page=4),
+            true_false("36", "Snakes have legs.", False, flags=OCR, page=4),
+            mcq("37", "What is the main language of Brazil?",
+                ("Spanish", "French", "English", "Portuguese"), 4, flags=OCR, page=4),
+            blank("38", "The Earth goes around the [blank].", ("Sun",), flags=OCR, page=4),
+        ),
+        key_heading="Answer Key",
+        key=(
+            "1. B   2. A   3. True   4. Pacific",
+            "5. A   6. A   7. True   8. B",
+            "9. ice   10. C   11. B   12. False",
+            "13. A   14. cold   15. C   16. False",
+            "17. B   18. kitten   19. A   20. False",
+            "21. C   22. Dakar   23. B   24. True",
+            "25. B   26. honey   27. A   28. True",
+            "29. B   30. blue   31. B   32. True",
+            "33. B   34. puppy   35. C   36. False",
+            "37. D   38. Sun",
+        ),
+        scanned_pages=(1, 2, 3, 4),
         font_size=12,
     ),
 )

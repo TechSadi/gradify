@@ -127,6 +127,23 @@ The test papers in `workers/import/tests/fixtures` and their expected drafts in 
 generated from `tests/fixture_specs.py`. After changing a spec, regenerate both from `workers/import`
 with `.venv\Scripts\python tests/make_fixtures.py`, run `pnpm format` and commit the results.
 
+`tests/test_memory.py` checks that the worker stays under `IMPORT_MAX_MEMORY_KB` on the largest
+scanned fixture. The limit only exists on Linux, so the test skips on Windows and macOS; CI runs
+it. To run it on another machine, use Docker from the root of the repo (Git Bash shown; on macOS
+use `$(pwd)` instead of `$(pwd -W)`). It copies the worker into the container, so nothing on your
+machine changes, and prints the peak memory:
+
+```sh
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W)/workers/import:/src:ro" python:3.12-slim bash -c '
+set -e
+apt-get update -qq && apt-get install -y -qq tesseract-ocr tesseract-ocr-eng > /dev/null
+mkdir /w && cd /src && tar --exclude=.venv --exclude="*.egg-info" -cf - . | tar -C /w -xf -
+cd /w && pip install -q --root-user-action=ignore ".[dev]"
+python -m pytest tests/test_memory.py -p no:cacheprovider -rs'
+```
+
+Add `-e IMPORT_MAX_MEMORY_KB=<n>` after `--rm` to try another limit.
+
 ### End-to-end tests
 
 Download the test browsers once, and again whenever Playwright is updated:
