@@ -3,7 +3,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { signIn } from './accounts';
 import { expectNoA11yViolations } from './a11y';
 import { button, choose } from './exams';
-import { exportExcel, readWorkbook, XLSX_SHEETS } from './exports';
+import { exportExcel, exportPdf, readPdfText, readWorkbook, XLSX_SHEETS } from './exports';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 import { resetJoinLimit } from './limits';
 import { joinFromPhone, type LiveExam, publishLiveExam } from './live';
@@ -263,10 +263,28 @@ test.describe('session results', () => {
     // One session of this exam: no "Across sessions" table to compare with.
     await expect(results.getByRole('heading', { name: 'Across sessions' })).toBeHidden();
 
-    // Step 5.4: Export Excel downloads the workbook; Export PDF waits for its own step. The
-    // header with both buttons still fits the phone.
-    await expect(button(results, 'Export PDF')).toBeDisabled();
+    // Step 5.4: Export Excel downloads the workbook. The header with both buttons still fits
+    // the phone.
+    await expect(button(results, 'Export PDF')).toBeVisible();
     await expect(button(results, 'Export Excel')).toBeVisible();
+    await expectNoSidewaysScroll(results);
+
+    // Step 5.5: Export PDF downloads the results report: the exam, the numbers above, the
+    // question stems and the students by rank.
+    const pdf = (await readPdfText(await exportPdf(results), testInfo)).replace(/\s+/g, ' ');
+    for (const text of [
+      'RESULTS REPORT',
+      EXAM,
+      '3 / 3',
+      'Score distribution',
+      'Which graph has no cycles?',
+      'A tree is a graph.',
+    ]) {
+      expect(pdf).toContain(text);
+    }
+    const ranks = [ALL_RIGHT, HALF_RIGHT, NOTHING].map((name) => pdf.indexOf(name));
+    expect(ranks.every((at) => at >= 0)).toBe(true);
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
     await expectNoSidewaysScroll(results);
     const workbook = await readWorkbook(await exportExcel(results), testInfo);
     expect(workbook.worksheets.map((sheet) => sheet.name)).toEqual(XLSX_SHEETS);

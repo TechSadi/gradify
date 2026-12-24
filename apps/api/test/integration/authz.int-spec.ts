@@ -15,6 +15,7 @@ import {
   createTeacher,
   createVersion,
 } from '../support/factories';
+import { pdfText } from '../support/pdfText';
 import {
   closeSockets,
   connectSocket,
@@ -49,6 +50,7 @@ const ROUTES: Route[] = [
   { method: 'get', path: '/api/sessions/:id/trends' },
   { method: 'get', path: '/api/sessions/:id/participants/:pid' },
   { method: 'get', path: '/api/sessions/:id/export.xlsx' },
+  { method: 'get', path: '/api/sessions/:id/export.pdf' },
   { method: 'get', path: '/api/exams' },
   { method: 'post', path: '/api/exams', body: () => ({ title: 'Mine', timeLimitSec: 900 }) },
   { method: 'get', path: '/api/exams/:id' },
@@ -561,7 +563,8 @@ describe('authorization matrix', () => {
 
     /**
      * Every body as JSON (when it is) and as text. A spreadsheet is a zip, so its text is the
-     * value of every cell, read back with ExcelJS: the check looks inside the file.
+     * value of every cell, read back with ExcelJS; a PDF's text is read back with pdf.js. The
+     * check looks inside the file.
      */
     function bodyOf(
       res: unknown,
@@ -585,6 +588,13 @@ describe('authorization matrix', () => {
               );
               done(null, { body: null, text: cells.join('\n') });
             },
+            (error: Error) => done(error, { body: null, text: '' }),
+          );
+          return;
+        }
+        if (type.startsWith('application/pdf')) {
+          pdfText(buffer).then(
+            ({ text }) => done(null, { body: null, text }),
             (error: Error) => done(error, { body: null, text: '' }),
           );
           return;
@@ -671,6 +681,7 @@ describe('authorization matrix', () => {
         '/api/sessions/:id/trends': 200,
         '/api/sessions/:id/participants/:pid': 200,
         '/api/sessions/:id/export.xlsx': 200,
+        '/api/sessions/:id/export.pdf': 200,
       });
 
       // The live monitor's snapshot: roster counts only.

@@ -36,6 +36,8 @@ export interface ExportStudent {
   status: AttemptStatus;
   /** Points; null until submitted. */
   score: number | null;
+  /** The Students tab's rank (shared on a tie); null until submitted. */
+  rank: number | null;
   /** Whole percent, as the Students tab; null until submitted. */
   percent: number | null;
   startedAt: Date | null;
@@ -153,6 +155,7 @@ export class ResultsService {
         status: row.status,
         score: row.score,
         percent: row.exact === null ? null : Math.round(row.exact),
+        rank: row.rank,
         startedAt: row.startedAt,
         submittedAt: row.submittedAt,
         durationSec: row.durationSec,

@@ -81,7 +81,6 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 | Grading runs only on the server against the frozen version | `modules/grading` |
 | Option ids are opaque (`o1`…), not the correct index; shuffled per attempt | `packages/shared/src/exam/shuffle.ts` |
 | Student pages and API responses: `Cache-Control: no-store`; no answer data in URLs | `common/interceptors/noStore.ts` |
-| Exam paper / answer key PDFs: owner only, audited | `modules/exports` |
 | Server-authoritative deadlines; saves after `deadlineAt + graceSec` refused; pause handled server-side (saves and the student's submit are refused while paused) | `modules/attempts`, `realtime/deadlineScheduler.ts` |
 | Idempotent submit (`submitKey`, per-attempt `keyedLock` + `SELECT … FOR UPDATE`; the server picks the reason from its own clock); autosave guarded by `clientSeq` | `attempts.service.finalize`, `saveAnswer` |
 | Immutable versions and append-only audit log enforced by DB triggers | `prisma/migrations/0002_append_only` |
@@ -92,7 +91,7 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 - Every REST body, query and param, and every socket payload, is validated with the shared **strict** zod schema (unknown keys rejected, lengths and enums bounded) before any handler runs.
 - Prisma parameterises all queries. Raw SQL (`$queryRaw`) is allowed only with tagged templates, never string concatenation; Semgrep rule enforces it.
 - Rich text: question stems allow a small Markdown subset (bold, italic, code, line breaks). Rendered with `react-markdown` + `rehype-sanitize`, no raw HTML, no images or links in v1. Nothing uses `dangerouslySetInnerHTML`.
-- Names (teacher, student, exam titles) render as React text. Excel exports give every text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return a literal leading `'` (`modules/exports/xlsx/escapeCell.ts`), so Excel shows it and never evaluates it; numbers and dates are never escaped. PDF exports draw text, never HTML.
+- Names (teacher, student, exam titles) render as React text. Excel exports give every text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return a literal leading `'` (`modules/exports/xlsx/escapeCell.ts`), so Excel shows it and never evaluates it; numbers and dates are never escaped. PDF exports (pdfmake, `modules/exports/pdf/engine.ts`) draw text, never HTML, and can reach nothing outside the process: the `http` and `https` URL protocols are unregistered, the URL policy allows only the bundled fonts (Plus Jakarta Sans, base64 in the build, loaded through a private `gradify-font://` scheme) and local file access is refused, so an exam title or a student name can never make the server fetch a URL or read a file.
 - Open redirects: `next=` parameters go through `safeNextPath` in `packages/shared` (relative paths only, no `//`, no `\`, no control characters, at most 2048 characters; anything else becomes `/dashboard`).
 - Auth forms keep their submit button disabled until React has hydrated, so an early click can't submit the form natively and put the password in the URL.
 
@@ -142,7 +141,7 @@ REST limits use a sliding window keyed by IP (`req.ip`, from `TRUST_PROXY_HOPS`;
 | `POST /api/imports` and `POST /api/imports/:id/retry` (imports started) | 10 / hour / teacher, both together |
 | `POST /api/imports/upload-url` | 30 / hour / teacher, apart from imports (an upload URL starts nothing; storage limits bound what it can store) |
 | `GET /api/imports/:id/pages/:n` (page images; every call, cached or not) | 120 / hour / teacher |
-| Exports (`GET /api/sessions/:id/export.xlsx`, later `.pdf`) | 10 / min / teacher, every format together (one `exports` bucket, counted before the ownership check) |
+| Exports (`GET /api/sessions/:id/export.xlsx` and `.pdf`) | 10 / min / teacher, every format together (one `exports` bucket shared by `.xlsx` and `.pdf`, counted before the ownership check) |
 | Publish (`POST /api/exams/:id/publish`) and Run again (`POST /api/sessions/:id/duplicate`) | 30 / hour / teacher, both together (one `publish` bucket; Run again counts before its ownership check, step 3.4) |
 
 Upstash budget: about 2 commands per limited request. Autosave and other socket traffic never touch Redis, so 500K commands a month covers hundreds of sessions.

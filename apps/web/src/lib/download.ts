@@ -1,16 +1,14 @@
 import { authedFetch } from './api';
 
-const FALLBACK = 'export.xlsx';
-
 /** Drops any folder part: the browser picks the folder, never the server. */
 const baseName = (name: string) => name.split(/[\\/]/).pop()?.trim() ?? '';
 
 /**
  * The file name in a Content-Disposition header: the UTF-8 `filename*` first, then the plain
- * `filename`, then "export.xlsx".
+ * `filename`, then `fallback` (such as "export.xlsx" or "export.pdf").
  */
-export function filenameFromDisposition(header: string | null): string {
-  if (!header) return FALLBACK;
+export function filenameFromDisposition(header: string | null, fallback: string): string {
+  if (!header) return fallback;
   const encoded = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/.exec(header)?.[1];
   if (encoded) {
     try {
@@ -22,16 +20,17 @@ export function filenameFromDisposition(header: string | null): string {
   }
   const plain = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/.exec(header);
   const name = baseName(plain?.[1] ?? plain?.[2] ?? '');
-  return name || FALLBACK;
+  return name || fallback;
 }
 
 /**
- * Downloads a file from /api as the signed-in teacher and saves it under the server's name.
+ * Downloads a file from /api as the signed-in teacher and saves it under the server's name,
+ * or under `fallbackName` when the server sends none.
  * Throws ApiError (such as RATE_LIMITED, 429) or NetworkError, as api() does.
  */
-export async function downloadFile(path: string): Promise<void> {
+export async function downloadFile(path: string, fallbackName: string): Promise<void> {
   const res = await authedFetch(path);
-  const name = filenameFromDisposition(res.headers.get('Content-Disposition'));
+  const name = filenameFromDisposition(res.headers.get('Content-Disposition'), fallbackName);
   const url = URL.createObjectURL(await res.blob());
   const link = document.createElement('a');
   link.href = url;

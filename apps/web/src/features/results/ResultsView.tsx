@@ -85,7 +85,7 @@ export function ResultsView({ sessionId }: { sessionId: string }) {
   const { data } = results;
   const underWay = data ? isUnderWay(data.session) : false;
   const [tab, setTab] = useState<ResultsTab>('overview');
-  useResultsLiveUpdates(sessionId, underWay, data?.summary.submitted);
+  useResultsLiveUpdates(sessionId, underWay, data?.summary.submitted, data?.summary.participants);
 
   if (!data) {
     return (

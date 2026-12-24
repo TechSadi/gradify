@@ -182,7 +182,12 @@ export function SubmissionsScreen({ sessionId }: { sessionId: string }) {
 
   const session = results.data?.session;
   const underWay = session ? isUnderWay(session) : false;
-  useResultsLiveUpdates(sessionId, underWay, results.data?.summary.submitted);
+  useResultsLiveUpdates(
+    sessionId,
+    underWay,
+    results.data?.summary.submitted,
+    results.data?.summary.participants,
+  );
 
   const selected = searchParams.get(STUDENT_PARAM);
   const goTo = (participantId: string | null) => {

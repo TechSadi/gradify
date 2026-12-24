@@ -136,14 +136,14 @@ Routes for each screen are in `docs/design/DESIGN-NOTES.md` › Screen inventory
 | Grading | Instant automatic marking against the frozen version | No |
 | Analytics | Submitted, average, median, highest, average time, score distribution, per-question % correct, discrimination, most common wrong answer, time per question, per-student list, trends across sessions of the same exam | Live while running |
 | Submissions | Student list with score and monitoring flags, filters, details pop-up (times, marks, how it ended, rank, flags) | No |
-| Exports | Results + analytics as Excel and PDF; exam paper and answer key as PDF | No |
+| Exports | Results + analytics as Excel and PDF | No |
 | Monitoring | Off / Standard / Strict: tab/focus changes, blocked copy/paste/right-click, multiple devices, fullscreen (Strict), optional auto-submit after N violations (Strict), per-student timeline | Yes |
 | Limits and usage | Free-plan meters, warning at 80%, soft block at 100% that never interrupts a running exam | No |
 | Audit log | Sign-ins, publishing, session start/pause/end, submits, exports, account deletion | No |
 | Notifications (email) | Results ready (scheduled), import finished, usage warning; each toggleable | No |
 | Polish | Light and dark mode, responsive phone layouts, reconnects automatically, reduced motion, keyboard and screen-reader friendly | — |
 
-**Left for later (do not build in v1):** multi-answer MCQ, essay or short-answer manual grading, showing correct answers or feedback to students, webcam/microphone/AI proctoring, LMS integrations (Google Classroom, Moodle), schools and multi-teacher organisations, co-teachers, payments and the Pro plan, native mobile apps, languages other than English, student accounts or history, question banks with tags (see Open questions).
+**Left for later (do not build in v1):** multi-answer MCQ, essay or short-answer manual grading, showing correct answers or feedback to students, webcam/microphone/AI proctoring, LMS integrations (Google Classroom, Moodle), schools and multi-teacher organisations, co-teachers, payments and the Pro plan, native mobile apps, languages other than English, student accounts or history, question banks with tags (see Open questions), exam paper and answer key PDFs.
 
 ## Free-plan limits
 
@@ -241,7 +241,7 @@ Each milestone ends with something a teacher can use, and every screen must matc
 2. **Core exam engine (days 3–7).** Create exam, builder with all three question types, validation and Publish checklist, preview, publish (scheduled mode first), join page, student exam with autosave, server timer, 1-minute sound, auto-submit, idempotent submit, score screen, grading.
 3. **Live and scheduled (days 7–10).** Live classroom (lobby, roster rows, start/pause/resume/end), Socket.IO gateway, sessions page, scheduled windows and boot recovery, randomization, error states, offline queue, reconnect banner. **Gate: demo to lecturers and run one real class quiz (~week 2).**
 4. **Import and OCR (week 3–4).** Upload to B2, Python worker in the Docker image, processing screen, side-by-side review, flags, approve into exam. **Gate: lecturers use it in their courses.**
-5. **Analytics and exports (week 5).** Results tabs, distribution, question stats, submissions list + details pop-up, Excel and PDF exports, exam paper/answer key PDF.
+5. **Analytics and exports (week 5).** Results tabs, distribution, question stats, submissions list + details pop-up, Excel and PDF exports.
 6. **Monitoring and limits (week 6).** Off/Standard/Strict, integrity events and reports, flags in roster and submissions, usage counters, meters, soft blocks, emails, audit log.
 7. **Hardening and launch (weeks 7–8).** Load test 150 students per session on the free stack, security pass and fixes (`docs/SECURITY.md` checklist), accessibility pass, backup restore drill, privacy policy and terms, `docs/DEPLOY.md`, production deploy.
 

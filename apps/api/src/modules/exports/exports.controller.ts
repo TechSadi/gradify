@@ -23,4 +23,18 @@ export class ExportsController {
   ): Promise<void> {
     await this.exports.resultsXlsx(user.id, id, query.tz ?? 'UTC', res);
   }
+
+  /**
+   * The printable results report (pdfmake, no browser): summary, score distribution, questions
+   * and students. Start and generation times in `tz`, UTC when absent. Aggregates and totals only.
+   */
+  @Get(':id/export.pdf')
+  async resultsPdf(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', uuidParam) id: string,
+    @Query(new ZodValidationPipe(exportQuerySchema)) query: ExportQuery,
+    @Res() res: Response,
+  ): Promise<void> {
+    await this.exports.resultsPdf(user.id, id, query.tz ?? 'UTC', res);
+  }
 }

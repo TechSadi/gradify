@@ -180,8 +180,9 @@ function isIanaZone(timeZone: string): boolean {
 }
 
 /**
- * GET /api/sessions/:id/export.xlsx query. `tz` is the teacher's time zone, for the start and
- * submit times in the sheet (Excel dates carry no zone); UTC when absent.
+ * GET /api/sessions/:id/export.xlsx and export.pdf query. `tz` is the teacher's time zone, for
+ * the start and submit times in the sheet (Excel dates carry no zone) and the start and generation
+ * times in the PDF report, and for the date in the filename; UTC when absent.
  */
 export const exportQuerySchema = z.strictObject({
   tz: z.string().min(1).max(64).refine(isIanaZone, 'Unknown time zone.').optional(),

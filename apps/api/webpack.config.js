@@ -13,6 +13,12 @@ module.exports = (options) => ({
       ...(options.module?.rules ?? []),
       // Data files such as the breached-password list are bundled as strings.
       { test: /\.txt$/, type: 'asset/source' },
+      // The PDF fonts are bundled as base64 strings (test/support/binaryTransform.js in Jest).
+      {
+        test: /\.ttf$/,
+        type: 'asset/inline',
+        generator: { dataUrl: (content) => content.toString('base64') },
+      },
     ],
   },
 });

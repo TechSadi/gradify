@@ -3,7 +3,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { signIn, WEB_URL } from './accounts';
 import { expectNoA11yViolations } from './a11y';
 import { button, choose } from './exams';
-import { exportExcel } from './exports';
+import { exportExcel, exportPdf, readPdfText } from './exports';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 import { resetJoinLimit } from './limits';
 import { joinFromPhone, type LiveExam, publishLiveExam, spaced } from './live';
@@ -150,9 +150,12 @@ test.describe('student submissions', () => {
       'href',
       resultsPathOf(exam.livePath),
     );
-    // Step 5.4: Export Excel downloads the workbook; Export PDF waits for its own step.
-    await expect(button(subs, 'Export PDF')).toBeDisabled();
+    // Step 5.4: Export Excel downloads the workbook. Step 5.5: Export PDF downloads the
+    // results report, with the exam and its students.
     await exportExcel(subs);
+    const pdf = (await readPdfText(await exportPdf(subs), testInfo)).replace(/\s+/g, ' ');
+    for (const text of [EXAM, FINISHER, STAYER]) expect(pdf).toContain(text);
+    await expectNoSidewaysScroll(subs);
 
     // Ranked: the finisher first. Nobody was flagged. The session has ended: no row menus.
     await expect(studentRows(subs)).toHaveCount(2);

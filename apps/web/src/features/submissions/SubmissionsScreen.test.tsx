@@ -85,8 +85,8 @@ describe('SubmissionsScreen', () => {
     expect(within(breadcrumb).getByRole('link', { name: 'Analytics' }).getAttribute('href')).toBe(
       '/analytics',
     );
-    expect(screen.getByRole('button', { name: 'Export PDF' })).toHaveProperty('disabled', true);
-    // PDF arrives in step 5.5; Excel downloads (features/exports).
+    // Both exports download (features/exports).
+    expect(screen.getByRole('button', { name: 'Export PDF' })).toHaveProperty('disabled', false);
     expect(screen.getByRole('button', { name: 'Export Excel' })).toHaveProperty('disabled', false);
 
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([

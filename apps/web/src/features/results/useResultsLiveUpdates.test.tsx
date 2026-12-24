@@ -88,6 +88,50 @@ describe('useResultsLiveUpdates', () => {
     expect(refreshes()).toBe(1);
   });
 
+  it('fetches again when a student joins, so the submissions list follows the roster', async () => {
+    renderHook(() => useResultsLiveUpdates(SESSION_ID, true, 2, 12), { wrapper });
+    await fake.connect();
+
+    await fake.send('roster:update', update(2));
+    expect(refreshes()).toBe(0);
+    await fake.send('roster:update', { ...update(2), counts: { ...counts(2), joined: 13 } });
+    expect(refreshes()).toBe(1);
+  });
+
+  it('fetches again when a student gets a new monitoring flag, not on progress alone', async () => {
+    renderLive({ isUnderWay: true, submitted: 2 });
+    await fake.connect();
+    const row = (flagCount: number, answered: number) => ({
+      participantId: OTHER_ID,
+      name: 'Awa',
+      joinedAt: 1,
+      submittedAt: null,
+      status: 'answering' as const,
+      answered,
+      total: 10,
+      score: null,
+      flagCount,
+      lastFlag: flagCount === 0 ? null : { type: 'tab_hidden' as const, at: 2 },
+    });
+
+    await fake.send('roster:update', { ...update(2), rows: [row(0, 1)] });
+    await fake.send('roster:update', { ...update(2), rows: [row(0, 2)] });
+    expect(refreshes()).toBe(0);
+    await fake.send('roster:update', {
+      ...update(2),
+      counts: { ...counts(2), flagged: 1 },
+      rows: [row(1, 2)],
+    });
+    expect(refreshes()).toBe(1);
+    // A second flag for the same student leaves `flagged` at 1 but still changes the row.
+    await fake.send('roster:update', {
+      ...update(2),
+      counts: { ...counts(2), flagged: 1 },
+      rows: [row(2, 2)],
+    });
+    expect(refreshes()).toBe(2);
+  });
+
   it('marks the students and trends stale along with the results', async () => {
     client.setQueryData(studentsKey(SESSION_ID), { students: [] });
     client.setQueryData(trendsKey(SESSION_ID), { sessions: [] });

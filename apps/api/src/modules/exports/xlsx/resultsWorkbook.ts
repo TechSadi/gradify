@@ -1,13 +1,8 @@
 import type { Writable } from 'node:stream';
-import {
-  ATTEMPT_STATUS_LABELS,
-  QUESTION_TYPE_LABELS,
-  type SessionMode,
-  type SessionState,
-  SUBMIT_REASON_LABELS,
-} from '@gradify/shared';
+import { ATTEMPT_STATUS_LABELS, QUESTION_TYPE_LABELS, SUBMIT_REASON_LABELS } from '@gradify/shared';
 import ExcelJS from 'exceljs';
 import type { ExportStudent, ResultsExport } from '../../results/results.service';
+import { MODE_LABELS, STATE_LABELS } from '../labels';
 import { toWallClock } from '../timezone';
 import { escapeCell } from './escapeCell';
 
@@ -18,17 +13,6 @@ const FORMAT = {
   duration: '[h]:mm:ss',
   discrimination: '0.00',
 } as const;
-
-/** The Results page's names for the modes. */
-const MODE_LABELS: Record<SessionMode, string> = { live: 'Live classroom', scheduled: 'Scheduled' };
-const STATE_LABELS: Record<SessionState, string> = {
-  lobby: 'Lobby',
-  running: 'Running',
-  paused: 'Paused',
-  scheduled: 'Scheduled',
-  open: 'Open',
-  ended: 'Ended',
-};
 
 type Value = string | number | Date | null;
 /** A cell: its value and, for numbers and dates, the format Excel shows it in. */

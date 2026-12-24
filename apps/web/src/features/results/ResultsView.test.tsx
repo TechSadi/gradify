@@ -62,8 +62,8 @@ describe('ResultsView', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Hardest questions' })).toBeDefined();
     expect(await screen.findByRole('heading', { level: 2, name: 'Across sessions' })).toBeDefined();
     expect(screen.getByRole('link', { name: 'Back to overview' })).toBeDefined();
-    // PDF arrives in step 5.5; Excel downloads (features/exports). No socket when closed.
-    expect(screen.getByRole('button', { name: 'Export PDF' })).toHaveProperty('disabled', true);
+    // Both exports download (features/exports). No socket when closed.
+    expect(screen.getByRole('button', { name: 'Export PDF' })).toHaveProperty('disabled', false);
     expect(screen.getByRole('button', { name: 'Export Excel' })).toHaveProperty('disabled', false);
     expect(screen.getByRole('link', { name: 'Student submissions' })).toBeDefined();
     expect(screen.queryByText('Live')).toBeNull();
