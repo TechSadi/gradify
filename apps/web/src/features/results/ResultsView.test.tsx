@@ -143,6 +143,15 @@ describe('ResultsView', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Score distribution' })).toBeDefined();
   });
 
+  it('links to the student submissions from the header', async () => {
+    stubApi({ ...OTHERS, [ROUTE]: () => jsonResponse(200, CLOSED) });
+    renderWithQuery(<ResultsView sessionId={SESSION_ID} />);
+
+    const link = await screen.findByRole('link', { name: 'Student submissions' });
+    expect(link.getAttribute('href')).toBe(`/sessions/${SESSION_ID}/submissions`);
+    expect(link.closest('header')).not.toBeNull();
+  });
+
   it.each([
     [404, 'NOT_FOUND'],
     [400, 'VALIDATION_ERROR'],

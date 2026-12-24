@@ -2,13 +2,16 @@
 
 import type { SessionResults } from '@gradify/shared';
 import { ChartNoAxesColumn, SearchX } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 import { EmptyState } from '@/components/common/EmptyState';
 import { LoadError } from '@/components/common/LoadError';
 import { StatusPill } from '@/components/common/StatusPill';
 import { FocusHeader } from '@/components/layout/FocusHeader';
+import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { SUBMISSIONS } from '@/features/submissions/messages';
 import { ApiError } from '@/lib/api';
 import { useSessionResults } from './api';
 import { isUnderWay, subtitleOf } from './format';
@@ -118,7 +121,11 @@ export function ResultsView({ sessionId }: { sessionId: string }) {
         subtitle={subtitleOf(data.session, new Date())}
         status={underWay ? <StatusPill status="live" /> : undefined}
         tabs={<ResultsTabs />}
-      />
+      >
+        <Button asChild variant="secondary" size="sm">
+          <Link href={`/sessions/${sessionId}/submissions`}>{SUBMISSIONS.page}</Link>
+        </Button>
+      </FocusHeader>
       <main className={COLUMN}>
         <ResultsStats summary={data.summary} />
         <TabsContent value="overview" className="pt-0">

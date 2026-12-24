@@ -1,4 +1,7 @@
 import {
+  PARTICIPANT_FLAG_TYPES,
+  type ParticipantDetails,
+  participantDetailsSchema,
   RESULTS_TRENDS_LIMIT,
   type SessionResults,
   sessionResultsSchema,
@@ -75,49 +78,13 @@ export class ResultsService {
    */
   async studentsFor(ownerId: string, sessionId: string): Promise<SessionStudents> {
     await this.ownedSession(ownerId, sessionId);
-    const participants = await this.prisma.participant.findMany({
-      where: { sessionId },
-      select: {
-        id: true,
-        name: true,
-        attempt: {
-          select: {
-            status: true,
-            score: true,
-            maxScore: true,
-            durationSec: true,
-            submitReason: true,
-            violationCount: true,
-          },
-        },
-      },
-    });
-
-    const rows = participants.map(({ id, name, attempt }) => {
-      const done = attempt?.status === 'submitted' && attempt.score !== null;
-      const score = done ? toHundredths(attempt.score!) : null;
-      const maxScore = done ? toHundredths(attempt.maxScore) : null;
-      return {
-        participantId: id,
-        name,
-        status: attempt?.status ?? 'not_started',
-        score: score === null ? null : score / 100,
-        maxScore: maxScore === null ? null : maxScore / 100,
-        exact: score === null || maxScore === null ? null : percentOf({ score, maxScore }),
-        durationSec: done ? attempt.durationSec : null,
-        submitReason: done ? attempt.submitReason : null,
-        violationCount: attempt?.violationCount ?? 0,
-      };
-    });
-    const ranked = rows.filter((row) => row.exact !== null);
-    const ranks = rankOf(ranked.map((row) => row.exact!));
-    const rankById = new Map(ranked.map((row, index) => [row.participantId, ranks[index]!]));
+    const rows = await this.rankedRows(sessionId);
 
     const students = rows
-      .map(({ exact, ...row }) => ({
+      .map(({ exact, rank, ...row }) => ({
         ...row,
         percent: exact === null ? null : Math.round(exact),
-        rank: rankById.get(row.participantId) ?? null,
+        rank,
       }))
       .sort(
         (a, b) =>
@@ -127,6 +94,67 @@ export class ResultsService {
       );
     // Strict: a per-question field could not get through.
     return sessionStudentsSchema.parse({ students });
+  }
+
+  /**
+   * The "Student details" pop-up: one participant's totals, times, rank and counted monitoring
+   * events. A participant of another session, or another teacher's session, is not found. Reads
+   * no answers at all.
+   */
+  async participantDetails(
+    ownerId: string,
+    sessionId: string,
+    participantId: string,
+  ): Promise<ParticipantDetails> {
+    const participant = await this.prisma.participant.findFirst({
+      where: { id: participantId, sessionId, session: { ownerId } },
+      select: {
+        id: true,
+        session: { select: { joinCode: true, version: { select: { totalPoints: true } } } },
+        attempt: {
+          select: {
+            startedAt: true,
+            submittedAt: true,
+            maxScore: true,
+            integrityEvents: {
+              where: { type: { in: [...PARTICIPANT_FLAG_TYPES] } },
+              select: { type: true, at: true, durationMs: true },
+              orderBy: [{ at: 'asc' }, { id: 'asc' }],
+            },
+          },
+        },
+      },
+    });
+    if (!participant) throw new AppError('NOT_FOUND');
+
+    // The same rows and ranking as the Students tab, so the rank is the one shown there.
+    const rows = await this.rankedRows(sessionId);
+    const row = rows.find(({ participantId: id }) => id === participant.id);
+    if (!row) throw new AppError('NOT_FOUND');
+    const { attempt } = participant;
+
+    // Strict: a per-question field could not get through.
+    return participantDetailsSchema.parse({
+      participantId: row.participantId,
+      name: row.name,
+      joinCode: participant.session.joinCode,
+      status: row.status,
+      score: row.score,
+      maxScore: toHundredths(attempt?.maxScore ?? participant.session.version.totalPoints) / 100,
+      percent: row.exact === null ? null : Math.round(row.exact),
+      startedAt: attempt?.startedAt?.toISOString() ?? null,
+      submittedAt: attempt?.submittedAt?.toISOString() ?? null,
+      durationSec: row.durationSec,
+      submitReason: row.submitReason,
+      rank: row.rank,
+      rankedCount: rows.filter(({ rank }) => rank !== null).length,
+      violationCount: row.violationCount,
+      flags: (attempt?.integrityEvents ?? []).map(({ type, at, durationMs }) => ({
+        type,
+        at: at.toISOString(),
+        durationMs,
+      })),
+    });
   }
 
   /**
@@ -184,6 +212,52 @@ export class ResultsService {
         };
       }),
     });
+  }
+
+  /**
+   * Every participant of the session with the attempt's totals, the exact percent and the rank
+   * (competition ranking on the exact percent; null until submitted). Unsorted. The caller has
+   * checked ownership. Reads no answers.
+   */
+  private async rankedRows(sessionId: string) {
+    const participants = await this.prisma.participant.findMany({
+      where: { sessionId },
+      select: {
+        id: true,
+        name: true,
+        attempt: {
+          select: {
+            status: true,
+            score: true,
+            maxScore: true,
+            durationSec: true,
+            submitReason: true,
+            violationCount: true,
+          },
+        },
+      },
+    });
+
+    const rows = participants.map(({ id, name, attempt }) => {
+      const done = attempt?.status === 'submitted' && attempt.score !== null;
+      const score = done ? toHundredths(attempt.score!) : null;
+      const maxScore = done ? toHundredths(attempt.maxScore) : null;
+      return {
+        participantId: id,
+        name,
+        status: attempt?.status ?? 'not_started',
+        score: score === null ? null : score / 100,
+        maxScore: maxScore === null ? null : maxScore / 100,
+        exact: score === null || maxScore === null ? null : percentOf({ score, maxScore }),
+        durationSec: done ? attempt.durationSec : null,
+        submitReason: done ? attempt.submitReason : null,
+        violationCount: attempt?.violationCount ?? 0,
+      };
+    });
+    const ranked = rows.filter((row) => row.exact !== null);
+    const ranks = rankOf(ranked.map((row) => row.exact!));
+    const rankById = new Map(ranked.map((row, index) => [row.participantId, ranks[index]!]));
+    return rows.map((row) => ({ ...row, rank: rankById.get(row.participantId) ?? null }));
   }
 
   /** Another teacher's session is not found, like one that doesn't exist. */

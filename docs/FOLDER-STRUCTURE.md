@@ -165,7 +165,9 @@ gradify/
 │           │   ├── home/  auth/  dashboard/  exams/  publish/  preview/
 │           │   ├── builder/          # Builder, QuestionCard (drag, store) around QuestionCardBody (shared with the import review), QuestionEditor, AnswerChoices…
 │           │   ├── import/           # ImportScreen + UploadStep, ImportJobScreen, ProcessingStep, ImportFailed, ReviewScreen, PageViewer, DraftCard, DraftBadges, ReviewFooter, ImportDone, api.ts, useUpload, useImportUpdates, importFixtures, messages.ts
-│           │   ├── sessions/  results/  submissions/  settings/
+│           │   ├── sessions/  results/  settings/
+│           │   ├── submissions/      # SubmissionsScreen, SubmissionRow (row menu), StudentDetailsDialog (?student=), useAllowRejoin, api.ts, format.ts, messages.ts
+│           │   ├── analytics/        # AnalyticsScreen: the /analytics index (SessionsTable variant "analytics")
 │           │   ├── live/             # LiveView, LiveLobby, LiveRunning (stats, Pause/Resume, End dialog, Cancel session, Exam ended), RosterTable, RosterStatusPill, useLiveSession, liveReducer, liveFixtures, messages.ts
 │           │   ├── join/             # JoinFlow, JoinCard, Lobby (waiting room with lobby:count)
 │           │   ├── exam/             # ExamView, QuestionCard, QuestionNavigator, useAttempt, useAnswer, useSubmit, SubmitDialog, offlineQueue (IndexedDB), retry (automatic retries of reads), useServerClock, TimerPill, PausedOverlay, monitoring/

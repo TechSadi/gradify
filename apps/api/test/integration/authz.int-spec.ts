@@ -46,6 +46,7 @@ const ROUTES: Route[] = [
   { method: 'get', path: '/api/sessions/:id/results' },
   { method: 'get', path: '/api/sessions/:id/students' },
   { method: 'get', path: '/api/sessions/:id/trends' },
+  { method: 'get', path: '/api/sessions/:id/participants/:pid' },
   { method: 'get', path: '/api/exams' },
   { method: 'post', path: '/api/exams', body: () => ({ title: 'Mine', timeLimitSec: 900 }) },
   { method: 'get', path: '/api/exams/:id' },
@@ -185,7 +186,7 @@ describe('authorization matrix', () => {
 
   /**
    * A teacher with one exam of one question, ready to publish, and an ended live session of it
-   * (the id that session routes use).
+   * (the id that session routes use) with one participant (the id of `:pid`).
    */
   const createOwner = async (emailVerifiedAt: Date | null = new Date()) => {
     const teacher = await createTeacher(db.prisma, { emailVerifiedAt });
@@ -197,22 +198,27 @@ describe('authorization matrix', () => {
       state: 'ended',
       endedAt: new Date(),
     });
+    const participant = await createParticipant(db.prisma, session.id);
     return {
       teacherId: teacher.id,
       examId: exam.id,
       questionId: question.id,
       sessionId: session.id,
+      participantId: participant.id,
       token: tokens.signAccess(teacher),
     };
   };
 
   const call = (
     route: Route,
-    ids: { examId: string; questionId: string; sessionId: string },
+    ids: { examId: string; questionId: string; sessionId: string; participantId?: string },
     token?: string,
   ) => {
     const id = route.path.startsWith('/api/sessions/') ? ids.sessionId : ids.examId;
-    const path = route.path.replace(':questionId', ids.questionId).replace(':id', id);
+    const path = route.path
+      .replace(':pid', ids.participantId ?? randomUUID())
+      .replace(':questionId', ids.questionId)
+      .replace(':id', id);
     const req = t.http()[route.method](path);
     if (token !== undefined) void req.set('Authorization', `Bearer ${token}`);
     return route.body ? req.send(route.body(ids.questionId)) : req;
@@ -334,6 +340,18 @@ describe('authorization matrix', () => {
 
       expect(res.body.error.code).toBe('NOT_FOUND');
       expect([await examsOf(a), await examsOf(b)]).toEqual(before);
+    },
+  );
+
+  it.each(having(':pid'))(
+    '%s hides another teacher’s participant inside my session',
+    async (_name, route) => {
+      const a = await createOwner();
+      const b = await createOwner();
+
+      const res = await call(route, { ...a, participantId: b.participantId }, a.token).expect(404);
+
+      expect(res.body.error.code).toBe('NOT_FOUND');
     },
   );
 
@@ -547,6 +565,7 @@ describe('authorization matrix', () => {
         { text: 'shared wrong', optionId: 'o2', value: true, score: 3 },
         { text: 'shared wrong', optionId: 'o3', value: true, score: 1 },
       ];
+      const participantIds: string[] = [];
       for (const student of students) {
         const attempt = await createAttempt(db.prisma, exam.session, {
           status: 'submitted',
@@ -557,6 +576,7 @@ describe('authorization matrix', () => {
           durationSec: 600,
           submitReason: 'student',
         });
+        participantIds.push(attempt.participantId);
         const answers = [
           {
             questionId: mcq!.id,
@@ -589,6 +609,8 @@ describe('authorization matrix', () => {
         const prefix = Object.keys(ids).find((start) => template.startsWith(start));
         const path = template
           .replace(':id', prefix ? ids[prefix]! : randomUUID())
+          // The student who typed the sentinel.
+          .replace(':pid', participantIds[0]!)
           .replace(/:[a-zA-Z]+/g, '1');
         const res = await t.http().get(path).set('Authorization', `Bearer ${token}`);
         statuses[template] = res.status;
@@ -602,6 +624,7 @@ describe('authorization matrix', () => {
         '/api/sessions/:id/results': 200,
         '/api/sessions/:id/students': 200,
         '/api/sessions/:id/trends': 200,
+        '/api/sessions/:id/participants/:pid': 200,
       });
 
       // The live monitor's snapshot: roster counts only.

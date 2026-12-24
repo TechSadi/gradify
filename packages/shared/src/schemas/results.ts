@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { JOIN_CODE_LENGTH } from '../constants';
+import type { ClientIntegrityEventType } from '../types/realtime';
 import { SESSION_MODES, SESSION_STATES } from './exam';
 import { QUESTION_TYPES } from './question';
 import { ATTEMPT_STATUSES, SUBMIT_REASONS } from './student';
@@ -95,6 +97,53 @@ export type StudentRow = z.infer<typeof studentRowSchema>;
 
 export const sessionStudentsSchema = z.strictObject({ students: z.array(studentRowSchema) });
 export type SessionStudents = z.infer<typeof sessionStudentsSchema>;
+
+/**
+ * The monitoring events that count as violations (`attempts.violationCount`): tab changes,
+ * window blur and leaving full screen (docs/ARCHITECTURE.md, Monitoring). The others are
+ * recorded but never counted, so they are not flags.
+ */
+export const PARTICIPANT_FLAG_TYPES = [
+  'tab_hidden',
+  'window_blur',
+  'fullscreen_exit',
+] as const satisfies readonly ClientIntegrityEventType[];
+export type ParticipantFlagType = (typeof PARTICIPANT_FLAG_TYPES)[number];
+
+/** One counted monitoring event of a student, oldest first. `durationMs` when it was measured. */
+export const participantFlagSchema = z.strictObject({
+  type: z.enum(PARTICIPANT_FLAG_TYPES),
+  at: z.iso.datetime(),
+  durationMs: count.nullable(),
+});
+export type ParticipantFlag = z.infer<typeof participantFlagSchema>;
+
+/**
+ * GET /api/sessions/:id/participants/:pid, for the session's owner: the "Student details" pop-up
+ * of the submissions page. The attempt's totals, times and flags, never a per-question answer.
+ * Strict. Score fields, `submitReason` and `rank` are null until the attempt is submitted;
+ * `maxScore` is the version's total. `rank` is the one of the Students tab, out of
+ * `rankedCount` ranked (submitted) students.
+ */
+export const participantDetailsSchema = z.strictObject({
+  participantId: z.uuid(),
+  name: z.string(),
+  joinCode: z.string().regex(new RegExp(`^\\d{${JOIN_CODE_LENGTH}}$`)),
+  status: z.enum(ATTEMPT_STATUSES),
+  /** Points, at most two decimals. */
+  score: z.number().min(0).nullable(),
+  maxScore: z.number().min(0),
+  percent,
+  startedAt: z.iso.datetime().nullable(),
+  submittedAt: z.iso.datetime().nullable(),
+  durationSec: count.nullable(),
+  submitReason: z.enum(SUBMIT_REASONS).nullable(),
+  rank: z.int().positive().nullable(),
+  rankedCount: count,
+  violationCount: count,
+  flags: z.array(participantFlagSchema),
+});
+export type ParticipantDetails = z.infer<typeof participantDetailsSchema>;
 
 /**
  * GET /api/sessions/:id/trends, for the session's owner: the average and median of the most

@@ -10,11 +10,12 @@ const Dialog = DialogPrimitive.Root;
 const DialogTrigger = DialogPrimitive.Trigger;
 const DialogClose = DialogPrimitive.Close;
 
-function DialogContent({
-  className,
-  children,
-  ...props
-}: ComponentProps<typeof DialogPrimitive.Content>) {
+interface DialogContentProps extends ComponentProps<typeof DialogPrimitive.Content> {
+  /** Restyles the × button, such as the student details card's round bordered one. */
+  closeClassName?: string;
+}
+
+function DialogContent({ className, closeClassName, children, ...props }: DialogContentProps) {
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
@@ -27,7 +28,12 @@ function DialogContent({
       >
         {children}
         <DialogPrimitive.Close asChild>
-          <Button variant="ghost" size="icon" aria-label="Close" className="absolute top-3 right-3">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Close"
+            className={cn('absolute top-3 right-3', closeClassName)}
+          >
             <X aria-hidden="true" />
           </Button>
         </DialogPrimitive.Close>

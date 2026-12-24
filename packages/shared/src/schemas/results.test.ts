@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  PARTICIPANT_FLAG_TYPES,
+  participantDetailsSchema,
   RESULTS_DISTRIBUTION_BINS,
   RESULTS_QUESTION_TITLE_LENGTH,
   RESULTS_TRENDS_LIMIT,
@@ -219,5 +221,81 @@ describe('sessionTrendsSchema', () => {
     expect(sessionTrendsSchema.safeParse({ sessions: [{ ...trend, scores: [1] }] }).success).toBe(
       false,
     );
+  });
+});
+
+const details = {
+  participantId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a64',
+  name: 'Aminata Diallo',
+  joinCode: '482913',
+  status: 'submitted',
+  score: 13,
+  maxScore: 15,
+  percent: 87,
+  startedAt: '2026-12-09T14:01:00.000Z',
+  submittedAt: '2026-12-09T14:12:28.000Z',
+  durationSec: 688,
+  submitReason: 'student',
+  rank: 4,
+  rankedCount: 38,
+  violationCount: 2,
+  flags: [
+    { type: 'tab_hidden', at: '2026-12-09T14:05:00.000Z', durationMs: 9000 },
+    { type: 'fullscreen_exit', at: '2026-12-09T14:09:00.000Z', durationMs: null },
+  ],
+};
+
+describe('participantDetailsSchema', () => {
+  it('accepts a submitted student with their flags', () => {
+    expect(participantDetailsSchema.parse(details)).toEqual(details);
+  });
+
+  it('accepts a student who has not started', () => {
+    const waiting = {
+      ...details,
+      status: 'not_started',
+      score: null,
+      percent: null,
+      startedAt: null,
+      submittedAt: null,
+      durationSec: null,
+      submitReason: null,
+      rank: null,
+      violationCount: 0,
+      flags: [],
+    };
+    expect(participantDetailsSchema.parse(waiting)).toEqual(waiting);
+  });
+
+  it('lists only the counted monitoring events as flags', () => {
+    expect(PARTICIPANT_FLAG_TYPES).toEqual(['tab_hidden', 'window_blur', 'fullscreen_exit']);
+    for (const type of ['copy_blocked', 'multiple_devices', 'reconnected']) {
+      const flags = [{ ...details.flags[0], type }];
+      expect(participantDetailsSchema.safeParse({ ...details, flags }).success).toBe(false);
+    }
+  });
+
+  it('checks the join code, dates and rank', () => {
+    const bad = [
+      { ...details, joinCode: '48291' },
+      { ...details, joinCode: '48291a' },
+      { ...details, startedAt: '14:01' },
+      { ...details, rank: 0 },
+      { ...details, rankedCount: -1 },
+      { ...details, flags: [{ ...details.flags[0], durationMs: 1.5 }] },
+    ];
+    for (const value of bad) expect(participantDetailsSchema.safeParse(value).success).toBe(false);
+  });
+
+  it('refuses any per-question answer', () => {
+    const leaks = [
+      { ...details, answers: [] },
+      { ...details, response: { optionId: 'o1' } },
+      { ...details, isCorrect: true },
+      { ...details, questionId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62' },
+      { ...details, timeSpentMs: 1000 },
+      { ...details, flags: [{ ...details.flags[0], details: { questionId: 'x' } }] },
+    ];
+    for (const leak of leaks) expect(participantDetailsSchema.safeParse(leak).success).toBe(false);
   });
 });

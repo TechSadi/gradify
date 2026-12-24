@@ -1,18 +1,19 @@
 import type { Metadata } from 'next';
-import { NotBuiltYet } from '@/components/common/NotBuiltYet';
-import { PageContainer } from '@/components/layout/PageContainer';
-import { PageHeader } from '@/components/layout/PageHeader';
-import { Card } from '@/components/ui/card';
+import { Suspense } from 'react';
+import { SubmissionsScreen } from '@/features/submissions/SubmissionsScreen';
 
 export const metadata: Metadata = { title: 'Student submissions' };
 
-export default function SubmissionsPage() {
+export default async function SubmissionsPage({
+  params,
+}: {
+  params: Promise<{ sessionId: string }>;
+}) {
+  const { sessionId } = await params;
+  // useSearchParams (the ?student= pop-up) needs a Suspense boundary.
   return (
-    <PageContainer>
-      <PageHeader title="Student submissions" eyebrow="Analytics" />
-      <Card>
-        <NotBuiltYet />
-      </Card>
-    </PageContainer>
+    <Suspense>
+      <SubmissionsScreen sessionId={sessionId} />
+    </Suspense>
   );
 }
