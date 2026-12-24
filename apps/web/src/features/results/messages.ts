@@ -1,4 +1,4 @@
-import { ERROR_MESSAGES } from '@gradify/shared';
+import { ATTEMPT_STATUS_LABELS, ERROR_MESSAGES } from '@gradify/shared';
 
 // Results and analytics. Copy from the mockup: docs/design/Gradify interactive ui design.html,
 // tpl-Results / tpl-ResultsMobile, and DESIGN-NOTES 2.2 row 16. "No submissions yet" and the
@@ -83,9 +83,9 @@ export const RESULTS = {
     },
     /** In place of how it ended, for a student who hasn't submitted. */
     statuses: {
-      in_progress: 'In progress',
-      not_started: 'Not started',
-      voided: 'Voided',
+      in_progress: ATTEMPT_STATUS_LABELS.in_progress,
+      not_started: ATTEMPT_STATUS_LABELS.not_started,
+      voided: ATTEMPT_STATUS_LABELS.voided,
     },
     noEvents: 'No events',
     /** "1 event", "3 events" */

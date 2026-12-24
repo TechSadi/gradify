@@ -167,3 +167,23 @@ export const sessionTrendsSchema = z.strictObject({
     .max(RESULTS_TRENDS_LIMIT),
 });
 export type SessionTrends = z.infer<typeof sessionTrendsSchema>;
+
+/** An IANA time zone name this runtime knows ("Africa/Banjul"), or "UTC". */
+function isIanaZone(timeZone: string): boolean {
+  if (timeZone === 'UTC') return true;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * GET /api/sessions/:id/export.xlsx query. `tz` is the teacher's time zone, for the start and
+ * submit times in the sheet (Excel dates carry no zone); UTC when absent.
+ */
+export const exportQuerySchema = z.strictObject({
+  tz: z.string().min(1).max(64).refine(isIanaZone, 'Unknown time zone.').optional(),
+});
+export type ExportQuery = z.infer<typeof exportQuerySchema>;

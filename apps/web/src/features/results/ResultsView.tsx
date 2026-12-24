@@ -11,6 +11,7 @@ import { FocusHeader } from '@/components/layout/FocusHeader';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { ExportButtons } from '@/features/exports/ExportButtons';
 import { SUBMISSIONS } from '@/features/submissions/messages';
 import { ApiError } from '@/lib/api';
 import { useSessionResults } from './api';
@@ -125,6 +126,7 @@ export function ResultsView({ sessionId }: { sessionId: string }) {
         <Button asChild variant="secondary" size="sm">
           <Link href={`/sessions/${sessionId}/submissions`}>{SUBMISSIONS.page}</Link>
         </Button>
+        <ExportButtons sessionId={sessionId} />
       </FocusHeader>
       <main className={COLUMN}>
         <ResultsStats summary={data.summary} />

@@ -1,4 +1,5 @@
 import {
+  type AttemptStatus,
   PARTICIPANT_FLAG_TYPES,
   type ParticipantDetails,
   participantDetailsSchema,
@@ -10,6 +11,7 @@ import {
   type SessionTrends,
   sessionTrendsSchema,
   type StudentRow,
+  type SubmitReason,
 } from '@gradify/shared';
 import { Injectable } from '@nestjs/common';
 import { AppError } from '../../common/errors/appError';
@@ -27,6 +29,43 @@ const STATUS_ORDER: Record<StudentRow['status'], number> = {
 };
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'en');
+
+/** One student of the Excel export: totals and times, never a per-question answer. */
+export interface ExportStudent {
+  name: string;
+  status: AttemptStatus;
+  /** Points; null until submitted. */
+  score: number | null;
+  /** Whole percent, as the Students tab; null until submitted. */
+  percent: number | null;
+  startedAt: Date | null;
+  submittedAt: Date | null;
+  durationSec: number | null;
+  submitReason: SubmitReason | null;
+}
+
+/** What the Excel export writes (docs/ARCHITECTURE.md, Exports). */
+export interface ResultsExport {
+  results: SessionResults;
+  /** When the session started; null if it never did. */
+  startedAt: Date | null;
+  /** The version's total points, for "Score (out of N)". */
+  maxScore: number;
+  /** In the order of the Students tab. */
+  students: ExportStudent[];
+}
+
+/** Ranked rows first, then by status and name: the order of the Students tab. */
+function studentOrder(
+  a: { rank: number | null; status: StudentRow['status']; name: string },
+  b: { rank: number | null; status: StudentRow['status']; name: string },
+): number {
+  return (
+    (a.rank ?? Infinity) - (b.rank ?? Infinity) ||
+    STATUS_ORDER[a.status] - STATUS_ORDER[b.status] ||
+    byName(a, b)
+  );
+}
 
 /** A session's results, for its owner (docs/ARCHITECTURE.md, Results, analytics and exports). */
 @Injectable()
@@ -81,19 +120,45 @@ export class ResultsService {
     const rows = await this.rankedRows(sessionId);
 
     const students = rows
-      .map(({ exact, rank, ...row }) => ({
+      .map(({ exact, rank, startedAt: _started, submittedAt: _submitted, ...row }) => ({
         ...row,
         percent: exact === null ? null : Math.round(exact),
         rank,
       }))
-      .sort(
-        (a, b) =>
-          (a.rank ?? Infinity) - (b.rank ?? Infinity) ||
-          STATUS_ORDER[a.status] - STATUS_ORDER[b.status] ||
-          byName(a, b),
-      );
+      .sort(studentOrder);
     // Strict: a per-question field could not get through.
     return sessionStudentsSchema.parse({ students });
+  }
+
+  /**
+   * The Excel export: the Overview's aggregates and one row per student with totals and times,
+   * in the order of the Students tab. Another teacher's session is not found. Reads no answers
+   * beyond the aggregates forSession computes.
+   */
+  async exportData(ownerId: string, sessionId: string): Promise<ResultsExport> {
+    const results = await this.forSession(ownerId, sessionId);
+    const session = await this.prisma.examSession.findFirst({
+      where: { id: sessionId, ownerId },
+      select: { startedAt: true, version: { select: { totalPoints: true } } },
+    });
+    if (!session) throw new AppError('NOT_FOUND');
+    const rows = await this.rankedRows(sessionId);
+
+    return {
+      results,
+      startedAt: session.startedAt,
+      maxScore: toHundredths(session.version.totalPoints) / 100,
+      students: rows.sort(studentOrder).map((row) => ({
+        name: row.name,
+        status: row.status,
+        score: row.score,
+        percent: row.exact === null ? null : Math.round(row.exact),
+        startedAt: row.startedAt,
+        submittedAt: row.submittedAt,
+        durationSec: row.durationSec,
+        submitReason: row.submitReason,
+      })),
+    };
   }
 
   /**
@@ -228,6 +293,8 @@ export class ResultsService {
         attempt: {
           select: {
             status: true,
+            startedAt: true,
+            submittedAt: true,
             score: true,
             maxScore: true,
             durationSec: true,
@@ -246,6 +313,8 @@ export class ResultsService {
         participantId: id,
         name,
         status: attempt?.status ?? 'not_started',
+        startedAt: attempt?.startedAt ?? null,
+        submittedAt: attempt?.submittedAt ?? null,
         score: score === null ? null : score / 100,
         maxScore: maxScore === null ? null : maxScore / 100,
         exact: score === null || maxScore === null ? null : percentOf({ score, maxScore }),

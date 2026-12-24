@@ -1,4 +1,5 @@
-import type { QuestionType } from '@gradify/shared';
+// The question type names, shared with the Excel export so they match.
+export { QUESTION_TYPE_LABELS } from '@gradify/shared';
 
 // Builder copy (docs/design: StyleCBuilder). What the mockup doesn't show was decided in
 // step 2.4 (DESIGN-NOTES 2.2, row 11).
@@ -7,12 +8,6 @@ const needs = (count: number, rest: string) =>
   `${count} ${count === 1 ? 'question needs' : 'questions need'} ${rest}`;
 const has = (count: number, rest: string) =>
   `${count} ${count === 1 ? 'question has' : 'questions have'} ${rest}`;
-
-export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
-  mcq: 'Multiple choice',
-  true_false: 'True / False',
-  fill_blank: 'Fill in the blank',
-};
 
 export const BUILDER = {
   page: 'Exam builder',

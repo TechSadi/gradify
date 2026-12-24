@@ -92,7 +92,7 @@ Uploads:   browser ──https PUT (presigned, 5 min)──▶ Backblaze B2 (pri
 - Every REST body, query and param, and every socket payload, is validated with the shared **strict** zod schema (unknown keys rejected, lengths and enums bounded) before any handler runs.
 - Prisma parameterises all queries. Raw SQL (`$queryRaw`) is allowed only with tagged templates, never string concatenation; Semgrep rule enforces it.
 - Rich text: question stems allow a small Markdown subset (bold, italic, code, line breaks). Rendered with `react-markdown` + `rehype-sanitize`, no raw HTML, no images or links in v1. Nothing uses `dangerouslySetInnerHTML`.
-- Names (teacher, student, exam titles) render as React text. Excel exports prefix cells starting with `= + - @` with `'`. PDF exports draw text, never HTML.
+- Names (teacher, student, exam titles) render as React text. Excel exports give every text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return a literal leading `'` (`modules/exports/xlsx/escapeCell.ts`), so Excel shows it and never evaluates it; numbers and dates are never escaped. PDF exports draw text, never HTML.
 - Open redirects: `next=` parameters go through `safeNextPath` in `packages/shared` (relative paths only, no `//`, no `\`, no control characters, at most 2048 characters; anything else becomes `/dashboard`).
 - Auth forms keep their submit button disabled until React has hydrated, so an early click can't submit the form natively and put the password in the URL.
 
@@ -142,7 +142,7 @@ REST limits use a sliding window keyed by IP (`req.ip`, from `TRUST_PROXY_HOPS`;
 | `POST /api/imports` and `POST /api/imports/:id/retry` (imports started) | 10 / hour / teacher, both together |
 | `POST /api/imports/upload-url` | 30 / hour / teacher, apart from imports (an upload URL starts nothing; storage limits bound what it can store) |
 | `GET /api/imports/:id/pages/:n` (page images; every call, cached or not) | 120 / hour / teacher |
-| Exports | 10 / min / teacher |
+| Exports (`GET /api/sessions/:id/export.xlsx`, later `.pdf`) | 10 / min / teacher, every format together (one `exports` bucket, counted before the ownership check) |
 | Publish (`POST /api/exams/:id/publish`) and Run again (`POST /api/sessions/:id/duplicate`) | 30 / hour / teacher, both together (one `publish` bucket; Run again counts before its ownership check, step 3.4) |
 
 Upstash budget: about 2 commands per limited request. Autosave and other socket traffic never touch Redis, so 500K commands a month covers hundreds of sessions.
@@ -170,6 +170,7 @@ Upstash budget: about 2 commands per limited request. Autosave and other socket 
 - Secrets only in env vars (Render, Vercel, GitHub environments), read only in `config/env.ts`; production refuses example values and non-https origins. `.env` is gitignored; GitHub secret scanning and push protection on.
 - Least-privilege credentials: B2 application key limited to the uploads bucket (a separate write-only key for backups); Neon role for the app without superuser; Resend key with sending only.
 - Dependencies pinned with `pnpm-lock.yaml` and `uv.lock`/`requirements.txt` hashes; Dependabot weekly; `pnpm audit --prod` and `pip-audit` in CI (high/critical fails the build).
+- **pnpm overrides** (`pnpm-workspace.yaml`), each scoped to one parent and pinned exactly, with the reason next to it; drop each once the parent depends on a fixed version. `'next>postcss'` (Next.js 15 pins a postcss with known vulnerabilities). Step 5.4: `'exceljs>unzipper': 0.12.5` clears a high Zip Slip advisory (GHSA-2756-j7rr-9464, unzipper ≤ 0.12.4) and `'exceljs>uuid': 11.1.1` a moderate one (GHSA-w5hq-g745-h8pq); exceljs 4.4.0, the latest release, pins unzipper ^0.10.11 and uuid ^8.3.0. Neither flaw is reachable (exceljs uses unzipper only in its streaming reader, and the exports only write workbooks), but `pnpm audit --prod` stays clean.
 - CI runs Semgrep (`p/owasp-top-ten`, `p/typescript`, `p/nestjs` and custom rules: no `$queryRawUnsafe`, no `dangerouslySetInnerHTML`, no `process.env` outside config).
 - Docker image: slim base, non-root user, no build tools in the final stage.
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  exportQuerySchema,
   PARTICIPANT_FLAG_TYPES,
   participantDetailsSchema,
   RESULTS_DISTRIBUTION_BINS,
@@ -297,5 +298,22 @@ describe('participantDetailsSchema', () => {
       { ...details, flags: [{ ...details.flags[0], details: { questionId: 'x' } }] },
     ];
     for (const leak of leaks) expect(participantDetailsSchema.safeParse(leak).success).toBe(false);
+  });
+});
+
+describe('exportQuerySchema', () => {
+  it('accepts an IANA time zone, UTC, or none', () => {
+    expect(exportQuerySchema.parse({ tz: 'Africa/Banjul' })).toEqual({ tz: 'Africa/Banjul' });
+    expect(exportQuerySchema.parse({ tz: 'America/New_York' }).tz).toBe('America/New_York');
+    expect(exportQuerySchema.parse({ tz: 'UTC' })).toEqual({ tz: 'UTC' });
+    expect(exportQuerySchema.parse({})).toEqual({});
+  });
+
+  it('rejects an unknown zone, a long value and unknown keys', () => {
+    expect(exportQuerySchema.safeParse({ tz: 'Mars/Base' }).success).toBe(false);
+    expect(exportQuerySchema.safeParse({ tz: '' }).success).toBe(false);
+    expect(exportQuerySchema.safeParse({ tz: `Europe/${'a'.repeat(64)}` }).success).toBe(false);
+    expect(exportQuerySchema.safeParse({ tz: 'UTC', format: 'csv' }).success).toBe(false);
+    expect(exportQuerySchema.safeParse({ tz: ['UTC', 'UTC'] }).success).toBe(false);
   });
 });

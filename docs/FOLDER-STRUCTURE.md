@@ -40,6 +40,7 @@ gradify/
 │           ├── index.ts
 │           ├── constants.ts          # MAX_STUDENTS_PER_SESSION = 150, JOIN_CODE_LENGTH = 6, AUTOSAVE_DEBOUNCE_MS, GRACE_SEC…
 │           ├── plans.ts              # free-plan limits (Pro later = config change)
+│           ├── labels.ts             # copy shared by pages and exports: how an attempt ended, attempt status, question type
 │           ├── errors.ts             # error code union + default messages
 │           ├── events.ts             # Socket.IO event names, payload types, clientEventSchemas
 │           ├── schemas/              # zod: auth, user, exam, question, session, student, import, results; text.ts (shared text fields)
@@ -97,7 +98,7 @@ gradify/
 │   │       │   ├── integrity/
 │   │       │   ├── results/
 │   │       │   ├── analytics/
-│   │       │   ├── exports/          #   xlsx (ExcelJS), pdf (pdfmake)
+│   │       │   ├── exports/          #   exports.service.ts (rate limit, audit, headers), filename.ts, timezone.ts, xlsx/ (resultsWorkbook.ts: ExcelJS streaming writer, escapeCell.ts: formula injection); pdf (pdfmake) later
 │   │       │   ├── limits/           #   LimitsService: check, consume (usage_counters)
 │   │       │   ├── audit/
 │   │       │   ├── email/            #   EmailService, transports/ (SMTP, Resend), templates/*.tsx (verify-email, reset-password, import-finished)
@@ -172,7 +173,7 @@ gradify/
 │           │   ├── join/             # JoinFlow, JoinCard, Lobby (waiting room with lobby:count)
 │           │   ├── exam/             # ExamView, QuestionCard, QuestionNavigator, useAttempt, useAnswer, useSubmit, SubmitDialog, offlineQueue (IndexedDB), retry (automatic retries of reads), useServerClock, TimerPill, PausedOverlay, monitoring/
 │           │   └── done/             # DoneScreen: Submitting…, Time’s up, Submitted with the score
-│           ├── lib/                  # api.ts, query/ (QueryProvider), socket.ts, useConnection.ts, features.ts (SHOW_PLANS), auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations)
+│           ├── lib/                  # api.ts, query/ (QueryProvider), socket.ts, useConnection.ts, features.ts (SHOW_PLANS), auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations), download.ts (file downloads from /api under the server's file name)
 │           └── hooks/
 ├── scripts/
 │   └── py.mjs                        # runs pytest and ruff with the worker's venv (py:test, py:lint)

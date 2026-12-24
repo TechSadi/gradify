@@ -3,6 +3,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { signIn } from './accounts';
 import { expectNoA11yViolations } from './a11y';
 import { button, choose } from './exams';
+import { exportExcel, readWorkbook, XLSX_SHEETS } from './exports';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 import { resetJoinLimit } from './limits';
 import { joinFromPhone, type LiveExam, publishLiveExam } from './live';
@@ -13,7 +14,8 @@ import { test } from './test';
 // tpl-ResultsMobile). Copy from apps/web/src/features/results/messages.ts.
 // The numbers come from GET /api/sessions/:id/results (the session_stats cache,
 // docs/ARCHITECTURE.md). While the session runs the page follows the roster over the socket
-// (live:watch, roster:update, session:ended), with no polling.
+// (live:watch, roster:update, session:ended), with no polling. Step 5.4: Export Excel
+// (GET /api/sessions/:id/export.xlsx); the workbook's cells are covered by the API's tests.
 
 const TEACHER = 'Fatou Sow';
 const EXAM = 'Graphs and trees check';
@@ -260,6 +262,38 @@ test.describe('session results', () => {
     await expect(liveBadge(results)).toBeHidden();
     // One session of this exam: no "Across sessions" table to compare with.
     await expect(results.getByRole('heading', { name: 'Across sessions' })).toBeHidden();
+
+    // Step 5.4: Export Excel downloads the workbook; Export PDF waits for its own step. The
+    // header with both buttons still fits the phone.
+    await expect(button(results, 'Export PDF')).toBeDisabled();
+    await expect(button(results, 'Export Excel')).toBeVisible();
+    await expectNoSidewaysScroll(results);
+    const workbook = await readWorkbook(await exportExcel(results), testInfo);
+    expect(workbook.worksheets.map((sheet) => sheet.name)).toEqual(XLSX_SHEETS);
+    const sheet = workbook.getWorksheet('Students');
+    if (!sheet) throw new Error('no Students sheet');
+    // A header row and one row per student, by rank; no monitoring column.
+    expect(sheet.getRow(1).values).toEqual([
+      undefined,
+      'Name',
+      'Score (out of 2)',
+      'Percent',
+      'Started',
+      'Submitted',
+      'Time taken',
+      'How it ended',
+    ]);
+    expect(sheet.rowCount).toBe(4);
+    const sheetRows = [2, 3, 4].map((n) => sheet.getRow(n));
+    expect(
+      sheetRows.map((r) => [r.getCell(1).value, r.getCell(2).value, r.getCell(7).value]),
+    ).toEqual([
+      [ALL_RIGHT, 2, 'Submitted'],
+      [HALF_RIGHT, 1, 'Submitted'],
+      [NOTHING, 0, 'Ended by teacher'],
+    ]);
+    const summary = workbook.getWorksheet('Summary');
+    expect(summary?.getRow(2).values).toEqual([undefined, 'Exam', EXAM]);
 
     // Step 5.2, Questions tab: hardest first, aggregates only.
     await results.getByRole('tab', { name: 'Questions' }).click();

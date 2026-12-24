@@ -7,5 +7,6 @@ import { ResultsService } from './results.service';
   imports: [AnalyticsModule],
   controllers: [ResultsController],
   providers: [ResultsService],
+  exports: [ResultsService],
 })
 export class ResultsModule {}

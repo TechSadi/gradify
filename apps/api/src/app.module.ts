@@ -9,6 +9,7 @@ import { flushSentry } from './lib/sentry';
 import { AuthModule } from './modules/auth/auth.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { ExamsModule } from './modules/exams/exams.module';
+import { ExportsModule } from './modules/exports/exports.module';
 import { HealthModule } from './modules/health/health.module';
 import { ImportsModule } from './modules/imports/imports.module';
 import { QuestionsModule } from './modules/questions/questions.module';
@@ -49,6 +50,7 @@ export class AppModule implements OnApplicationShutdown {
         QuestionsModule,
         SessionsModule,
         ResultsModule,
+        ExportsModule,
         StudentModule,
         DashboardModule,
         ImportsModule,

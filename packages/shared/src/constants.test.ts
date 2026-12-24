@@ -126,6 +126,10 @@ describe('constants', () => {
     expect(constants.IMPORT_PAGE_RENDER_RATE_LIMIT).toEqual({ max: 120, windowMs: 3_600_000 });
   });
 
+  it('match the export limit in SECURITY.md (10 / min / teacher)', () => {
+    expect(constants.EXPORT_RATE_LIMIT).toEqual({ max: 10, windowMs: 60_000 });
+  });
+
   it('match the import runner limits in ARCHITECTURE.md and SOCKET-EVENTS.md', () => {
     expect(constants.IMPORT_PROGRESS_INTERVAL_MS).toBe(500);
     expect(constants.IMPORT_STUCK_AFTER_MS).toBe(10 * 60_000);

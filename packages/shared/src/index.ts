@@ -7,6 +7,7 @@ export * from './exam/studentQuestion';
 export * from './exam/validateExam';
 export * from './grading/grade';
 export * from './grading/normalize';
+export * from './labels';
 export * from './plans';
 export * from './safeNextPath';
 export * from './schemas/auth';

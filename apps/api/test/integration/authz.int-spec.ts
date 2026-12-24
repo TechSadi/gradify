@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { type ClientEventName, DEFAULT_DELIVERY, type ErrorCode } from '@gradify/shared';
+import ExcelJS from 'exceljs';
 import { TokensService } from '../../src/modules/auth/tokens';
 import { RealtimeGateway } from '../../src/realtime/gateway';
 import { createTestApp, type TestApp } from '../support/app';
@@ -47,6 +48,7 @@ const ROUTES: Route[] = [
   { method: 'get', path: '/api/sessions/:id/students' },
   { method: 'get', path: '/api/sessions/:id/trends' },
   { method: 'get', path: '/api/sessions/:id/participants/:pid' },
+  { method: 'get', path: '/api/sessions/:id/export.xlsx' },
   { method: 'get', path: '/api/exams' },
   { method: 'post', path: '/api/exams', body: () => ({ title: 'Mine', timeLimitSec: 900 }) },
   { method: 'get', path: '/api/exams/:id' },
@@ -557,6 +559,43 @@ describe('authorization matrix', () => {
         );
       });
 
+    /**
+     * Every body as JSON (when it is) and as text. A spreadsheet is a zip, so its text is the
+     * value of every cell, read back with ExcelJS: the check looks inside the file.
+     */
+    function bodyOf(
+      res: unknown,
+      done: (error: Error | null, body: { body: unknown; text: string }) => void,
+    ) {
+      const stream = res as NodeJS.ReadableStream & {
+        headers: Record<string, string | undefined>;
+      };
+      const chunks: Buffer[] = [];
+      stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+      stream.on('end', () => {
+        const buffer = Buffer.concat(chunks);
+        const type = stream.headers['content-type'] ?? '';
+        if (type.startsWith('application/vnd.openxmlformats-officedocument.spreadsheetml')) {
+          const workbook = new ExcelJS.Workbook();
+          workbook.xlsx.load(buffer as unknown as ArrayBuffer).then(
+            () => {
+              const cells: string[] = [];
+              workbook.eachSheet((sheet) =>
+                sheet.eachRow((row) => row.eachCell((cell) => cells.push(String(cell.value)))),
+              );
+              done(null, { body: null, text: cells.join('\n') });
+            },
+            (error: Error) => done(error, { body: null, text: '' }),
+          );
+          return;
+        }
+        const text = buffer.toString('utf8');
+        let body: unknown = null;
+        if (type.startsWith('application/json')) body = JSON.parse(text) as unknown;
+        done(null, { body, text });
+      });
+    }
+
     it('no teacher route or socket snapshot exposes them', async () => {
       const exam = await createExamSession(db.prisma);
       const [mcq, tf, blank] = exam.snapshot.questions;
@@ -612,12 +651,18 @@ describe('authorization matrix', () => {
           // The student who typed the sentinel.
           .replace(':pid', participantIds[0]!)
           .replace(/:[a-zA-Z]+/g, '1');
-        const res = await t.http().get(path).set('Authorization', `Bearer ${token}`);
+        const res = await t
+          .http()
+          .get(path)
+          .set('Authorization', `Bearer ${token}`)
+          .buffer(true)
+          .parse(bodyOf);
         statuses[template] = res.status;
-        const raw = `${JSON.stringify(res.body ?? null)}${res.text ?? ''}`;
+        const { body, text } = res.body as { body: unknown; text: string };
+        const raw = `${JSON.stringify(body ?? null)}${text}`;
 
         expect({ route, leaks: raw.includes(SENTINEL) }).toEqual({ route, leaks: false });
-        expect({ route, pairings: pairings(res.body) }).toEqual({ route, pairings: [] });
+        expect({ route, pairings: pairings(body) }).toEqual({ route, pairings: [] });
       }
       // The routes that read answers were really reached.
       expect(statuses).toMatchObject({
@@ -625,6 +670,7 @@ describe('authorization matrix', () => {
         '/api/sessions/:id/students': 200,
         '/api/sessions/:id/trends': 200,
         '/api/sessions/:id/participants/:pid': 200,
+        '/api/sessions/:id/export.xlsx': 200,
       });
 
       // The live monitor's snapshot: roster counts only.

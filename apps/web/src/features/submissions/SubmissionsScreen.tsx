@@ -10,9 +10,9 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { LoadError } from '@/components/common/LoadError';
 import { ThemeToggle } from '@/components/common/ThemeToggle';
 import { PageContainer } from '@/components/layout/PageContainer';
-import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ExportButtons } from '@/features/exports/ExportButtons';
 import { LIVE } from '@/features/live/messages';
 import { useSessionResults, useSessionStudents } from '@/features/results/api';
 import { isUnderWay } from '@/features/results/format';
@@ -72,13 +72,7 @@ function Header({ sessionId, examTitle }: { sessionId: string; examTitle: string
       </div>
       <div className="flex flex-wrap items-center gap-2.5">
         <ThemeToggle variant="square" className="max-md:hidden" />
-        {/* Wired up in the exports step. */}
-        <Button variant="secondary" size="sm" disabled>
-          {SUBMISSIONS.exportPdf}
-        </Button>
-        <Button variant="secondary" size="sm" disabled>
-          {SUBMISSIONS.exportExcel}
-        </Button>
+        <ExportButtons sessionId={sessionId} look="plain" />
       </div>
     </header>
   );

@@ -14,7 +14,8 @@ interface AuditEntry {
     | 'session.resumed'
     | 'session.ended'
     | 'participant.rejoin_allowed'
-    | 'attempt.submitted';
+    | 'attempt.submitted'
+    | 'results.exported';
   targetType: 'exam' | 'session' | 'attempt' | 'participant';
   targetId: string;
   /** Ids and facts. Never join codes, student names or answers. */

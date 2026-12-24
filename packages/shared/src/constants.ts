@@ -211,6 +211,8 @@ export const IMPORT_RATE_LIMIT: RateLimit = { max: 10, windowMs: 3_600_000 };
 export const IMPORT_UPLOAD_URL_RATE_LIMIT: RateLimit = { max: 30, windowMs: 3_600_000 };
 /** GET /api/imports/:id/pages/:n, every call, rendered or cached. */
 export const IMPORT_PAGE_RENDER_RATE_LIMIT: RateLimit = { max: 120, windowMs: 3_600_000 };
+/** GET /api/sessions/:id/export.xlsx and, from step 5.5, the PDF exports: one bucket. */
+export const EXPORT_RATE_LIMIT: RateLimit = { max: 10, windowMs: 60_000 };
 
 // REST, per participant
 /** POST /api/student/attempt/submit. Retries send the same key, so a few are plenty. */

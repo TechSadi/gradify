@@ -1,4 +1,9 @@
-import { ERROR_MESSAGES, type ParticipantFlagType, type SubmitReason } from '@gradify/shared';
+import {
+  ERROR_MESSAGES,
+  type ParticipantFlagType,
+  SUBMIT_REASON_LABELS,
+  type SubmitReason,
+} from '@gradify/shared';
 import { RESULTS } from '@/features/results/messages';
 import { formatCount } from '@/lib/format';
 
@@ -12,8 +17,6 @@ export const SUBMISSIONS = {
   page: 'Student submissions',
   breadcrumb: 'Breadcrumb',
   analytics: 'Analytics',
-  exportPdf: 'Export PDF',
-  exportExcel: 'Export Excel',
   filters: {
     label: 'Filter students',
     /** "All students (38)" */
@@ -74,14 +77,8 @@ export const SUBMISSIONS = {
     },
     loadFailed: 'We couldn’t load this student',
   },
-  /** How the attempt ended (DESIGN-NOTES 4.8). */
-  endings: {
-    student: 'Submitted',
-    time_up: 'Time ran out (auto-submitted)',
-    teacher_ended: 'Ended by teacher',
-    window_closed: 'Window closed (auto-submitted)',
-    violations: 'Too many monitoring events (auto-submitted)',
-  } satisfies Record<SubmitReason, string>,
+  /** How the attempt ended (DESIGN-NOTES 4.8). Shared with the Excel export. */
+  endings: SUBMIT_REASON_LABELS satisfies Record<SubmitReason, string>,
   /** The flags violationCount counts. */
   flagTypes: {
     tab_hidden: 'Left the exam tab',
