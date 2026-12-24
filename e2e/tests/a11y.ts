@@ -11,17 +11,25 @@ interface A11yOptions {
   include?: string;
 }
 
-/** The page has no axe violations of WCAG 2.2 A or AA. */
-export async function expectNoA11yViolations(page: Page, { label, include }: A11yOptions = {}) {
-  // Let open/close animations end first: mid-fade, colours are blended with what is behind
-  // them and axe measures contrast that no one sees once the screen settles (e.g. a dialog's
-  // 200 ms fade-in). Endless animations (spinners, skeleton pulse) are left out of the wait.
+/**
+ * Waits until open/close animations have ended. Endless animations (spinners, skeleton pulse)
+ * are left out of the wait. Mid-animation a dialog is still zoomed to 95% and fading in, so
+ * sizes and colours measured then are not the ones anyone sees once it settles.
+ */
+export async function waitForAnimations(page: Page) {
   await page.waitForFunction(() =>
     document
       .getAnimations()
       .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
       .every((animation) => animation.playState !== 'running'),
   );
+}
+
+/** The page has no axe violations of WCAG 2.2 A or AA. */
+export async function expectNoA11yViolations(page: Page, { label, include }: A11yOptions = {}) {
+  // Mid-fade, colours are blended with what is behind them and axe measures contrast that no
+  // one sees once the screen settles (e.g. a dialog's 200 ms fade-in).
+  await waitForAnimations(page);
   let builder = new AxeBuilder({ page }).withTags(WCAG_TAGS);
   if (include) builder = builder.include(include);
   const { violations } = await builder.analyze();

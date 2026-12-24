@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { signIn, WEB_URL } from './accounts';
-import { expectNoA11yViolations } from './a11y';
+import { expectNoA11yViolations, waitForAnimations } from './a11y';
 import { button, choose } from './exams';
 import { exportExcel, exportPdf, readPdfText } from './exports';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
@@ -244,6 +244,8 @@ test.describe('student submissions', () => {
     // The close button, 44 px on phones.
     const close = dialog.getByRole('button', { name: 'Close' });
     if (isPhone) {
+      // Measured once the card has zoomed in: mid-animation it is still scaled to 95%.
+      await waitForAnimations(direct);
       const box = await close.boundingBox();
       expect(box?.width).toBeGreaterThanOrEqual(44);
       expect(box?.height).toBeGreaterThanOrEqual(44);
