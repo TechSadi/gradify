@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { type ClientEventName, DEFAULT_DELIVERY, type ErrorCode } from '@gradify/shared';
+import ExcelJS from 'exceljs';
 import { TokensService } from '../../src/modules/auth/tokens';
 import { RealtimeGateway } from '../../src/realtime/gateway';
 import { createTestApp, type TestApp } from '../support/app';
 import { createTestDatabase, type TestDatabase } from '../support/database';
 import {
+  createAttempt,
   createExam,
   createExamSession,
   createParticipant,
@@ -13,6 +15,7 @@ import {
   createTeacher,
   createVersion,
 } from '../support/factories';
+import { pdfText } from '../support/pdfText';
 import {
   closeSockets,
   connectSocket,
@@ -42,6 +45,12 @@ const ROUTES: Route[] = [
   { method: 'get', path: '/api/dashboard/stats' },
   { method: 'get', path: '/api/sessions' },
   { method: 'post', path: '/api/sessions/:id/duplicate' },
+  { method: 'get', path: '/api/sessions/:id/results' },
+  { method: 'get', path: '/api/sessions/:id/students' },
+  { method: 'get', path: '/api/sessions/:id/trends' },
+  { method: 'get', path: '/api/sessions/:id/participants/:pid' },
+  { method: 'get', path: '/api/sessions/:id/export.xlsx' },
+  { method: 'get', path: '/api/sessions/:id/export.pdf' },
   { method: 'get', path: '/api/exams' },
   { method: 'post', path: '/api/exams', body: () => ({ title: 'Mine', timeLimitSec: 900 }) },
   { method: 'get', path: '/api/exams/:id' },
@@ -181,7 +190,7 @@ describe('authorization matrix', () => {
 
   /**
    * A teacher with one exam of one question, ready to publish, and an ended live session of it
-   * (the id that session routes use).
+   * (the id that session routes use) with one participant (the id of `:pid`).
    */
   const createOwner = async (emailVerifiedAt: Date | null = new Date()) => {
     const teacher = await createTeacher(db.prisma, { emailVerifiedAt });
@@ -193,22 +202,27 @@ describe('authorization matrix', () => {
       state: 'ended',
       endedAt: new Date(),
     });
+    const participant = await createParticipant(db.prisma, session.id);
     return {
       teacherId: teacher.id,
       examId: exam.id,
       questionId: question.id,
       sessionId: session.id,
+      participantId: participant.id,
       token: tokens.signAccess(teacher),
     };
   };
 
   const call = (
     route: Route,
-    ids: { examId: string; questionId: string; sessionId: string },
+    ids: { examId: string; questionId: string; sessionId: string; participantId?: string },
     token?: string,
   ) => {
     const id = route.path.startsWith('/api/sessions/') ? ids.sessionId : ids.examId;
-    const path = route.path.replace(':questionId', ids.questionId).replace(':id', id);
+    const path = route.path
+      .replace(':pid', ids.participantId ?? randomUUID())
+      .replace(':questionId', ids.questionId)
+      .replace(':id', id);
     const req = t.http()[route.method](path);
     if (token !== undefined) void req.set('Authorization', `Bearer ${token}`);
     return route.body ? req.send(route.body(ids.questionId)) : req;
@@ -330,6 +344,18 @@ describe('authorization matrix', () => {
 
       expect(res.body.error.code).toBe('NOT_FOUND');
       expect([await examsOf(a), await examsOf(b)]).toEqual(before);
+    },
+  );
+
+  it.each(having(':pid'))(
+    '%s hides another teacher’s participant inside my session',
+    async (_name, route) => {
+      const a = await createOwner();
+      const b = await createOwner();
+
+      const res = await call(route, { ...a, participantId: b.participantId }, a.token).expect(404);
+
+      expect(res.body.error.code).toBe('NOT_FOUND');
     },
   );
 
@@ -481,6 +507,189 @@ describe('authorization matrix', () => {
       expect(
         await db.prisma.answer.findMany({ where: { attemptId }, select: { clientSeq: true } }),
       ).toEqual(event === 'answer:save' ? [{ clientSeq: 1 }] : []);
+    });
+  });
+
+  describe('per-student per-question answers', () => {
+    let url: string;
+
+    beforeAll(async () => {
+      // The socket-events block may already have started the server: reuse it.
+      const server = t.app.getHttpServer() as import('node:http').Server;
+      if (server.listening) {
+        const { port } = server.address() as import('node:net').AddressInfo;
+        url = `http://127.0.0.1:${port}`;
+      } else {
+        url = await listenTestApp(t);
+      }
+    });
+    afterAll(() => closeSockets());
+
+    /** Typed by one student only: no teacher response may ever contain it. */
+    const SENTINEL = 'zebra-sentinel-only-one-student-typed-this';
+    /** Keys that name a student. */
+    const IDENTITY_KEYS = new Set(['participantId', 'name']);
+    /** Keys that hold one question's answer. */
+    const PER_QUESTION_KEYS = new Set([
+      'questionId',
+      'response',
+      'responses',
+      'isCorrect',
+      'pointsAwarded',
+      'timeSpentMs',
+      'answer',
+      'answers',
+    ]);
+
+    function objectsIn(value: unknown, found: Record<string, unknown>[] = []) {
+      if (Array.isArray(value)) {
+        for (const item of value) objectsIn(item, found);
+      } else if (value !== null && typeof value === 'object') {
+        found.push(value as Record<string, unknown>);
+        for (const item of Object.values(value)) objectsIn(item, found);
+      }
+      return found;
+    }
+
+    /** Objects that pair a student with a question's answer, anywhere in a body. */
+    const pairings = (body: unknown) =>
+      objectsIn(body).filter((object) => {
+        const keys = Object.keys(object);
+        return (
+          keys.some((key) => IDENTITY_KEYS.has(key)) &&
+          keys.some((key) => PER_QUESTION_KEYS.has(key))
+        );
+      });
+
+    /**
+     * Every body as JSON (when it is) and as text. A spreadsheet is a zip, so its text is the
+     * value of every cell, read back with ExcelJS; a PDF's text is read back with pdf.js. The
+     * check looks inside the file.
+     */
+    function bodyOf(
+      res: unknown,
+      done: (error: Error | null, body: { body: unknown; text: string }) => void,
+    ) {
+      const stream = res as NodeJS.ReadableStream & {
+        headers: Record<string, string | undefined>;
+      };
+      const chunks: Buffer[] = [];
+      stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+      stream.on('end', () => {
+        const buffer = Buffer.concat(chunks);
+        const type = stream.headers['content-type'] ?? '';
+        if (type.startsWith('application/vnd.openxmlformats-officedocument.spreadsheetml')) {
+          const workbook = new ExcelJS.Workbook();
+          workbook.xlsx.load(buffer as unknown as ArrayBuffer).then(
+            () => {
+              const cells: string[] = [];
+              workbook.eachSheet((sheet) =>
+                sheet.eachRow((row) => row.eachCell((cell) => cells.push(String(cell.value)))),
+              );
+              done(null, { body: null, text: cells.join('\n') });
+            },
+            (error: Error) => done(error, { body: null, text: '' }),
+          );
+          return;
+        }
+        if (type.startsWith('application/pdf')) {
+          pdfText(buffer).then(
+            ({ text }) => done(null, { body: null, text }),
+            (error: Error) => done(error, { body: null, text: '' }),
+          );
+          return;
+        }
+        const text = buffer.toString('utf8');
+        let body: unknown = null;
+        if (type.startsWith('application/json')) body = JSON.parse(text) as unknown;
+        done(null, { body, text });
+      });
+    }
+
+    it('no teacher route or socket snapshot exposes them', async () => {
+      const exam = await createExamSession(db.prisma);
+      const [mcq, tf, blank] = exam.snapshot.questions;
+      const students = [
+        { text: SENTINEL, optionId: 'o1', value: false, score: 0 },
+        { text: 'shared wrong', optionId: 'o2', value: true, score: 3 },
+        { text: 'shared wrong', optionId: 'o3', value: true, score: 1 },
+      ];
+      const participantIds: string[] = [];
+      for (const student of students) {
+        const attempt = await createAttempt(db.prisma, exam.session, {
+          status: 'submitted',
+          startedAt: new Date(Date.now() - 600_000),
+          submittedAt: new Date(),
+          score: student.score,
+          maxScore: 5,
+          durationSec: 600,
+          submitReason: 'student',
+        });
+        participantIds.push(attempt.participantId);
+        const answers = [
+          {
+            questionId: mcq!.id,
+            response: { optionId: student.optionId },
+            isCorrect: student.optionId === 'o2',
+          },
+          { questionId: tf!.id, response: { value: student.value }, isCorrect: student.value },
+          { questionId: blank!.id, response: { text: student.text }, isCorrect: false },
+        ];
+        for (const [index, answer] of answers.entries()) {
+          await db.prisma.answer.create({
+            data: { attemptId: attempt.id, ...answer, clientSeq: index + 1, timeSpentMs: 10_000 },
+          });
+        }
+      }
+      const token = tokens.signAccess(exam.teacher);
+      const ids: Record<string, string> = {
+        '/api/sessions/': exam.session.id,
+        '/api/exams/': exam.exam.id,
+      };
+
+      // Every GET route the app registers, as the owner of the session. Student routes are left
+      // out: they give a student only their own attempt.
+      const routes = registeredRoutes(t).filter(
+        (route) => route.startsWith('GET ') && !route.includes(' /api/student'),
+      );
+      const statuses: Record<string, number> = {};
+      for (const route of routes) {
+        const template = route.slice('GET '.length);
+        const prefix = Object.keys(ids).find((start) => template.startsWith(start));
+        const path = template
+          .replace(':id', prefix ? ids[prefix]! : randomUUID())
+          // The student who typed the sentinel.
+          .replace(':pid', participantIds[0]!)
+          .replace(/:[a-zA-Z]+/g, '1');
+        const res = await t
+          .http()
+          .get(path)
+          .set('Authorization', `Bearer ${token}`)
+          .buffer(true)
+          .parse(bodyOf);
+        statuses[template] = res.status;
+        const { body, text } = res.body as { body: unknown; text: string };
+        const raw = `${JSON.stringify(body ?? null)}${text}`;
+
+        expect({ route, leaks: raw.includes(SENTINEL) }).toEqual({ route, leaks: false });
+        expect({ route, pairings: pairings(body) }).toEqual({ route, pairings: [] });
+      }
+      // The routes that read answers were really reached.
+      expect(statuses).toMatchObject({
+        '/api/sessions/:id/results': 200,
+        '/api/sessions/:id/students': 200,
+        '/api/sessions/:id/trends': 200,
+        '/api/sessions/:id/participants/:pid': 200,
+        '/api/sessions/:id/export.xlsx': 200,
+        '/api/sessions/:id/export.pdf': 200,
+      });
+
+      // The live monitor's snapshot: roster counts only.
+      const socket = await connectSocket(url, token);
+      const ack = await emitAck(socket, 'live:watch', { sessionId: exam.session.id });
+      expect(ack.ok).toBe(true);
+      expect(JSON.stringify(ack)).not.toContain(SENTINEL);
+      expect(pairings(ack)).toEqual([]);
     });
   });
 

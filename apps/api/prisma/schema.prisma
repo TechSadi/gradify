@@ -474,7 +474,8 @@ model IntegrityEvent {
   @@map("integrity_events")
 }
 
-/// Analytics cache, rebuilt when a session ends.
+/// Analytics cache (aggregates only): rebuilt after submits, coalesced per session, and on
+/// read when missing or stale against the watermark stored in `data`.
 model SessionStats {
   sessionId  String   @id @map("session_id") @db.Uuid
   computedAt DateTime @map("computed_at") @db.Timestamptz(3)

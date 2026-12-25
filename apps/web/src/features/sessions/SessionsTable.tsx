@@ -19,8 +19,19 @@ import { codeOf, ctaOf, studentsOf, whenOf } from './sessionDisplay';
 
 const { columns } = SESSIONS;
 
-/** The sessions of one tab (docs/design: StyleCSessions). Scrolls inside its card on phones. */
-export function SessionsTable({ sessions }: { sessions: SessionListItem[] }) {
+/** `analytics`: the /analytics index, where every row only links to its results. */
+export type SessionsTableVariant = 'sessions' | 'analytics';
+
+interface SessionsTableProps {
+  sessions: SessionListItem[];
+  variant?: SessionsTableVariant;
+}
+
+/**
+ * The sessions of one tab (docs/design: StyleCSessions), and the /analytics index with the same
+ * styling (DESIGN-NOTES 2.2). Scrolls inside its card on phones.
+ */
+export function SessionsTable({ sessions, variant = 'sessions' }: SessionsTableProps) {
   const now = new Date();
   return (
     <Table label={SESSIONS.tableLabel} className="min-w-[760px]">
@@ -36,15 +47,24 @@ export function SessionsTable({ sessions }: { sessions: SessionListItem[] }) {
       </TableHeader>
       <TableBody>
         {sessions.map((session) => (
-          <SessionRow key={session.id} session={session} now={now} />
+          <SessionRow key={session.id} session={session} now={now} variant={variant} />
         ))}
       </TableBody>
     </Table>
   );
 }
 
-function SessionRow({ session, now }: { session: SessionListItem; now: Date }) {
-  const cta = ctaOf(session);
+interface SessionRowProps {
+  session: SessionListItem;
+  now: Date;
+  variant: SessionsTableVariant;
+}
+
+function SessionRow({ session, now, variant }: SessionRowProps) {
+  const isAnalytics = variant === 'analytics';
+  const cta = isAnalytics
+    ? { label: SESSIONS.action.results, href: `/sessions/${session.id}/results` }
+    : ctaOf(session);
   const isEnded = session.state === 'ended';
   return (
     <TableRow>
@@ -66,11 +86,12 @@ function SessionRow({ session, now }: { session: SessionListItem; now: Date }) {
       <TableCell className="whitespace-nowrap text-foreground-sub">{studentsOf(session)}</TableCell>
       <TableCell className="text-right">
         <div className="inline-flex gap-2">
-          {isEnded ? (
-            <RunAgainButton session={session} />
-          ) : (
-            session.joinCode && <CopyLinkButton joinCode={session.joinCode} />
-          )}
+          {!isAnalytics &&
+            (isEnded ? (
+              <RunAgainButton session={session} />
+            ) : (
+              session.joinCode && <CopyLinkButton joinCode={session.joinCode} />
+            ))}
           <Button asChild variant="secondary" size="sm" className="md:h-[34px]">
             <Link href={cta.href}>{cta.label}</Link>
           </Button>

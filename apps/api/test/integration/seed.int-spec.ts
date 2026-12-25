@@ -91,6 +91,36 @@ describe('demo seed', () => {
     expect(endsAt!.getTime()).toBeLessThan(NOW.getTime());
   });
 
+  it('runs Quiz 3 a week earlier too, so the results page has trends', async () => {
+    const latest = await quizSession();
+    const earlier = await db.prisma.examSession.findFirstOrThrow({
+      where: { joinCode: '271604' },
+      include: { attempts: { include: { answers: true } } },
+    });
+
+    expect(earlier.state).toBe('ended');
+    expect(earlier.examId).toBe(latest.examId);
+    expect(earlier.versionId).toBe(latest.versionId);
+    expect(earlier.attempts).toHaveLength(30);
+    expect(earlier.startedAt!.getTime()).toBe(latest.startedAt!.getTime() - 7 * 24 * 3_600_000);
+    for (const attempt of earlier.attempts) {
+      const points = attempt.answers.reduce((sum, a) => sum + a.pointsAwarded!.toNumber(), 0);
+      expect(points).toBe(attempt.score!.toNumber());
+      expect(attempt.violationCount).toBe(0);
+    }
+  });
+
+  it('spends more time on harder questions, within each attempt’s time', async () => {
+    const { attempts } = await quizSession();
+
+    for (const attempt of attempts) {
+      const total = attempt.answers.reduce((sum, { timeSpentMs }) => sum + timeSpentMs, 0);
+      expect(total).toBeLessThanOrEqual(attempt.durationSec! * 1000);
+    }
+    const times = new Set(attempts[0]!.answers.map(({ timeSpentMs }) => timeSpentMs));
+    expect(times.size).toBeGreaterThan(1);
+  });
+
   it('schedules the other two sessions in the future', async () => {
     const sessions = await db.prisma.examSession.findMany({
       where: { state: 'scheduled' },
