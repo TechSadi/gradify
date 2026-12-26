@@ -122,7 +122,7 @@ export interface ClientEventAckData {
   /** `stale: true` means a newer save already exists, so the client drops this one. */
   'answer:save': { savedAt: number; clientSeq: number; stale: boolean };
   'clock:ping': { serverNow: number };
-  /** `ignored` when monitoring is off for the session. */
+  /** `ignored` when nothing is monitored: Off, a paused session, a passed deadline. */
   'integrity:event': { violationCount: number; autoSubmitted: boolean } | { ignored: true };
 }
 

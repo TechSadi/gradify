@@ -2,6 +2,7 @@ import {
   ANSWER_SAVE_RATE_LIMIT,
   CLIENT_EVENTS,
   CLOCK_RATE_LIMIT,
+  INTEGRITY_RATE_LIMIT,
   LIVE_WATCH_RATE_LIMIT,
 } from '@gradify/shared';
 import { MemoryStore } from '../lib/redis';
@@ -28,6 +29,7 @@ describe('socket rate limits', () => {
     expect(SOCKET_RATE_LIMITS['answer:save'].limit).toBe(ANSWER_SAVE_RATE_LIMIT);
     expect(SOCKET_RATE_LIMITS['clock:ping'].limit).toBe(CLOCK_RATE_LIMIT);
     expect(SOCKET_RATE_LIMITS['live:watch'].limit).toBe(LIVE_WATCH_RATE_LIMIT);
+    expect(SOCKET_RATE_LIMITS['integrity:event'].limit).toBe(INTEGRITY_RATE_LIMIT);
   });
 
   it('refuses the hit over the limit', async () => {
@@ -37,6 +39,15 @@ describe('socket rate limits', () => {
 
     expect(results.filter(Boolean)).toHaveLength(CLOCK_RATE_LIMIT.max);
     expect(results.at(-1)).toBe(false);
+  });
+
+  it('refuses the 21st monitoring event, and still takes answers', async () => {
+    const limiter = new SocketRateLimiter(new MemoryStore());
+
+    const results = await hits(limiter, 'integrity:event', 21);
+
+    expect(results).toEqual([...Array<boolean>(20).fill(true), false]);
+    expect((await limiter.hit('answer:save', X)).allowed).toBe(true);
   });
 
   it('frees up once the window has passed', async () => {

@@ -223,7 +223,7 @@ browser ─── presigned PUT ─────────▶ Backblaze B2 (upl
 | `clock:ping` | client → server | Server time offset |
 | `integrity:event` | student → server | Monitoring signal |
 | `attempt:submitted` | server → student | Final score; moves every tab to the result |
-| `participant:replaced` | server → student | Continued on another device |
+| `participant:replaced` | server → student | Continued on another device, or in a newer tab or device in Strict |
 | `import:progress` / `import:done` | server → teacher | Import processing steps |
 
 Join and submit are REST calls, so they work even when WebSockets are blocked.
@@ -256,5 +256,5 @@ These came up while turning the plan and mockups into this spec. Until Sadibou d
 | Question banks with tags are in the v1 plan but have no screen in the mockups. | Reuse via **Duplicate an exam**. Add a bank when it's designed. |
 | Optional TOTP 2FA for teachers is in the v1 plan but not in the mockups. | Build in milestone 7 as a "Two-step verification" row in Settings › Profile and sign-in, if time allows. |
 | Other-device resume needs a teacher action ("Let them continue on another device") not shown in the mockups. | Decided: a row menu item. Built in the live roster in step 3.3, and in the submissions list in step 5.3 (while the session hasn't ended, for students who haven't submitted). |
-| Strict mode's "auto-submit after N violations" has no field in the settings mockup. | A small number field under Strict, empty = never. |
+| Strict mode's "auto-submit after N violations" has no field in the settings mockup. | Decided: a small number field under Strict, empty = never (built in step 2.5, enforced from step 6.1). Students are not told the number. |
 | Final product name and domain. | Working name Gradify from `APP_NAME`; links use the Vercel domain until a domain is bought. |

@@ -111,4 +111,18 @@ describe('useAnswer with the offline queue', () => {
     // In order: the write of the save came first.
     expect(await loadQueue(ATTEMPT_ID)).toEqual({});
   });
+
+  it("forgets only its own answers when another tab carries on ('own')", async () => {
+    const older = await openTab(null);
+    act(() => older.result.current.save(Q1, { optionId: 'o1' }));
+    const newer = await openTab(null);
+    act(() => newer.result.current.save(Q2, { value: true }));
+
+    act(() => older.result.current.leave('own'));
+
+    await waitFor(async () => {
+      const queue = await loadQueue(ATTEMPT_ID);
+      expect(Object.keys(queue)).toEqual([Q2]);
+    });
+  });
 });

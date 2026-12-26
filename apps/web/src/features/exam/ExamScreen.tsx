@@ -7,7 +7,7 @@ import {
   type StudentAttempt,
   type StudentSessionInfo,
 } from '@gradify/shared';
-import { Hourglass, KeyRound, LoaderCircle, WifiOff } from 'lucide-react';
+import { Hourglass, Info, KeyRound, LoaderCircle, WifiOff } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -21,6 +21,10 @@ import { unlockOnFirstGesture } from '@/lib/sound';
 import { useConnection } from '@/lib/useConnection';
 import { ExamView } from './ExamView';
 import { STUDENT_EXAM } from './messages';
+import { enterFullscreen, exitFullscreen } from './monitoring/fullscreen';
+import { FullscreenOverlay } from './monitoring/FullscreenOverlay';
+import { useFullscreen } from './monitoring/useFullscreen';
+import { useMonitoring } from './monitoring/useMonitoring';
 import { MuteToggle } from './MuteToggle';
 import type { QueuedAnswer } from './offlineQueue';
 import { PausedOverlay } from './PausedOverlay';
@@ -141,6 +145,19 @@ function AttemptGate({
     token,
     info.examTitle,
   );
+  const isStrict = info.monitoring === 'strict';
+  // Leaving the exam leaves full screen, whichever way.
+  useEffect(() => (isStrict ? exitFullscreen : undefined), [isStrict]);
+
+  /** Called directly inside the Start click: browsers allow full screen only there. */
+  const startExam = async () => {
+    const entering = isStrict ? enterFullscreen() : null;
+    const hasStarted = await start();
+    if (hasStarted || !entering) return;
+    await entering;
+    exitFullscreen();
+  };
+
   switch (state.status) {
     case 'loading':
       return <Loading />;
@@ -166,7 +183,7 @@ function AttemptGate({
         <ScheduledStart
           code={code}
           info={info}
-          onStart={() => void start()}
+          onStart={() => void startExam()}
           onClosed={close}
           starting={starting}
           error={startError}
@@ -310,7 +327,18 @@ function LiveExam({
     (watched: WatchData) => applyClock(watched.deadlineAt, watched.pausedAt ?? null),
     [applyClock],
   );
-  const { answers, status, locked, save, flush, freeze, unfreeze, leave, sync } = useAnswer({
+  const {
+    answers,
+    status,
+    locked,
+    save,
+    flush,
+    settle,
+    freeze,
+    unfreeze,
+    leave: leaveAnswers,
+    sync,
+  } = useAnswer({
     attemptId: attempt.id,
     serverAnswers: data.answers,
     queued,
@@ -323,6 +351,27 @@ function LiveExam({
     onPaused,
     onWatch,
   });
+  const [submitting, setSubmitting] = useState(attempt.status !== 'in_progress');
+  /** The result is on its way, or the student carries on elsewhere. */
+  const [isOver, setOver] = useState(false);
+  const isRunning = !submitting && !isOver && fatal === null;
+  const { reportUnsupported, stop: stopMonitoring } = useMonitoring({
+    attemptId: attempt.id,
+    level: data.monitoring,
+    isActive: isRunning && !isPaused,
+    isOver: isOver || fatal !== null,
+    socket,
+    settle,
+    onFinalized,
+  });
+  const fullscreen = useFullscreen(data.monitoring === 'strict');
+  /** The page moves on: forgets what still waits here, and leaves full screen. */
+  const leave = useCallback(() => {
+    setOver(true);
+    leaveAnswers();
+    stopMonitoring('attempt');
+    exitFullscreen();
+  }, [leaveAnswers, stopMonitoring]);
   // The attempt as read again before a time-up submit, when the socket can't say it.
   const onClock = useCallback(
     (read: StudentAttempt) => {
@@ -358,7 +407,6 @@ function LiveExam({
     leave,
   });
   const [flagged, setFlag] = useFlags(attempt.id);
-  const [submitting, setSubmitting] = useState(attempt.status !== 'in_progress');
   const [reviewing, setReviewing] = useState(false);
   useEffect(() => {
     showResultRef.current = () => showResult();
@@ -370,6 +418,9 @@ function LiveExam({
     };
   });
   const isLocked = locked || submitting;
+  // Strict: the exam waits behind an overlay until the page is in full screen. The timer runs on.
+  const needsFullscreen = fullscreen.isNeeded && isRunning && !isPaused;
+  const isBlocked = isPaused || needsFullscreen;
   // From the attempt as loaded: a resume later moves the deadline, not the time this student had.
   const [isLate] = useState(() => joinedLate(info, attempt));
 
@@ -433,16 +484,23 @@ function LiveExam({
     void submit({ isTimeUp: byTimer });
   };
 
-  // The keyboard handler reads the latest values without being added again on every change.
-  const keys = useRef({ current, isLocked, reviewing, question, flagged });
+  // Not while paused: the server would ignore it.
+  const isUnsupported = fullscreen.isUnavailable && isRunning && !isPaused;
   useEffect(() => {
-    keys.current = { current, isLocked, reviewing, question, flagged };
+    if (isUnsupported) reportUnsupported();
+  }, [isUnsupported, reportUnsupported]);
+
+  // The keyboard handler reads the latest values without being added again on every change.
+  const isKeyless = isLocked || isBlocked || reviewing;
+  const keys = useRef({ current, isKeyless, question, flagged });
+  useEffect(() => {
+    keys.current = { current, isKeyless, question, flagged };
   });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const now = keys.current;
       if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
-      if (now.reviewing || now.isLocked || isTyping(event.target)) return;
+      if (now.isKeyless || isTyping(event.target)) return;
       const key = event.key.toLowerCase();
       if (key === 'n' && now.current < questions.length - 1) setCurrent(now.current + 1);
       else if (key === 'p' && now.current > 0) setCurrent(now.current - 1);
@@ -455,18 +513,23 @@ function LiveExam({
     return () => window.removeEventListener('keydown', onKey);
   }, [questions.length, setFlag]);
 
-  // The student carries on elsewhere: what this device still holds is old by now.
+  // The student carries on elsewhere: the answers and monitoring events this tab still holds are
+  // old by now. Not those of another tab here: that one may be the one that carries on.
   useEffect(() => {
-    if (fatal === 'PARTICIPANT_REPLACED') leave();
-  }, [fatal, leave]);
+    if (fatal === null) return;
+    exitFullscreen();
+    if (fatal !== 'PARTICIPANT_REPLACED') return;
+    leaveAnswers('own');
+    stopMonitoring('own');
+  }, [fatal, leaveAnswers, stopMonitoring]);
 
   if (fatal === 'PARTICIPANT_REPLACED') return <Replaced />;
   if (fatal === 'UNAUTHENTICATED') return <Rejoin code={code} />;
 
   return (
     <>
-      {/* While paused, nothing behind the overlay can be reached or changed. */}
-      <div inert={isPaused}>
+      {/* While paused or out of full screen, nothing behind the overlay can be reached. */}
+      <div inert={isBlocked}>
         <ExamView
           title={info.examTitle}
           questions={questions}
@@ -524,16 +587,31 @@ function LiveExam({
             ) : undefined
           }
           banner={
-            // While paused it shows over the overlay instead (below).
-            !isPaused && (
-              <ConnectionBanner
-                connected={connected}
-                restarting={restarting}
-                detail={STUDENT_EXAM.connectionLost}
-                onRetry={retryNow}
-                className="mx-auto w-full max-w-[820px] px-4 pt-4 md:px-6"
-              />
-            )
+            <>
+              {fullscreen.isUnavailable && !submitting && (
+                <div className="mx-auto w-full max-w-[820px] px-4 pt-4 md:px-6">
+                  <p
+                    role="status"
+                    className="flex items-start gap-2.5 rounded-input bg-info-soft px-4 py-3 text-[14px] text-info-text"
+                  >
+                    <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                    <span className="min-w-0 break-words">
+                      {STUDENT_EXAM.monitoring.unavailable}
+                    </span>
+                  </p>
+                </div>
+              )}
+              {/* While an overlay shows it is above that instead (below). */}
+              {!isBlocked && (
+                <ConnectionBanner
+                  connected={connected}
+                  restarting={restarting}
+                  detail={STUDENT_EXAM.connectionLost}
+                  onRetry={retryNow}
+                  className="mx-auto w-full max-w-[820px] px-4 pt-4 md:px-6"
+                />
+              )}
+            </>
           }
           onNavigate={setCurrent}
           onAnswer={save}
@@ -541,11 +619,23 @@ function LiveExam({
           onReview={() => setReviewing(true)}
         />
       </div>
-      {isPaused && (
+      {isBlocked && (
         <>
-          <PausedOverlay />
+          {isPaused ? (
+            <PausedOverlay />
+          ) : (
+            <FullscreenOverlay
+              hasLeft={fullscreen.hasEntered}
+              isAsking={fullscreen.isAsking}
+              onEnter={() => {
+                // Back to the question, not to a review the student left open.
+                setReviewing(false);
+                fullscreen.enter();
+              }}
+            />
+          )}
           {/* Above the overlay and outside the inert page, so a drop is seen, announced and can
-              be retried. No detail: the overlay already says that the timer is stopped. */}
+              be retried. No detail: the overlay already says what the timer does. */}
           <ConnectionBanner
             connected={connected}
             restarting={restarting}
@@ -554,7 +644,7 @@ function LiveExam({
           />
         </>
       )}
-      {reviewing && !isPaused && (
+      {reviewing && !isBlocked && (
         <SubmitDialog
           open={reviewing}
           onOpenChange={setReviewing}

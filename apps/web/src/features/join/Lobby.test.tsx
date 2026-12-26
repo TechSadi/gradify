@@ -89,11 +89,11 @@ function fakeSocket() {
 /** Before the start: no attempt yet. */
 const notStarted = () => errorResponse(404, 'NOT_FOUND');
 
-async function renderLobby(attempt: () => Response = notStarted) {
+async function renderLobby(attempt: () => Response = notStarted, info = INFO) {
   const api = stubApi({ [GET]: attempt });
   const fake = fakeSocket();
   mocks.createSocket.mockReturnValue(fake.app);
-  mocks.resolveSession.mockResolvedValue({ info: INFO, token: 'token' });
+  mocks.resolveSession.mockResolvedValue({ info, token: 'token' });
   const view = render(<Lobby code={CODE} />);
   // resolveSession settles, then the socket is made.
   await act(async () => {});
@@ -129,6 +129,20 @@ describe('Lobby', () => {
     await renderLobby();
     expect(screen.getByRole('heading', { level: 1, name: 'You’re in' })).toBeTruthy();
     expect(screen.getByText(/Waiting for your teacher to start the exam\./)).toBeTruthy();
+  });
+
+  it.each(['standard', 'strict'] as const)(
+    'says the exam is monitored (%s)',
+    async (monitoring) => {
+      const { container } = await renderLobby(notStarted, { ...INFO, monitoring });
+      expect(screen.getByText('Monitored exam · tab changes are recorded')).toBeTruthy();
+      await expectAccessible(container);
+    },
+  );
+
+  it('says nothing about monitoring when it is off', async () => {
+    await renderLobby(notStarted, { ...INFO, monitoring: 'off' });
+    expect(screen.queryByText(/Monitored exam/)).toBeNull();
   });
 
   it('shows the waiting count once the first one arrives, and updates it', async () => {

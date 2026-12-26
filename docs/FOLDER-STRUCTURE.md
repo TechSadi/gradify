@@ -95,7 +95,7 @@ gradify/
 │   │       │   ├── attempts/         #   start, read, watch, saveAnswer, finalize; responseFit.ts (response fits the question)
 │   │       │   ├── grading/
 │   │       │   ├── live/             #   live.service.ts (ownership, snapshot, rows), live.serializer.ts (RosterRow), rosterStatus.ts, sessionCommands.service.ts + .module.ts (start, pause, resume, end, live end timer)
-│   │       │   ├── integrity/
+│   │       │   ├── integrity/        #   integrity.service.ts (integrity:event: store, count, Strict auto-submit), integrityRules.ts (what counts, merging, limit), devices.service.ts (multiple devices, one connection in Strict)
 │   │       │   ├── results/
 │   │       │   ├── analytics/
 │   │       │   ├── exports/          #   exports.service.ts (rate limit, audit, headers), filename.ts, timezone.ts, xlsx/ (resultsWorkbook.ts: ExcelJS streaming writer, escapeCell.ts: formula injection), labels.ts (mode and state labels shared by both formats), pdf/ (engine.ts: pdfmake with bundled fonts and no URL or file access, theme.ts: Style C colours and sizes, format.ts, resultsReport.ts, fonts/: Plus Jakarta Sans 500/700/800 and Noto Sans 500/700 TTF + OFL.txt, OFL-NotoSans.txt)
@@ -117,9 +117,10 @@ gradify/
 │   │       │   ├── roster.module.ts  # RosterModule (global, imports LiveModule)
 │   │       │   ├── deadlineScheduler.ts # DeadlineScheduler + SchedulerModule (Prisma only): attempt and window timeouts, sweeper, boot recovery
 │   │       │   ├── socketHub.ts      # SocketHub (global): the io server for services that emit, attached by the gateway
-│   │       │   └── handlers/         # attempt.handlers.ts (attempt:watch, answer:save), clock.handlers.ts (clock:ping), live.handlers.ts, session.handlers.ts (session:start|pause|resume|end), integrity.handlers.ts
+│   │       │   └── handlers/         # attempt.handlers.ts (attempt:watch, answer:save), clock.handlers.ts (clock:ping), live.handlers.ts, session.handlers.ts (session:start|pause|resume|end), integrity.handlers.ts (integrity:event), participantOf.ts (the student behind a socket)
 │   │       └── lib/
 │   │           ├── logger.ts
+│   │           ├── clientIp.ts       # IP address of a socket handshake, by TRUST_PROXY_HOPS
 │   │           ├── keyedLock.ts      # in-memory mutex per key (attempt:<id>, session:<id>)
 │   │           ├── storage/          # B2 client, presign, keys, StorageService (deletes every version), cors.ts
 │   │           ├── redis.ts          # Upstash client with in-memory fallback
@@ -139,7 +140,7 @@ gradify/
 │           ├── middleware.ts         # signed-in hint redirects only
 │           ├── config.ts             # APP_NAME, APP_URL, SOCKET_URL (validated; only place that reads process.env)
 │           ├── env.d.ts              # types of those variables
-│           ├── test/                 # Vitest setup, expectAccessible (axe)
+│           ├── test/                 # Vitest setup, expectAccessible (axe), page.ts (fake visibility, focus and full screen)
 │           ├── app/
 │           │   ├── layout.tsx        # fonts, theme script, providers
 │           │   ├── not-found.tsx     # 404 screen
@@ -171,8 +172,8 @@ gradify/
 │           │   ├── analytics/        # AnalyticsScreen: the /analytics index (SessionsTable variant "analytics")
 │           │   ├── live/             # LiveView, LiveLobby, LiveRunning (stats, Pause/Resume, End dialog, Cancel session, Exam ended), RosterTable, RosterStatusPill, useLiveSession, liveReducer, liveFixtures, messages.ts
 │           │   ├── join/             # JoinFlow, JoinCard, Lobby (waiting room with lobby:count)
-│           │   ├── exam/             # ExamView, QuestionCard, QuestionNavigator, useAttempt, useAnswer, useSubmit, SubmitDialog, offlineQueue (IndexedDB), retry (automatic retries of reads), useServerClock, TimerPill, PausedOverlay, monitoring/
-│           │   └── done/             # DoneScreen: Submitting…, Time’s up, Submitted with the score
+│           │   ├── exam/             # ExamView, QuestionCard, QuestionNavigator, useAttempt, useAnswer, useSubmit, SubmitDialog, offlineQueue (IndexedDB), retry (automatic retries of reads), useServerClock, TimerPill, BlockingOverlay (modal that can't be closed), PausedOverlay, monitoring/ (useMonitoring, watchPage: one absence = one event, blockClipboard, integrityQueue (localStorage), fullscreen + useFullscreen, FullscreenOverlay)
+│           │   └── done/             # DoneScreen: Submitting…, Time’s up, submitted by monitoring, Submitted with the score
 │           ├── lib/                  # api.ts, query/ (QueryProvider), socket.ts, useConnection.ts, features.ts (SHOW_PLANS), auth/, securityHeaders.ts, utils.ts (cn), sound.ts, format.ts (dates, durations), download.ts (file downloads from /api under the server's file name)
 │           └── hooks/
 ├── scripts/
@@ -201,7 +202,7 @@ gradify/
 │           └── golden/               # expected drafts per fixture
 └── e2e/                              # @gradify/e2e — Playwright tests (own workspace package)
     ├── playwright.config.ts          # desktop Chromium + mobile WebKit (390 px)
-    ├── tests/                        # smoke, auth, builder, publish, join, live, exam, done, scheduled, shuffle, student-flow, offline, a11y … (*.spec.ts) + shared helpers (student.ts, network.ts: networkSwitch …)
+    ├── tests/                        # smoke, auth, builder, publish, join, live, exam, done, scheduled, shuffle, student-flow, offline, monitoring, a11y … (*.spec.ts) + shared helpers (student.ts, network.ts: networkSwitch …)
     └── load/                         # k6 scripts: live-150.js, autosave-burst.js
 ```
 

@@ -37,6 +37,8 @@ const RETRY_CODES: readonly ErrorCode[] = ['RATE_LIMITED', 'INTERNAL_ERROR'];
 const FINAL_CODES: readonly ErrorCode[] = ['DEADLINE_PASSED', 'ATTEMPT_SUBMITTED'];
 /** How long after the deadline submit still waits for the waiting answers (ARCHITECTURE, Submit). */
 export const FLUSH_TIMEOUT_MS = 3_000;
+/** The longest settle() waits: a monitoring event must not be held up for long. */
+export const SETTLE_TIMEOUT_MS = 3_000;
 
 /** What attempt:watch says on each (re)connect. */
 export type WatchData = ClientEventAckData['attempt:watch'];
@@ -161,6 +163,8 @@ class Autosave {
   private current: { questionId: string; since: number } | null = null;
   /** flush() calls waiting for every answer to be acknowledged. */
   private readonly drained = new Set<() => void>();
+  /** settle() calls waiting, resolved early once isSettled(). */
+  private readonly settling = new Set<() => void>();
   /** Server time from which flush() waits at least FLUSH_TIMEOUT_MS: its call, or a resume. */
   private flushFrom = 0;
   private stopGiveUp: (() => void) | undefined;
@@ -300,17 +304,42 @@ class Autosave {
   };
 
   /**
+   * Sends the waiting answers now, without locking the input, and waits until they are saved, at
+   * most SETTLE_TIMEOUT_MS: a monitoring event may submit the exam. After a (re)connect it also
+   * waits for attempt:watch. Resolves with false when the exam is paused or over: not now.
+   */
+  readonly settle = async (): Promise<boolean> => {
+    if (!this.isSettled()) {
+      if (this.isWaiting()) this.replay();
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          this.settling.delete(done);
+          resolve();
+        };
+        const timer = setTimeout(done, SETTLE_TIMEOUT_MS);
+        this.settling.add(done);
+      });
+    }
+    return !this.stopped && !this.paused;
+  };
+
+  /**
    * The page moves on to the result, or this device was replaced: what still waits is lost.
    * Forgets it everywhere and stops. A flush() still waiting never resolves: nothing is left to
-   * submit from here.
+   * submit from here. `own`: a tab that was replaced forgets only its own answers, because the one
+   * that carries on may share this browser's queue (Strict).
    */
-  readonly leave = () => {
+  readonly leave = (scope: 'attempt' | 'own' = 'attempt') => {
     if (this.left) return;
     this.left = true;
     if (this.isWaiting()) markDropped(this.attemptId);
-    for (const questionId of Object.keys(this.pending)) delete this.pending[questionId];
+    for (const [questionId, entry] of Object.entries(this.pending)) {
+      delete this.pending[questionId];
+      if (scope === 'own') void removeAnswer(this.attemptId, questionId, entry);
+    }
     this.persist();
-    void clearQueue(this.attemptId);
+    if (scope === 'attempt') void clearQueue(this.attemptId);
     this.drained.clear();
     this.stopGiveUp?.();
     this.stop();
@@ -363,6 +392,10 @@ class Autosave {
 
   private isDrained() {
     return this.stopped || !this.isWaiting();
+  }
+
+  private isSettled() {
+    return this.stopped || this.paused || (this.watched && !this.isWaiting());
   }
 
   private resolveFlush() {
@@ -658,6 +691,7 @@ class Autosave {
 
   private changed() {
     if (this.drained.size > 0 && this.isDrained()) this.resolveFlush();
+    if (this.settling.size > 0 && this.isSettled()) for (const done of [...this.settling]) done();
     const next = this.build();
     const { answers, status, locked } = this.snapshot;
     if (next.answers === answers && next.status === status && next.locked === locked) return;
@@ -728,6 +762,6 @@ export function useAnswer({
     autosave.getSnapshot,
     autosave.getSnapshot,
   );
-  const { save, freeze, unfreeze, flush, leave, sync } = autosave;
-  return { ...snapshot, save, freeze, unfreeze, flush, leave, sync };
+  const { save, freeze, unfreeze, flush, settle, leave, sync } = autosave;
+  return { ...snapshot, save, freeze, unfreeze, flush, settle, leave, sync };
 }

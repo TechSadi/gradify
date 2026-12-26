@@ -26,20 +26,28 @@ export async function listenTestApp(t: TestApp): Promise<string> {
 /** Every socket opened by connectSocket, so a test file can close them all. */
 const opened = new Set<ClientSocket>();
 
-function open(url: string, token: unknown): ClientSocket {
+function open(url: string, token: unknown, headers: Record<string, string> = {}): ClientSocket {
   const socket: ClientSocket = io(url, {
     auth: token === undefined ? {} : { token },
     transports: ['websocket'],
     reconnection: false,
     forceNew: true,
+    extraHeaders: headers,
   });
   opened.add(socket);
   return socket;
 }
 
-/** A connected socket; rejects with the handshake's `err.data` when it is refused. */
-export function connectSocket(url: string, token?: unknown): Promise<ClientSocket> {
-  const socket = open(url, token);
+/**
+ * A connected socket; rejects with the handshake's `err.data` when it is refused. `headers` of
+ * the handshake, to look like another browser (User-Agent) or network (X-Forwarded-For).
+ */
+export function connectSocket(
+  url: string,
+  token?: unknown,
+  headers?: Record<string, string>,
+): Promise<ClientSocket> {
+  const socket = open(url, token, headers);
   return new Promise((resolve, reject) => {
     socket.once('connect', () => resolve(socket));
     socket.once('connect_error', (error) => {

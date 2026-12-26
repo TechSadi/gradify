@@ -1,9 +1,10 @@
 'use client';
 
 import { joinCodeSchema, type ServerToClientEvents } from '@gradify/shared';
-import { Check } from 'lucide-react';
+import { Check, ShieldAlert } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { STUDENT_EXAM } from '@/features/exam/messages';
 import { ReplacedCard } from '@/features/exam/ReplacedCard';
 import { isTransient, retryDelayMs } from '@/features/exam/retry';
 import { fetchAttempt } from '@/features/exam/useAttempt';
@@ -30,6 +31,8 @@ interface LobbyState {
   fatal: SocketFatalCode | null;
   /** The exam ended without an attempt for this student. */
   closed: boolean;
+  /** Browser monitoring isn't off: students are told before the exam starts. */
+  isMonitored: boolean;
 }
 
 /**
@@ -43,6 +46,7 @@ function useLobby(rawCode: string): LobbyState {
   const [waiting, setWaiting] = useState<number | null>(null);
   const [fatal, setFatal] = useState<SocketFatalCode | null>(null);
   const [closed, setClosed] = useState(false);
+  const [isMonitored, setMonitored] = useState(false);
   const router = useRouter();
   // Read in the effect without re-running it.
   const routerRef = useRef(router);
@@ -164,7 +168,9 @@ function useLobby(rawCode: string): LobbyState {
     const open = (retries: number) => {
       resolveSession(code).then(
         ({ info, token }) => {
-          if (!isOver) enter(info.sessionId, token);
+          if (isOver) return;
+          setMonitored(info.monitoring !== 'off');
+          enter(info.sessionId, token);
         },
         (error: unknown) => {
           if (isOver) return;
@@ -184,7 +190,7 @@ function useLobby(rawCode: string): LobbyState {
     };
   }, [rawCode]);
 
-  return { waiting, fatal, closed };
+  return { waiting, fatal, closed, isMonitored };
 }
 
 /** The waiting room of a live session, until the teacher starts the exam. */
@@ -195,7 +201,7 @@ export function Lobby({ code }: { code: string }) {
     () => getJoinedName(code),
     () => null,
   );
-  const { waiting, fatal, closed } = useLobby(code);
+  const { waiting, fatal, closed, isMonitored } = useLobby(code);
   const router = useRouter();
 
   if (fatal === 'PARTICIPANT_REPLACED') return <ReplacedCard />;
@@ -225,6 +231,12 @@ export function Lobby({ code }: { code: string }) {
           )}
         </div>
       </div>
+      {isMonitored && (
+        <p className="mt-6 flex items-start gap-2.5 rounded-input bg-info-soft px-4 py-3 text-[14px] text-info-text">
+          <ShieldAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          {STUDENT_EXAM.monitored}
+        </p>
+      )}
     </JoinCard>
   );
 }

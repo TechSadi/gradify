@@ -57,6 +57,23 @@ export async function buildExam(
   );
 }
 
+/** Browser monitoring on the publish page (docs/ARCHITECTURE.md, Monitoring). */
+export interface MonitoringChoice {
+  level: 'Off' | 'Standard' | 'Strict';
+  /** Strict only: submit the exam at this many violations. Left out: never. */
+  submitAfter?: number;
+}
+
+/** On the publish page: picks the monitoring level, and the auto-submit number in Strict. */
+export async function chooseMonitoring(page: Page, { level, submitAfter }: MonitoringChoice) {
+  const levels = page.getByRole('radiogroup', { name: 'Browser monitoring' });
+  await levels.locator('label').filter({ hasText: level }).click();
+  await expect(levels.getByRole('radio', { name: level, exact: true })).toBeChecked();
+  if (submitAfter !== undefined) {
+    await page.getByLabel('Auto-submit after this many violations').fill(String(submitAfter));
+  }
+}
+
 /** The code on the success card, as digits. */
 export async function readCode(page: Page): Promise<string> {
   const text = await publishedCard(page)

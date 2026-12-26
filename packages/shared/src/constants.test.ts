@@ -96,6 +96,13 @@ describe('constants', () => {
     expect(constants.REJOIN_RATE_LIMIT).toEqual({ max: 10, windowMs: 60_000 });
   });
 
+  it('match the monitoring rules in ARCHITECTURE.md', () => {
+    expect(constants.INTEGRITY_MERGE_MS).toBe(1_000);
+    expect(constants.WINDOW_BLUR_MIN_MS).toBe(2_000);
+    expect(constants.MULTIPLE_DEVICES_CONFIRM_MS).toBe(60_000);
+    expect(constants.MAX_INTEGRITY_EVENTS_PER_ATTEMPT).toBe(500);
+  });
+
   it('match the submit limits and the deadline scheduler', () => {
     expect(constants.SUBMIT_RATE_LIMIT).toEqual({ max: 10, windowMs: 60_000 });
     expect(constants.RESULT_RATE_LIMIT).toEqual({ max: 30, windowMs: 60_000 });

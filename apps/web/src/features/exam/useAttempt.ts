@@ -147,12 +147,14 @@ export function useAttempt(
     setRound((n) => n + 1);
   }, []);
 
-  const start = useCallback(async () => {
+  /** Resolves with whether the exam has started. */
+  const start = useCallback(async (): Promise<boolean> => {
     isStarting.current = true;
     setStarting(true);
     setStartError(null);
     try {
       await ready(await withToken(sessionId, token, postStart));
+      return true;
     } catch (error) {
       if (error instanceof ApiError && error.code === 'EXAM_CLOSED') {
         setState({ status: 'failed', failure: { code: 'EXAM_CLOSED' } });
@@ -166,6 +168,7 @@ export function useAttempt(
       } else {
         setStartError(messageOf(error));
       }
+      return false;
     } finally {
       isStarting.current = false;
       setStarting(false);

@@ -6,7 +6,7 @@ import {
   joinCodeSchema,
   type StudentSessionInfo,
 } from '@gradify/shared';
-import { Check, Clock, KeyRound, TriangleAlert, WifiOff } from 'lucide-react';
+import { Check, Clock, Info, KeyRound, TriangleAlert, WifiOff } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react';
@@ -205,6 +205,7 @@ function Result({
   headingRef: RefObject<HTMLHeadingElement | null>;
 }) {
   const timeUp = result.reason === 'time_up';
+  const isViolations = result.reason === 'violations';
   const score = formatPoints(result.score);
   const maxScore = formatPoints(result.maxScore);
   return (
@@ -212,20 +213,34 @@ function Result({
       <span
         className={cn(
           ICON_RING,
-          timeUp ? 'bg-amber-soft text-amber-text' : 'bg-success-soft text-success-text',
+          timeUp
+            ? 'bg-amber-soft text-amber-text'
+            : isViolations
+              ? 'bg-info-soft text-info-text'
+              : 'bg-success-soft text-success-text',
         )}
       >
         {timeUp ? (
           <Clock aria-hidden="true" className="size-[30px]" strokeWidth={1.8} />
+        ) : isViolations ? (
+          <Info aria-hidden="true" className="size-[30px]" strokeWidth={1.8} />
         ) : (
           <Check aria-hidden="true" className="size-[30px]" strokeWidth={2.6} />
         )}
       </span>
       <h1 ref={headingRef} tabIndex={-1} className={TITLE}>
-        {timeUp ? STUDENT_DONE.timeUp.title : STUDENT_DONE.submitted(name)}
+        {timeUp
+          ? STUDENT_DONE.timeUp.title
+          : isViolations
+            ? STUDENT_DONE.violations.title
+            : STUDENT_DONE.submitted(name)}
       </h1>
       <p className={BODY}>
-        {timeUp ? STUDENT_DONE.timeUp.body : STUDENT_DONE.examLine(examTitle, teacherName)}
+        {timeUp
+          ? STUDENT_DONE.timeUp.body
+          : isViolations
+            ? STUDENT_DONE.violations.body
+            : STUDENT_DONE.examLine(examTitle, teacherName)}
       </p>
       {dropped && (
         <p className="mt-4 flex items-start gap-2 rounded-xl bg-amber-soft px-4 py-3 text-left text-[14px] leading-normal font-medium break-words text-amber-text">
