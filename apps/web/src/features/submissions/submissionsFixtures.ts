@@ -37,7 +37,8 @@ const student = (n: number, name: string, row: Partial<Student>): Student => ({
   durationSec: null,
   submitReason: 'student',
   rank: null,
-  violationCount: 0,
+  flagCount: 0,
+  noFullscreen: false,
   ...row,
 });
 
@@ -52,14 +53,14 @@ export const STUDENTS: SessionStudents = {
       percent: 87,
       durationSec: 688,
       rank: 4,
-      violationCount: 2,
+      flagCount: 2,
     }),
     student(7, 'Mariama Faye', {
       score: 13,
       percent: 87,
       durationSec: 725,
       rank: 4,
-      violationCount: 1,
+      flagCount: 1,
     }),
     student(6, 'Cheikh Thiam', { score: 12, percent: 80, durationSec: 701, rank: 6 }),
     student(5, 'Awa Ba', {
@@ -75,7 +76,7 @@ export const STUDENTS: SessionStudents = {
       percent: 60,
       durationSec: 850,
       rank: 9,
-      violationCount: 3,
+      flagCount: 3,
     }),
     student(10, 'Pape Mbaye', {
       score: 8,
@@ -104,8 +105,9 @@ export const AMINATA: ParticipantDetails = {
   submitReason: 'student',
   rank: 4,
   rankedCount: 38,
-  violationCount: 2,
-  flags: [
+  monitoring: 'strict',
+  flagCount: 2,
+  events: [
     { type: 'tab_hidden', at: localIso(14, 5), durationMs: 9_000 },
     { type: 'fullscreen_exit', at: localIso(14, 9), durationMs: 4_000 },
   ],
@@ -123,8 +125,8 @@ export const AWA: ParticipantDetails = {
   durationSec: 900,
   submitReason: 'time_up',
   rank: 18,
-  violationCount: 0,
-  flags: [],
+  flagCount: 0,
+  events: [],
 };
 
 /** Joined, but hasn't started. */
@@ -140,6 +142,6 @@ export const MODOU: ParticipantDetails = {
   durationSec: null,
   submitReason: null,
   rank: null,
-  violationCount: 0,
-  flags: [],
+  flagCount: 0,
+  events: [],
 };

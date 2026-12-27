@@ -1,4 +1,8 @@
-import { CLIENT_INTEGRITY_EVENT_TYPES, INTEGRITY_MERGE_MS } from '@gradify/shared';
+import {
+  CLIENT_INTEGRITY_EVENT_TYPES,
+  INTEGRITY_MERGE_MS,
+  PARTICIPANT_FLAG_TYPES,
+} from '@gradify/shared';
 import {
   countsAsViolation,
   longerDuration,
@@ -52,6 +56,15 @@ describe('longerDuration', () => {
 describe('levels', () => {
   it('counts leaving the exam, not blocked actions', () => {
     expect(CLIENT_INTEGRITY_EVENT_TYPES.filter(countsAsViolation)).toEqual([
+      'tab_hidden',
+      'window_blur',
+      'fullscreen_exit',
+    ]);
+  });
+
+  it('never counts another device, though the teacher sees it as a flag', () => {
+    expect(PARTICIPANT_FLAG_TYPES).toContain('multiple_devices');
+    expect(PARTICIPANT_FLAG_TYPES.filter(countsAsViolation)).toEqual([
       'tab_hidden',
       'window_blur',
       'fullscreen_exit',

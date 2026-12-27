@@ -16,7 +16,7 @@ const { running: copy } = LIVE;
 
 /**
  * The stat line's numbers (DESIGN-NOTES 4.7). Still working: students with an attempt in
- * progress, connected or not. Left the tab: students with a flag.
+ * progress, connected or not. Flagged: students with a flag.
  */
 export function runningStats(counts: SessionCounts) {
   const working = counts.answering + counts.disconnected;
@@ -24,7 +24,7 @@ export function runningStats(counts: SessionCounts) {
     submitted: counts.submitted,
     working,
     total: counts.submitted + working,
-    leftTab: counts.flagged,
+    flagged: counts.flagged,
   };
 }
 
@@ -76,7 +76,7 @@ export function LiveStats({ session, counts, clock }: LiveStatsProps) {
             {copy.submittedOf(stats.total)}
           </span>
           <span className="text-muted-foreground">
-            {copy.working(stats.working, stats.leftTab)}
+            {copy.working(stats.working, stats.flagged)}
           </span>
         </div>
         <div aria-hidden="true" className="h-3 rounded-full bg-track">

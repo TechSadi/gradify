@@ -5,6 +5,7 @@ import {
   sessionStudentsSchema,
   sessionTrendsSchema,
   studentAttemptSchema,
+  TIMELINE_EVENT_TYPES,
 } from '@gradify/shared';
 import { DEMO_EMAIL, seedDemo } from '../../prisma/seed/demo';
 import { SESSION_START_SEC, STUDENTS } from '../../prisma/seed/students';
@@ -19,6 +20,7 @@ import {
   createSession,
   createTeacher,
   createVersion,
+  DEFAULT_SESSION_SETTINGS,
 } from '../support/factories';
 
 const NOW = new Date('2026-12-10T08:00:00Z');
@@ -447,10 +449,11 @@ describe('question analytics, students and trends', () => {
         durationSec: 662,
         submitReason: 'student',
         rank: 1,
-        violationCount: 0,
+        flagCount: 0,
+        noFullscreen: false,
       });
       expect(students[1]).toMatchObject({ score: 4.5, percent: 90 });
-      expect(students[2]).toMatchObject({ violationCount: 2 });
+      expect(students[2]).toMatchObject({ flagCount: 2, noFullscreen: false });
       expect(students[3]).toMatchObject({ submitReason: 'time_up', durationSec: 900 });
       expect(students[4]).toMatchObject({
         participantId: waiting.participantId,
@@ -462,7 +465,39 @@ describe('question analytics, students and trends', () => {
         submitReason: null,
         rank: null,
       });
-      expect(students[5]).toMatchObject({ status: 'not_started', violationCount: 0 });
+      expect(students[5]).toMatchObject({ status: 'not_started', flagCount: 0 });
+    });
+
+    it('counts other devices as flags, and tells who had no full screen', async () => {
+      const { teacher, session } = await createExamSession(db.prisma, ended);
+      const both = await submitted(session, 'Both', 5, [], { violationCount: 1 });
+      const device = await submitted(session, 'Device', 4);
+      const phone = await submitted(session, 'Phone', 3);
+      const pasted = await submitted(session, 'Pasted', 2);
+      const at = new Date();
+      await db.prisma.integrityEvent.createMany({
+        data: [
+          { attemptId: both.id, type: 'tab_hidden', at },
+          { attemptId: both.id, type: 'multiple_devices', at },
+          { attemptId: both.id, type: 'multiple_devices', at },
+          { attemptId: both.id, type: 'fullscreen_unsupported', at },
+          { attemptId: device.id, type: 'multiple_devices', at, details: { pairHash: 'x' } },
+          { attemptId: phone.id, type: 'fullscreen_unsupported', at },
+          { attemptId: pasted.id, type: 'paste_blocked', at },
+        ],
+      });
+
+      const res = await getJson(path(session.id), tokenOf(teacher)).expect(200);
+
+      const { students } = sessionStudentsSchema.parse(res.body);
+      expect(
+        students.map(({ name, flagCount, noFullscreen }) => [name, flagCount, noFullscreen]),
+      ).toEqual([
+        ['Both', 3, true],
+        ['Device', 1, false],
+        ['Phone', 0, true],
+        ['Pasted', 0, false],
+      ]);
     });
 
     it('never sends a student’s answers', async () => {
@@ -638,8 +673,9 @@ describe('GET /api/sessions/:id/participants/:pid', () => {
         // Behind 15, 14 and 14; the other three 13s share the rank.
         rank: 4,
         rankedCount: 38,
-        violationCount: 2,
-        flags: [
+        monitoring: 'strict',
+        flagCount: 2,
+        events: [
           {
             type: 'tab_hidden',
             at: new Date(twoPm + 5 * 60_000).toISOString(),
@@ -668,8 +704,8 @@ describe('GET /api/sessions/:id/participants/:pid', () => {
       expect(details).toMatchObject({
         submitReason: 'time_up',
         durationSec: 900,
-        violationCount: 0,
-        flags: [],
+        flagCount: 0,
+        events: [],
       });
     });
 
@@ -695,8 +731,9 @@ describe('GET /api/sessions/:id/participants/:pid', () => {
         submitReason: null,
         rank: null,
         rankedCount: 38,
-        violationCount: 0,
-        flags: [],
+        monitoring: 'strict',
+        flagCount: 0,
+        events: [],
       });
       await db.prisma.participant.delete({ where: { id: joined.id } });
     });
@@ -710,28 +747,37 @@ describe('GET /api/sessions/:id/participants/:pid', () => {
       endedAt: new Date(),
     };
 
-    it('lists only the counted monitoring events, oldest first', async () => {
+    it('lists every monitoring event, flag or not, oldest first', async () => {
       const { teacher, session } = await createExamSession(db.prisma, ended);
       const startedAt = new Date(Date.now() - 900_000);
       const attempt = await createAttempt(db.prisma, session, {
         status: 'in_progress',
         startedAt,
         maxScore: 5,
-        violationCount: 2,
+        violationCount: 3,
       });
       const at = (sec: number) => new Date(startedAt.getTime() + sec * 1000);
       await db.prisma.integrityEvent.createMany({
         data: [
           { attemptId: attempt.id, type: 'window_blur', at: at(60), durationMs: null },
           { attemptId: attempt.id, type: 'copy_blocked', at: at(30) },
-          { attemptId: attempt.id, type: 'multiple_devices', at: at(40) },
+          { attemptId: attempt.id, type: 'paste_blocked', at: at(70) },
+          { attemptId: attempt.id, type: 'context_menu_blocked', at: at(80) },
+          { attemptId: attempt.id, type: 'fullscreen_unsupported', at: at(1) },
+          { attemptId: attempt.id, type: 'fullscreen_exit', at: at(50), durationMs: 400 },
+          { attemptId: attempt.id, type: 'reconnected', at: at(45) },
+          {
+            attemptId: attempt.id,
+            type: 'multiple_devices',
+            at: at(40),
+            details: { difference: 'user_agent', pairHash: 'secret-hash' },
+          },
           { attemptId: attempt.id, type: 'tab_hidden', at: at(20), durationMs: 3000 },
         ],
       });
 
-      const details = participantDetailsSchema.parse(
-        (await get(session.id, attempt.participantId, tokenOf(teacher)).expect(200)).body,
-      );
+      const res = await get(session.id, attempt.participantId, tokenOf(teacher)).expect(200);
+      const details = participantDetailsSchema.parse(res.body);
 
       expect(details).toMatchObject({
         status: 'in_progress',
@@ -741,13 +787,59 @@ describe('GET /api/sessions/:id/participants/:pid', () => {
         submittedAt: null,
         rank: null,
         rankedCount: 0,
-        violationCount: 2,
-        flags: [
-          { type: 'tab_hidden', at: at(20).toISOString(), durationMs: 3000 },
-          { type: 'window_blur', at: at(60).toISOString(), durationMs: null },
-        ],
+        monitoring: 'standard',
+        // Three violations and the other device.
+        flagCount: 4,
       });
+      expect(details.events).toEqual([
+        { type: 'fullscreen_unsupported', at: at(1).toISOString(), durationMs: null },
+        { type: 'tab_hidden', at: at(20).toISOString(), durationMs: 3000 },
+        { type: 'copy_blocked', at: at(30).toISOString(), durationMs: null },
+        { type: 'multiple_devices', at: at(40).toISOString(), durationMs: null },
+        { type: 'fullscreen_exit', at: at(50).toISOString(), durationMs: 400 },
+        { type: 'window_blur', at: at(60).toISOString(), durationMs: null },
+        { type: 'paste_blocked', at: at(70).toISOString(), durationMs: null },
+        { type: 'context_menu_blocked', at: at(80).toISOString(), durationMs: null },
+      ]);
+      expect(details.events.map(({ type }) => type).sort()).toEqual(
+        [...TIMELINE_EVENT_TYPES].sort(),
+      );
+      expect(JSON.stringify(res.body)).not.toMatch(/details|pairHash|secret-hash|difference/);
     });
+
+    it('keeps events of the same moment in the order they were stored', async () => {
+      const { teacher, session } = await createExamSession(db.prisma, ended);
+      const attempt = await createAttempt(db.prisma, session);
+      const types = ['window_blur', 'tab_hidden', 'copy_blocked'] as const;
+      const at = new Date();
+      for (const type of types) {
+        await db.prisma.integrityEvent.create({ data: { attemptId: attempt.id, type, at } });
+      }
+
+      const res = await get(session.id, attempt.participantId, tokenOf(teacher)).expect(200);
+
+      const { events } = participantDetailsSchema.parse(res.body);
+      expect(events.map(({ type }) => type)).toEqual(types);
+    });
+
+    it.each(['off', 'standard', 'strict'] as const)(
+      'tells that monitoring was %s',
+      async (monitoring) => {
+        const { teacher, session } = await createExamSession(db.prisma, {
+          ...ended,
+          settings: { ...DEFAULT_SESSION_SETTINGS, monitoring },
+        });
+        const joined = await createParticipant(db.prisma, session.id);
+
+        const res = await get(session.id, joined.id, tokenOf(teacher)).expect(200);
+
+        expect(participantDetailsSchema.parse(res.body)).toMatchObject({
+          monitoring,
+          flagCount: 0,
+          events: [],
+        });
+      },
+    );
 
     it('never sends a student’s answers', async () => {
       const { teacher, session, snapshot } = await createExamSession(db.prisma, ended);

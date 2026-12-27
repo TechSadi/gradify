@@ -12,6 +12,7 @@ import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { Presence } from '../../realtime/presence';
 import { stateAt } from '../exams/examStatus';
+import { type FlagSummary, loadFlagSummaries } from '../integrity/flagSummary';
 import {
   countRoster,
   LIVE_SESSION_SELECT,
@@ -57,7 +58,8 @@ export class LiveService {
     });
     if (!row) throw new AppError('NOT_FOUND');
     const { participants, ...session } = row;
-    const roster = this.rowsOf(participants, session.version.questionCount);
+    const flags = await loadFlagSummaries(this.prisma, sessionId);
+    const roster = this.rowsOf(participants, session.version.questionCount, flags);
     const joinUrl = new URL(`/j/${session.joinCode}`, this.env.APP_URL).href;
     return {
       session: toLiveSession(session, joinUrl, now),
@@ -75,24 +77,27 @@ export class LiveService {
     if (owned === 0) throw new AppError('NOT_FOUND');
   }
 
-  /** Every roster row and the counts, in one query; null if the session is gone. */
+  /** Every roster row and the counts; null if the session is gone. */
   async loadRoster(sessionId: string): Promise<LiveRoster | null> {
     const now = Date.now();
-    const row = await this.prisma.examSession.findUnique({
-      where: { id: sessionId },
-      select: {
-        mode: true,
-        state: true,
-        opensAt: true,
-        closesAt: true,
-        endsAt: true,
-        createdAt: true,
-        version: { select: { questionCount: true } },
-        participants: PARTICIPANTS,
-      },
-    });
+    const [row, flags] = await Promise.all([
+      this.prisma.examSession.findUnique({
+        where: { id: sessionId },
+        select: {
+          mode: true,
+          state: true,
+          opensAt: true,
+          closesAt: true,
+          endsAt: true,
+          createdAt: true,
+          version: { select: { questionCount: true } },
+          participants: PARTICIPANTS,
+        },
+      }),
+      loadFlagSummaries(this.prisma, sessionId),
+    ]);
     if (!row) return null;
-    const rows = this.rowsOf(row.participants, row.version.questionCount);
+    const rows = this.rowsOf(row.participants, row.version.questionCount, flags);
     return {
       sessionId,
       mode: row.mode,
@@ -102,9 +107,18 @@ export class LiveService {
     };
   }
 
-  private rowsOf(participants: RosterParticipantRow[], total: number): RosterRow[] {
+  private rowsOf(
+    participants: RosterParticipantRow[],
+    total: number,
+    flags: ReadonlyMap<string, FlagSummary>,
+  ): RosterRow[] {
     return participants.map((participant) =>
-      toRosterRow(participant, total, this.presence.isConnected(participant.id)),
+      toRosterRow(
+        participant,
+        total,
+        this.presence.isConnected(participant.id),
+        participant.attempt ? flags.get(participant.attempt.id) : undefined,
+      ),
     );
   }
 }

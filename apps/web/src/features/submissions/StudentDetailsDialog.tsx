@@ -1,7 +1,7 @@
 'use client';
 
 import { formatJoinCode, type ParticipantDetails } from '@gradify/shared';
-import { Flag, SearchX } from 'lucide-react';
+import { SearchX } from 'lucide-react';
 import { useState } from 'react';
 import { EmptyState } from '@/components/common/EmptyState';
 import { LoadError } from '@/components/common/LoadError';
@@ -11,8 +11,9 @@ import { ApiError } from '@/lib/api';
 import { formatTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useParticipantDetails } from './api';
-import { formatFlagWhen, formatLongDuration, howItEnded, initialsOf } from './format';
+import { formatLongDuration, howItEnded, initialsOf } from './format';
 import { SUBMISSIONS } from './messages';
+import { MonitoringTimeline } from './MonitoringTimeline';
 
 const { details: COPY, none: NONE } = SUBMISSIONS;
 
@@ -53,46 +54,6 @@ function Row({
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="text-right font-semibold tabular-nums">{value}</dd>
     </div>
-  );
-}
-
-function Flags({ student }: { student: ParticipantDetails }) {
-  const { flags } = student;
-  const hasFlags = flags.length > 0;
-  return (
-    <section className="border-t pt-3.5">
-      <h3
-        className={cn(
-          'flex items-center gap-2 text-body font-bold',
-          hasFlags ? 'text-amber-text' : 'text-foreground',
-        )}
-      >
-        <Flag aria-hidden="true" className="size-4" />
-        {COPY.flagsTitle(flags.length)}
-      </h3>
-      {hasFlags ? (
-        <>
-          <ul className="mt-3 flex flex-col gap-2">
-            {flags.map((flag) => (
-              <li
-                key={`${flag.type}-${flag.at}`}
-                className="flex justify-between gap-2.5 rounded-[10px] bg-amber-soft px-3 py-2.5 text-[13px]"
-              >
-                <span className="font-semibold text-amber-text">
-                  {SUBMISSIONS.flagTypes[flag.type]}
-                </span>
-                <span className="whitespace-nowrap text-foreground-sub tabular-nums">
-                  {formatFlagWhen(flag.at, flag.durationMs)}
-                </span>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-2.5 text-meta leading-normal text-muted-foreground">{COPY.flagNote}</p>
-        </>
-      ) : (
-        <p className="mt-2.5 text-[13px] text-success-text">{COPY.clean}</p>
-      )}
-    </section>
   );
 }
 
@@ -142,7 +103,11 @@ function Details({ student }: { student: ParticipantDetails }) {
           value={student.rank === null ? NONE : COPY.rankOf(student.rank, student.rankedCount)}
         />
       </dl>
-      <Flags student={student} />
+      <MonitoringTimeline
+        monitoring={student.monitoring}
+        flagCount={student.flagCount}
+        events={student.events}
+      />
     </>
   );
 }
@@ -181,7 +146,7 @@ interface StudentDetailsDialogProps {
 
 /**
  * The "Student details" pop-up card (DESIGN-NOTES 4.8): marks, times, how it ended, rank and
- * monitoring flags. Fetches its own data, so it opens straight from the address. Never the
+ * the monitoring timeline. Fetches its own data, so it opens straight from the address. Never the
  * student's answers.
  */
 export function StudentDetailsDialog({

@@ -35,7 +35,8 @@ const STUDENT_PARAM = 'student';
 const isNotFound = (error: unknown) =>
   error instanceof ApiError && (error.status === 404 || error.code === 'VALIDATION_ERROR');
 
-const isFlagged = (student: StudentRow) => student.violationCount > 0;
+/** A browser without full screen is not a flag. */
+const isFlagged = (student: StudentRow) => student.flagCount > 0;
 
 function filterStudents(students: readonly StudentRow[], filter: Filter, search: string) {
   const needle = search.trim().toLocaleLowerCase();
@@ -149,9 +150,10 @@ function SubmissionsList({ students, total, selected, hasMenu, onOpen, onAllowRe
           {SUBMISSIONS.noMatch}
         </p>
       )}
-      <p className="border-t px-3.5 py-3 text-[13px] text-muted-foreground md:px-5">
-        {SUBMISSIONS.footer(students.length, total)}
-      </p>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t px-3.5 py-3 text-[13px] text-muted-foreground md:px-5">
+        <p>{SUBMISSIONS.footer(students.length, total)}</p>
+        <p>{SUBMISSIONS.flagNote}</p>
+      </div>
     </section>
   );
 }

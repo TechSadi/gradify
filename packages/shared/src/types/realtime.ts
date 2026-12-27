@@ -23,6 +23,37 @@ export type ClientIntegrityEventType = (typeof CLIENT_INTEGRITY_EVENT_TYPES)[num
 /** Includes the events only the server records. */
 export type IntegrityEventType = ClientIntegrityEventType | 'multiple_devices' | 'reconnected';
 
+/**
+ * Leaving the exam: what `attempts.violationCount` counts and what the Strict auto-submit limit
+ * looks at (docs/ARCHITECTURE.md, Monitoring).
+ */
+export const VIOLATION_TYPES = [
+  'tab_hidden',
+  'window_blur',
+  'fullscreen_exit',
+] as const satisfies readonly ClientIntegrityEventType[];
+export type ViolationType = (typeof VIOLATION_TYPES)[number];
+
+/**
+ * What the teacher sees as a flag: every violation, and another device. `flagCount` counts these.
+ * Another device is never a violation, so it can't submit an exam.
+ */
+export const PARTICIPANT_FLAG_TYPES = [
+  ...VIOLATION_TYPES,
+  'multiple_devices',
+] as const satisfies readonly IntegrityEventType[];
+export type ParticipantFlagType = (typeof PARTICIPANT_FLAG_TYPES)[number];
+
+/** What a student's monitoring timeline lists: the flags, and events that are not flags. */
+export const TIMELINE_EVENT_TYPES = [
+  ...PARTICIPANT_FLAG_TYPES,
+  'fullscreen_unsupported',
+  'copy_blocked',
+  'paste_blocked',
+  'context_menu_blocked',
+] as const satisfies readonly IntegrityEventType[];
+export type TimelineEventType = (typeof TIMELINE_EVENT_TYPES)[number];
+
 export interface SessionSettings {
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
@@ -97,8 +128,12 @@ export interface RosterRow {
   score: number | null;
   /** Epoch ms of the submit; null until submitted. */
   submittedAt: number | null;
+  /** Violations plus other devices (PARTICIPANT_FLAG_TYPES). */
   flagCount: number;
-  lastFlag: { type: IntegrityEventType; at: number } | null;
+  /** The latest flag; never a blocked action. */
+  lastFlag: { type: ParticipantFlagType; at: number } | null;
+  /** The browser has no full screen (Strict). Shown to the teacher, but not a flag. */
+  noFullscreen: boolean;
 }
 
 export type ImportStage = 'reading' | 'ocr' | 'finding_questions' | 'matching_key';

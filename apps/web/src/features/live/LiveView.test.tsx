@@ -262,7 +262,7 @@ function runningSession(changes: Partial<LiveSession> = {}): LiveSession {
   };
 }
 
-/** A running class: 1 submitted, 2 answering (one left the tab), 1 disconnected. */
+/** A running class: 1 submitted, 2 answering (one flagged), 1 disconnected. */
 const runningSnapshot = (session: LiveSession = runningSession()): WatchAck => ({
   ok: true,
   data: {
@@ -315,9 +315,31 @@ describe('LiveView: running the exam', () => {
     const { container } = await renderLive(() => runningSnapshot());
     expect(screen.getByTestId('live-time-left').textContent).toBe('15:00');
     expect(screen.getByTestId('live-submitted').textContent).toBe('1 of 4 submitted');
-    expect(screen.getByText('3 still working · 1 left the tab')).toBeTruthy();
+    expect(screen.getByText('3 still working · 1 flagged')).toBeTruthy();
     expect(screen.getByRole('heading', { level: 2, name: 'Students' })).toBeTruthy();
     await expectAccessible(container);
+  });
+
+  it.each(['running', 'paused', 'ended'] as const)(
+    'says flags are signals under the roster of a %s exam',
+    async (state) => {
+      const pausedAt = state === 'paused' ? Date.now() : null;
+      await renderLive(() => runningSnapshot(runningSession({ state, pausedAt })));
+      expect(screen.getByText('Flags are signals, not proof.')).toBeTruthy();
+    },
+  );
+
+  it.each([
+    ['open', true],
+    ['scheduled', false],
+  ] as const)('a scheduled exam that is %s shows that note: %s', async (state, isShown) => {
+    await renderLive(() => runningSnapshot(runningSession({ mode: 'scheduled', state })));
+    expect(screen.queryByText('Flags are signals, not proof.') !== null).toBe(isShown);
+  });
+
+  it('leaves that note out of the lobby', async () => {
+    await renderLive(() => snapshot([rosterRow(1)]));
+    expect(screen.queryByText('Flags are signals, not proof.')).toBeNull();
   });
 
   it('counts the time down', async () => {

@@ -112,6 +112,7 @@ describe('useResultsLiveUpdates', () => {
       score: null,
       flagCount,
       lastFlag: flagCount === 0 ? null : { type: 'tab_hidden' as const, at: 2 },
+      noFullscreen: false,
     });
 
     await fake.send('roster:update', { ...update(2), rows: [row(0, 1)] });
@@ -130,6 +131,31 @@ describe('useResultsLiveUpdates', () => {
       rows: [row(2, 2)],
     });
     expect(refreshes()).toBe(2);
+  });
+
+  it('fetches again once when a student’s browser turns out to have no full screen', async () => {
+    renderLive({ isUnderWay: true, submitted: 2 });
+    await fake.connect();
+    const row = (noFullscreen: boolean, answered: number) => ({
+      participantId: OTHER_ID,
+      name: 'Awa',
+      joinedAt: 1,
+      submittedAt: null,
+      status: 'answering' as const,
+      answered,
+      total: 10,
+      score: null,
+      flagCount: 0,
+      lastFlag: null,
+      noFullscreen,
+    });
+
+    await fake.send('roster:update', { ...update(2), rows: [row(false, 1)] });
+    expect(refreshes()).toBe(0);
+    await fake.send('roster:update', { ...update(2), rows: [row(true, 1)] });
+    expect(refreshes()).toBe(1);
+    await fake.send('roster:update', { ...update(2), rows: [row(true, 2)] });
+    expect(refreshes()).toBe(1);
   });
 
   it('marks the students and trends stale along with the results', async () => {

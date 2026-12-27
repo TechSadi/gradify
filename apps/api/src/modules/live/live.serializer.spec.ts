@@ -1,5 +1,6 @@
 import { DEFAULT_DELIVERY, GRACE_SEC, type RosterRow, type SessionSettings } from '@gradify/shared';
 import { Prisma } from '../../generated/prisma/client';
+import type { FlagSummary } from '../integrity/flagSummary';
 import {
   countRoster,
   type LiveSessionRow,
@@ -52,15 +53,22 @@ const participant = (overrides: Partial<RosterParticipantRow> = {}): RosterParti
   ...overrides,
 });
 
+const flags = (overrides: Partial<FlagSummary> = {}): FlagSummary => ({
+  devices: 0,
+  lastFlag: null,
+  noFullscreen: false,
+  ...overrides,
+});
+
 const attempt = (
   overrides: Partial<NonNullable<RosterParticipantRow['attempt']>> = {},
 ): NonNullable<RosterParticipantRow['attempt']> => ({
+  id: 'a1',
   status: 'in_progress',
   score: null,
   submittedAt: null,
   violationCount: 0,
   _count: { answers: 4 },
-  integrityEvents: [],
   ...overrides,
 });
 
@@ -75,6 +83,7 @@ const row = (status: RosterRow['status'], flagCount = 0): RosterRow => ({
   submittedAt: null,
   flagCount,
   lastFlag: null,
+  noFullscreen: false,
 });
 
 describe('toLiveSession', () => {
@@ -134,6 +143,7 @@ describe('toRosterRow', () => {
       submittedAt: null,
       flagCount: 0,
       lastFlag: null,
+      noFullscreen: false,
     });
   });
 
@@ -142,18 +152,42 @@ describe('toRosterRow', () => {
   });
 
   it('maps progress and the latest flag of a student answering', () => {
-    const at = new Date('2026-12-20T11:45:00Z');
-    const answering = participant({
-      attempt: attempt({ violationCount: 2, integrityEvents: [{ type: 'tab_hidden', at }] }),
-    });
+    const lastFlag = { type: 'tab_hidden', at: NOW - 900_000 } as const;
+    const answering = participant({ attempt: attempt({ violationCount: 2 }) });
 
-    expect(toRosterRow(answering, 15, true)).toMatchObject({
+    expect(toRosterRow(answering, 15, true, flags({ lastFlag }))).toMatchObject({
       status: 'answering',
       answered: 4,
       flagCount: 2,
-      lastFlag: { type: 'tab_hidden', at: at.getTime() },
+      lastFlag,
+      noFullscreen: false,
       score: null,
     });
+  });
+
+  it('counts other devices as flags, with or without violations', () => {
+    const lastFlag = { type: 'multiple_devices', at: NOW } as const;
+    const summary = flags({ devices: 2, lastFlag });
+
+    expect(toRosterRow(participant({ attempt: attempt() }), 15, true, summary)).toMatchObject({
+      flagCount: 2,
+      lastFlag,
+    });
+    expect(
+      toRosterRow(participant({ attempt: attempt({ violationCount: 3 }) }), 15, true, summary),
+    ).toMatchObject({ flagCount: 5, lastFlag });
+  });
+
+  it('shows a missing full screen without making it a flag', () => {
+    const mapped = toRosterRow(
+      participant({ attempt: attempt() }),
+      15,
+      true,
+      flags({ noFullscreen: true }),
+    );
+
+    expect(mapped).toMatchObject({ flagCount: 0, lastFlag: null, noFullscreen: true });
+    expect(countRoster([mapped]).flagged).toBe(0);
   });
 
   it('gives the score only once submitted', () => {
@@ -189,6 +223,7 @@ describe('toRosterRow', () => {
         'joinedAt',
         'lastFlag',
         'name',
+        'noFullscreen',
         'participantId',
         'score',
         'status',

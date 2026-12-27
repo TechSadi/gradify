@@ -25,6 +25,7 @@ const row = (participantId: string, status: RosterRow['status'] = 'waiting'): Ro
   submittedAt: null,
   flagCount: 0,
   lastFlag: null,
+  noFullscreen: false,
 });
 
 interface Sent {

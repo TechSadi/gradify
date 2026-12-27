@@ -49,10 +49,12 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const answer = (results = ENDED) =>
+const NOTE = 'Flags are signals, not proof.';
+
+const answer = (results = ENDED, students = STUDENTS) =>
   stubApi({
     [RESULTS_ROUTE]: () => jsonResponse(200, results),
-    [STUDENTS_ROUTE]: () => jsonResponse(200, STUDENTS),
+    [STUDENTS_ROUTE]: () => jsonResponse(200, students),
   });
 
 const rowOf = (name: string) => {
@@ -114,6 +116,8 @@ describe('SubmissionsScreen', () => {
       screen.getByText('Showing 12 of 12 students · click a student to see details'),
     ).toBeDefined();
 
+    expect(screen.getByText(NOTE)).toBeDefined();
+
     // An ended session: no row menu, no socket.
     expect(screen.queryByRole('button', { name: /^Actions for/ })).toBeNull();
     expect(mocks.createSocket).not.toHaveBeenCalled();
@@ -138,6 +142,41 @@ describe('SubmissionsScreen', () => {
     expect(
       screen.getByText('Showing 9 of 12 students · click a student to see details'),
     ).toBeDefined();
+  });
+
+  it('counts another device as a flag, but not a browser without full screen', async () => {
+    const user = userEvent.setup();
+    const changes: Record<string, Partial<(typeof STUDENTS)['students'][number]>> = {
+      // Only another device: the API counts it in flagCount.
+      'Fatou Sow': { flagCount: 1 },
+      'Moussa Diop': { noFullscreen: true },
+      'Aminata Diallo': { noFullscreen: true },
+    };
+    answer(ENDED, {
+      students: STUDENTS.students.map((student) => ({ ...student, ...changes[student.name] })),
+    });
+    const { container } = renderWithQuery(<SubmissionsScreen sessionId={SESSION_ID} />);
+    await screen.findByText('Fatou Sow');
+
+    expect(within(rowOf('Fatou Sow')).getByText('1 flag')).toBeDefined();
+    const grey = within(rowOf('Moussa Diop')).getByText('No full screen');
+    expect(grey.className).toContain('bg-neutral-soft');
+    expect(grey.querySelector('svg')).toBeNull();
+    // A flag goes first.
+    expect(within(rowOf('Aminata Diallo')).getByText('2 flags')).toBeDefined();
+    expect(within(rowOf('Aminata Diallo')).queryByText('No full screen')).toBeNull();
+    await expectAccessible(container);
+
+    await user.click(screen.getByRole('tab', { name: 'Flagged (4)' }));
+    expect(namesShown()).toEqual([
+      'Fatou Sow',
+      'Aminata Diallo',
+      'Mariama Faye',
+      'Ibrahima Ndiaye',
+    ]);
+    await user.click(screen.getByRole('tab', { name: 'No flags' }));
+    expect(namesShown()).toContain('Moussa Diop');
+    expect(namesShown()).not.toContain('Fatou Sow');
   });
 
   it('searches by name, ignoring case, inside the filter', async () => {

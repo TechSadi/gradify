@@ -20,6 +20,8 @@ import { useLiveSession } from './useLiveSession';
 
 /** States in which students can still join, so the code and QR code are worth showing. */
 const JOINABLE: ReadonlySet<LiveSession['state']> = new Set(['lobby', 'scheduled', 'open']);
+/** Nobody has started the exam yet, so nobody can be flagged. */
+const NOT_STARTED: ReadonlySet<LiveSession['state']> = new Set(['lobby', 'scheduled']);
 /** A live exam under way: the stat row and Pause / End exam now. */
 const UNDER_WAY: ReadonlySet<LiveSession['state']> = new Set(['running', 'paused']);
 
@@ -130,6 +132,7 @@ export function LiveView({ sessionId }: { sessionId: string }) {
               title={JOINABLE.has(session.state) ? LIVE.roster.title : LIVE.roster.runningTitle}
               rows={live.roster}
               hasEnded={session.state === 'ended'}
+              hasStarted={!NOT_STARTED.has(session.state)}
               onAllowRejoin={session.state === 'ended' ? undefined : (id) => void allowRejoin(id)}
             />
           </>

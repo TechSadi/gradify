@@ -18,7 +18,8 @@ const VARIANT: Record<RosterRow['status'], Variant> = {
 export function RosterStatusPill({ status }: { status: RosterRow['status'] }) {
   return (
     <Badge variant={VARIANT[status]}>
-      {status === 'disconnected' && <WifiOff aria-hidden="true" />}
+      {/* The roster is tight on phones: there the label alone says it. */}
+      {status === 'disconnected' && <WifiOff aria-hidden="true" className="size-3 max-md:hidden" />}
       {LIVE.status[status]}
     </Badge>
   );

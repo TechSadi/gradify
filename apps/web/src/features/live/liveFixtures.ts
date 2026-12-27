@@ -57,6 +57,7 @@ export function rosterRow(index: number, changes: Partial<RosterRow> = {}): Rost
     submittedAt: null,
     flagCount: 0,
     lastFlag: null,
+    noFullscreen: false,
     ...changes,
   };
 }

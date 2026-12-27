@@ -5,7 +5,7 @@ import {
   type ClientIntegrityEventType,
   INTEGRITY_RATE_LIMIT,
   MAX_INTEGRITY_DURATION_MS,
-  PARTICIPANT_FLAG_TYPES,
+  VIOLATION_TYPES,
 } from '@gradify/shared';
 import type { AppSocket } from '@/lib/socket';
 
@@ -29,7 +29,7 @@ const RETRY_MS = 2_000;
 const RATE_WINDOW_MARGIN_MS = 250;
 
 const isViolation = ({ type }: IntegrityEvent) =>
-  (PARTICIPANT_FLAG_TYPES as readonly string[]).includes(type);
+  (VIOLATION_TYPES as readonly string[]).includes(type);
 
 /** Null when storage is blocked: the events are then kept in memory only. */
 function deviceStorage(): Storage | null {

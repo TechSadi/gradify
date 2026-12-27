@@ -1,15 +1,24 @@
 import { type BrowserContext, expect, type Page } from '@playwright/test';
-import { signIn } from './accounts';
+import { createTeacher, signIn, WEB_URL } from './accounts';
 import { expectNoA11yViolations } from './a11y';
 import { button, choose } from './exams';
 import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
 import { resetJoinLimit } from './limits';
 import { joinFromPhone, publishLiveExam } from './live';
-import { answerCurrent, expectAnswered, join, publishScheduledExam } from './student';
+import {
+  answerCurrent,
+  buildAndPublishScheduledExam,
+  expectAnswered,
+  join,
+  publishScheduledExam,
+  TEACHER,
+} from './student';
 import { test } from './test';
 
 // Step 6.1: what each monitoring level does (docs/ARCHITECTURE.md, Monitoring; docs/SOCKET-EVENTS.md,
-// integrity:event). Copy from apps/web/src/features/exam/messages.ts and features/live/messages.ts.
+// integrity:event). Step 6.2: what the teacher sees of it on the live roster, in the submissions
+// list and in the "Student details" pop-up (docs/design/DESIGN-NOTES.md 4.7, 4.8). Copy from
+// apps/web/src/features/exam, live and submissions (messages.ts).
 //
 // Simulated, because Playwright can't make a headless page do it:
 // - leaving the tab: a headless page always counts as on screen, so leaveTab() overrides
@@ -28,6 +37,12 @@ const NO_FULLSCREEN =
 
 /** Departures closer together than INTEGRITY_MERGE_MS (1 s) count as one. */
 const APART_MS = 1_300;
+
+/** A flag shows on the teacher's roster within this, after a quiet second. */
+const FLAG_VISIBLE_MS = 1_000;
+/** Longer than ROSTER_BATCH_MS (1 s) plus the roster's own query. */
+const QUIET_MS = 1_500;
+const FLAG_NOTE = 'Flags are signals, not proof.';
 
 const notice = (page: Page) => page.getByText(NOTICE, { exact: true });
 const footerNotice = (page: Page) =>
@@ -71,6 +86,69 @@ function watchSent(page: Page) {
     ofType: (type: string) => events.filter((event) => event.type === type),
   };
 }
+
+/** Counts the roster:update messages a teacher's page receives. Call before it opens. */
+function watchRoster(page: Page) {
+  const roster = { updates: 0, lastAt: 0 };
+  page.on('websocket', (socket) => {
+    socket.on('framereceived', ({ payload }) => {
+      if (!String(payload).includes('"roster:update"')) return;
+      roster.updates += 1;
+      roster.lastAt = Date.now();
+    });
+  });
+  return {
+    updates: () => roster.updates,
+    /** Until nothing has changed for QUIET_MS, counted from now at the earliest. */
+    async quiet() {
+      const from = Date.now();
+      await expect
+        .poll(() => Date.now() - Math.max(from, roster.lastAt), { intervals: [100] })
+        .toBeGreaterThan(QUIET_MS);
+    },
+  };
+}
+
+/** Notes when the text first shows in a table row holding `name`: epoch ms, 0 until then. */
+const watchRowFor = (page: Page, name: string, text: string) =>
+  page.evaluateHandle(
+    ([rowName, wanted]) => {
+      const seen = { at: 0 };
+      const look = () => {
+        const isShown = [...document.querySelectorAll('tr')].some(
+          ({ textContent }) => textContent.includes(rowName) && textContent.includes(wanted),
+        );
+        if (!isShown) return;
+        seen.at = Date.now();
+        observer.disconnect();
+      };
+      const observer = new MutationObserver(look);
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      look();
+      return seen;
+    },
+    [name, text] as const,
+  );
+
+/** No horizontal scroll at any width of CLAUDE.md; puts the page's own size back. */
+async function fitsEveryWidth(page: Page) {
+  await expectNoSidewaysScroll(page);
+  const viewport = page.viewportSize();
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 800 });
+    await expectNoSidewaysScroll(page);
+  }
+  if (viewport) await page.setViewportSize(viewport);
+}
+
+const submissionsPathOf = (livePath: string) => livePath.replace(/\/live$/, '/submissions');
+const submissionsFilter = (page: Page, name: string | RegExp) =>
+  page.getByRole('tablist', { name: 'Filter students' }).getByRole('tab', { name, exact: true });
+const submissionsRow = (page: Page, name: string) =>
+  page
+    .getByRole('table', { name: 'Students', exact: true })
+    .getByRole('row')
+    .filter({ has: page.getByRole('button', { name, exact: true }) });
 
 /** Simulated: the student switches to another tab or app. */
 async function leaveTab(page: Page) {
@@ -193,7 +271,7 @@ test('Off: no notice, nothing is sent and copy works', async ({ page, browser },
   expect(sent.events).toEqual([]);
 });
 
-test('Standard: the notice, a tab change on the teacher’s roster and no paste', async ({
+test('Standard: the notice, a flag on the teacher’s roster within a second, and the timeline', async ({
   page,
   browser,
 }, testInfo) => {
@@ -203,6 +281,7 @@ test('Standard: the notice, a tab change on the teacher’s roster and no paste'
   // Standard is the publish form's own choice.
   const exam = await publishLiveExam(browser, 'Ibrahima Diallo', 'Monitored graphs quiz');
   await signIn(page, exam.teacher);
+  const roster = watchRoster(page);
   await page.goto(exam.livePath);
 
   // A 390 px phone in both projects. Told before the exam starts, and during it.
@@ -214,6 +293,8 @@ test('Standard: the notice, a tab change on the teacher’s roster and no paste'
   await expectNoA11yViolations(student, { label: 'student lobby, monitored' });
 
   await expect(page.getByRole('table', { name: 'Joined so far' })).toContainText(name);
+  // Nobody can be flagged yet.
+  await expect(page.getByText(FLAG_NOTE, { exact: true })).toHaveCount(0);
   await button(page, 'Start exam').click();
   await expect(timer(student)).toBeVisible();
   await expect(footerNotice(student)).toBeVisible();
@@ -223,15 +304,27 @@ test('Standard: the notice, a tab change on the teacher’s roster and no paste'
 
   const row = page.getByRole('table', { name: 'Students', exact: true }).getByRole('row', { name });
   await expect(row).toContainText('None');
+  await expect(page.getByText(FLAG_NOTE, { exact: true })).toBeVisible();
   const stem = await student.getByRole('heading', { level: 1 }).innerText();
   await choose(student, stem.includes('no cycles') ? 'Tree' : 'True');
   await expect(saveStatus(student)).toHaveText('Saved');
 
-  // The teacher hears of it while the student is still away.
+  // The teacher hears of it while the student is still away, within a second of the student
+  // leaving (`at`; one computer, so one clock). After a quiet second: the roster is sent at most
+  // once a second (docs/SOCKET-EVENTS.md, Roster and presence).
+  await roster.quiet();
+  const flagSeen = await watchRowFor(page, name, 'Left the tab');
   await leaveTab(student);
+  await expect.poll(() => flagSeen.evaluate(({ at }) => at)).toBeGreaterThan(0);
+  await expect.poll(() => sent.ofType('tab_hidden').length).toBe(1);
+  const latencyMs =
+    (await flagSeen.evaluate(({ at }) => at)) - (sent.ofType('tab_hidden')[0]?.at ?? 0);
+  testInfo.annotations.push({ type: 'flag latency', description: `${latencyMs} ms` });
+  expect(latencyMs, 'ms from leaving the tab to the badge').toBeLessThanOrEqual(FLAG_VISIBLE_MS);
   await expect(row.getByText('Left the tab')).toBeVisible();
-  await expect(page.getByText('1 still working · 1 left the tab')).toBeVisible();
-  if (isPhoneProject(testInfo)) await expectNoSidewaysScroll(page);
+  await expect(page.getByText('1 still working · 1 flagged')).toBeVisible();
+  await fitsEveryWidth(page);
+  await expectNoA11yViolations(page, { label: 'live roster with a flag' });
   await student.waitForTimeout(APART_MS);
   // Back: the same event again, now with how long it took.
   await returnToTab(student);
@@ -242,22 +335,79 @@ test('Standard: the notice, a tab change on the teacher’s roster and no paste'
   expect(back?.durationMs).toBeGreaterThanOrEqual(APART_MS - 100);
 
   // Paste is blocked, and the student is told why.
-  expect(await tryTo(student, 'paste')).toBe(false);
+  const pastes = 3;
+  let updates = 0;
+  for (let count = 1; count <= pastes; count += 1) {
+    if (count > 1) await student.waitForTimeout(APART_MS);
+    await roster.quiet();
+    updates = roster.updates();
+    expect(await tryTo(student, 'paste')).toBe(false);
+    await expect.poll(() => sent.ofType('paste_blocked').length).toBe(count);
+  }
   await expect(copyToast(student)).toBeVisible();
-  await expect.poll(() => sent.ofType('paste_blocked').length).toBe(1);
   await expectNoSidewaysScroll(student);
-  // One flag per student, whatever they did, so the count stays.
-  await expect(page.getByText('1 still working · 1 left the tab')).toBeVisible();
+  // The last paste reached the roster, where it is neither a flag nor the badge.
+  await expect.poll(roster.updates).toBeGreaterThan(updates);
+  await expect(row.getByText('Left the tab')).toBeVisible();
+  await expect(row).not.toContainText('Tried to paste');
+  await expect(page.getByText('1 still working · 1 flagged')).toBeVisible();
+
+  // The submissions list, while the exam runs.
+  await page.goto(submissionsPathOf(exam.livePath));
+  const listed = submissionsRow(page, name);
+  await expect(listed).toContainText('1 flag');
+  await expect(page.getByText(FLAG_NOTE, { exact: true })).toBeVisible();
+  await submissionsFilter(page, 'Flagged (1)').click();
+  await expect(listed).toContainText('1 flag');
+  await fitsEveryWidth(page);
+  await expectNoA11yViolations(page, { label: 'submissions with a flag' });
+  await submissionsFilter(page, 'No flags').click();
+  await expect(listed).toHaveCount(0);
+  await expect(page.getByText('No students match these filters.')).toBeVisible();
+  await submissionsFilter(page, 'Flagged (1)').click();
+
+  // The pop-up's timeline: the flag with its duration, then the pastes on one line.
+  await page.getByRole('button', { name, exact: true }).click();
+  const details = page.getByRole('dialog', { name: 'Student details' });
+  await expect(details.getByRole('heading', { name: 'Monitoring flags (1)' })).toBeVisible();
+  const entries = details.getByRole('listitem');
+  await expect(entries).toHaveCount(2);
+  await expect(entries.nth(0)).toContainText('Left the exam tab');
+  await expect(entries.nth(0)).toContainText(/\d{2}:\d{2} · \d+ s/);
+  await expect(entries.nth(0).getByRole('img', { name: 'Flag' })).toBeVisible();
+  await expect(entries.nth(1)).toContainText(`Tried to paste · ${pastes} times`);
+  await expect(entries.nth(1).getByRole('img', { name: 'Flag' })).toHaveCount(0);
+  await expect(
+    details.getByText('Flags are signals, not proof. Review them before taking action.', {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await fitsEveryWidth(page);
+  await expectNoA11yViolations(page, { label: 'monitoring timeline', include: '[role="dialog"]' });
 
   await student.context().close();
 });
 
 test.describe('Strict, submitted at the second violation', () => {
   let code: string;
+  let teacher: Awaited<ReturnType<typeof createTeacher>>;
+  let livePath: string;
 
   test.beforeAll(async ({ browser }) => {
     test.setTimeout(300_000);
-    code = await publishScheduledExam(browser, 15, { level: 'Strict', submitAfter: 2 });
+    const context = await browser.newContext({ baseURL: WEB_URL });
+    const page = await context.newPage();
+    teacher = await createTeacher(context.request, TEACHER);
+    await signIn(page, teacher);
+    code = await buildAndPublishScheduledExam(page, 15, undefined, {
+      level: 'Strict',
+      submitAfter: 2,
+    });
+    await page.goto('/sessions');
+    const link = page.getByRole('link', { name: 'Open live view' }).first();
+    livePath = (await link.getAttribute('href')) ?? '';
+    expect(livePath).toMatch(/^\/sessions\/[^/]+\/live$/);
+    await context.close();
   });
 
   test('the exam waits for full screen, and leaving twice submits it', async ({
@@ -364,8 +514,11 @@ test.describe('Strict, submitted at the second violation', () => {
     await expect(second.getByRole('heading', { name: 'This tab is closed' })).toHaveCount(0);
   });
 
-  test('a browser without full screen can still take the exam', async ({ page }, testInfo) => {
-    test.setTimeout(120_000);
+  test('a browser without full screen can still take the exam', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    test.setTimeout(180_000);
     await removeFullscreen(page.context());
     const sent = watchSent(page);
     await join(page, code, 'Khady Sow');
@@ -398,5 +551,26 @@ test.describe('Strict, submitted at the second violation', () => {
     await openFillIn(page);
     await expectAnswered(page);
     expect(sent.ofType('fullscreen_unsupported')).toHaveLength(1);
+
+    // The teacher sees it, but not as a flag, whatever was blocked since.
+    const context = await browser.newContext({ baseURL: WEB_URL });
+    const view = await context.newPage();
+    await signIn(view, teacher);
+    await view.goto(livePath);
+    const row = view
+      .getByRole('table', { name: 'Joined so far' })
+      .getByRole('row', { name: 'Khady Sow' });
+    await expect(row).toContainText('No full screen');
+    await fitsEveryWidth(view);
+    await expectNoA11yViolations(view, { label: 'live roster without full screen' });
+    await view.goto(submissionsPathOf(livePath));
+    const listed = submissionsRow(view, 'Khady Sow');
+    await submissionsFilter(view, 'No flags').click();
+    await expect(listed).toContainText('No full screen');
+    await fitsEveryWidth(view);
+    await expectNoA11yViolations(view, { label: 'submissions without full screen' });
+    await submissionsFilter(view, /^Flagged \(\d+\)$/).click();
+    await expect(listed).toHaveCount(0);
+    await context.close();
   });
 });

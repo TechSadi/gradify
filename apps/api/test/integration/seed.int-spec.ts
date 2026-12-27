@@ -1,3 +1,4 @@
+import { VIOLATION_TYPES } from '@gradify/shared';
 import { DEMO_EMAIL, seedDemo } from '../../prisma/seed/demo';
 import { createTestDatabase, type TestDatabase } from '../support/database';
 import { createHistory } from '../support/factories';
@@ -82,7 +83,14 @@ describe('demo seed', () => {
       const durationMs = attempt.submittedAt!.getTime() - attempt.startedAt!.getTime();
 
       expect(points).toBe(attempt.score!.toNumber());
-      expect(attempt.integrityEvents).toHaveLength(attempt.violationCount);
+      const violations = attempt.integrityEvents.filter(({ type }) =>
+        (VIOLATION_TYPES as readonly string[]).includes(type),
+      );
+      expect(violations).toHaveLength(attempt.violationCount);
+      for (const { at } of attempt.integrityEvents) {
+        expect(at.getTime()).toBeGreaterThanOrEqual(attempt.startedAt!.getTime());
+        expect(at.getTime()).toBeLessThanOrEqual(attempt.submittedAt!.getTime());
+      }
       expect(attempt.versionId).toBe(versionId);
       expect(attempt.startedAt!.getTime()).toBeGreaterThanOrEqual(startedAt!.getTime());
       expect(attempt.submittedAt!.getTime()).toBeLessThanOrEqual(endsAt!.getTime());
@@ -91,11 +99,39 @@ describe('demo seed', () => {
     expect(endsAt!.getTime()).toBeLessThan(NOW.getTime());
   });
 
+  it('shows events that are not violations: a device, repeated pastes, no full screen', async () => {
+    const { attempts } = await quizSession();
+    const others = attempts
+      .map(({ participant, integrityEvents }) => ({
+        name: participant.name,
+        types: integrityEvents
+          .map(({ type }) => type)
+          .filter((type) => !(VIOLATION_TYPES as readonly string[]).includes(type))
+          .sort(),
+      }))
+      .filter(({ types }) => types.length > 0)
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    expect(others).toEqual([
+      {
+        name: 'Ibrahima Ndiaye',
+        types: [
+          'multiple_devices',
+          'paste_blocked',
+          'paste_blocked',
+          'paste_blocked',
+          'paste_blocked',
+        ],
+      },
+      { name: 'Khady Lo', types: ['fullscreen_unsupported'] },
+    ]);
+  });
+
   it('runs Quiz 3 a week earlier too, so the results page has trends', async () => {
     const latest = await quizSession();
     const earlier = await db.prisma.examSession.findFirstOrThrow({
       where: { joinCode: '271604' },
-      include: { attempts: { include: { answers: true } } },
+      include: { attempts: { include: { answers: true, integrityEvents: true } } },
     });
 
     expect(earlier.state).toBe('ended');
@@ -107,6 +143,7 @@ describe('demo seed', () => {
       const points = attempt.answers.reduce((sum, a) => sum + a.pointsAwarded!.toNumber(), 0);
       expect(points).toBe(attempt.score!.toNumber());
       expect(attempt.violationCount).toBe(0);
+      expect(attempt.integrityEvents).toEqual([]);
     }
   });
 

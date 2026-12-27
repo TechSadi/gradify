@@ -209,11 +209,12 @@ async function createClosedQuiz(tx: Tx, ownerId: string, now: Date): Promise<voi
     editedAt: new Date(weekBefore - 10 * MINUTE_MS),
   });
   const quiz = { ownerId, version, questions, minutes };
-  // The earlier run: a smaller class that did a little worse, and no flags.
+  // The earlier run: a smaller class that did a little worse, and no monitoring events.
   const earlier = STUDENTS.slice(0, 30).map((student) => ({
     ...student,
     score: Math.max(0, student.score - 1),
     flags: [],
+    events: [],
   }));
   await createQuizSession(tx, {
     ...quiz,
@@ -289,6 +290,7 @@ async function createResult(tx: Tx, demo: DemoResult): Promise<void> {
   const submittedAt = new Date(startedAt.getTime() + student.durationSec * 1000);
   const late = student.startSec > SESSION_START_SEC;
   const flags = student.flags ?? [];
+  const events = student.events ?? [];
 
   const participant = await tx.participant.create({
     data: {
@@ -329,11 +331,14 @@ async function createResult(tx: Tx, demo: DemoResult): Promise<void> {
       answers: { createMany: { data: createAnswers(order, student, startedAt, random) } },
       integrityEvents: {
         createMany: {
-          data: flags.map(({ type, atSec, durationSec }) => ({
-            type,
-            at: new Date(twoPm + atSec * 1000),
-            durationMs: durationSec * 1000,
-          })),
+          data: [
+            ...flags.map(({ type, atSec, durationSec }) => ({
+              type,
+              at: new Date(twoPm + atSec * 1000),
+              durationMs: durationSec * 1000,
+            })),
+            ...events.map(({ type, atSec }) => ({ type, at: new Date(twoPm + atSec * 1000) })),
+          ],
         },
       },
     },

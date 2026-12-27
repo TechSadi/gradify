@@ -98,10 +98,10 @@ export function StudentsTab({ sessionId }: { sessionId: string }) {
                 {endingOf(student)}
               </TableCell>
               <TableCell>
-                {student.violationCount === 0 ? (
-                  <Badge variant="neutral">{COPY.noEvents}</Badge>
+                {student.flagCount === 0 ? (
+                  <Badge variant="neutral">{COPY.noFlags}</Badge>
                 ) : (
-                  <Badge variant="warning">{COPY.events(student.violationCount)}</Badge>
+                  <Badge variant="warning">{COPY.flags(student.flagCount)}</Badge>
                 )}
               </TableCell>
             </TableRow>

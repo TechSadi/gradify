@@ -6,6 +6,7 @@ import {
   INTEGRITY_RATE_LIMIT,
   type IntegrityEventType,
   MAX_INTEGRITY_EVENTS_PER_ATTEMPT,
+  ROSTER_BATCH_MS,
   type SessionSettings,
   studentAttemptSchema,
 } from '@gradify/shared';
@@ -206,6 +207,137 @@ describe('monitoring (integrity:event and devices)', () => {
     });
   });
 
+  describe('the watching teacher', () => {
+    /** The owner's socket, watching the session, and the student's row in its snapshot. */
+    const watching = async (s: Awaited<ReturnType<typeof joined>>) => {
+      const owner = await connectSocket(url, tokens.signAccess(s.teacher));
+      const watch = async () => {
+        const ack = await emitAck(owner, 'live:watch', { sessionId: s.session.id });
+        if (!ack.ok) throw new Error(`Refused: ${ack.error.code}`);
+        return { counts: ack.data.counts, row: ack.data.roster[0] };
+      };
+      await watch();
+      return { owner, watch };
+    };
+    /** Longer than a batch, so the next change doesn't wait for the previous one. */
+    const quiet = () => sleep(ROSTER_BATCH_MS + 300);
+
+    it('gets a flag within a second after a quiet second', async () => {
+      const s = await taking();
+      const { owner } = await watching(s);
+      await quiet();
+      const update = waitFor(owner, 'roster:update', ({ rows }) =>
+        rows.some(({ flagCount }) => flagCount === 1),
+      );
+
+      const sentAt = Date.now();
+      await send(s, 'tab_hidden');
+      const { counts, rows } = await update;
+
+      expect(Date.now() - sentAt).toBeLessThan(1_000);
+      expect(rows).toMatchObject([
+        { participantId: s.participant.id, lastFlag: { type: 'tab_hidden' } },
+      ]);
+      expect(counts.flagged).toBe(1);
+    });
+
+    it('gets another device live, as a flag that is not a violation', async () => {
+      const s = await joined();
+      const attemptId = await start(s.token);
+      await connectSocket(url, s.token, { 'User-Agent': PHONE, 'X-Forwarded-For': IP_A });
+      const { owner, watch } = await watching(s);
+      const update = waitFor(owner, 'roster:update', ({ rows }) =>
+        rows.some(({ flagCount }) => flagCount > 0),
+      );
+
+      await connectSocket(url, s.token, { 'User-Agent': LAPTOP, 'X-Forwarded-For': IP_B });
+
+      const { counts, rows } = await update;
+      const [device] = await rowsOf(attemptId);
+      const expected = {
+        participantId: s.participant.id,
+        flagCount: 1,
+        lastFlag: { type: 'multiple_devices', at: device?.at.getTime() },
+        noFullscreen: false,
+      };
+      expect(rows).toMatchObject([expected]);
+      expect(counts.flagged).toBe(1);
+      expect(JSON.stringify(rows)).not.toMatch(/pairHash|difference|details/);
+      expect(await watch()).toMatchObject({ counts: { flagged: 1 }, row: expected });
+      expect((await attemptOf(attemptId)).violationCount).toBe(0);
+    });
+
+    it('keeps showing the last flag after a blocked paste', async () => {
+      const s = await taking();
+      const { owner, watch } = await watching(s);
+      await send(s, 'tab_hidden');
+      const [flag] = await rowsOf(s.attemptId);
+      await quiet();
+      const update = waitFor(owner, 'roster:update');
+
+      await send(s, 'paste_blocked');
+
+      const expected = {
+        flagCount: 1,
+        lastFlag: { type: 'tab_hidden', at: flag?.at.getTime() },
+      };
+      expect((await update).rows).toMatchObject([expected]);
+      expect((await watch()).row).toMatchObject(expected);
+      expect(await typesOf(s.attemptId)).toEqual(['tab_hidden', 'paste_blocked']);
+    });
+
+    it('shows no flag for blocked actions alone', async () => {
+      const s = await taking();
+      const { watch } = await watching(s);
+
+      await send(s, 'copy_blocked');
+
+      expect(await watch()).toMatchObject({
+        counts: { flagged: 0 },
+        row: { flagCount: 0, lastFlag: null, noFullscreen: false },
+      });
+    });
+
+    it('gets a missing full screen live, and not as a flag', async () => {
+      const s = await taking(STRICT);
+      const { owner, watch } = await watching(s);
+      const update = waitFor(owner, 'roster:update', ({ rows }) =>
+        rows.some(({ noFullscreen }) => noFullscreen),
+      );
+
+      await send(s, 'fullscreen_unsupported');
+
+      const expected = { flagCount: 0, lastFlag: null, noFullscreen: true };
+      const { counts, rows } = await update;
+      expect(rows).toMatchObject([expected]);
+      expect(counts.flagged).toBe(0);
+      expect(await watch()).toMatchObject({ counts: { flagged: 0 }, row: expected });
+    });
+
+    it('keeps each student’s flags on their own row', async () => {
+      const s = await taking();
+      const other = await createParticipant(db.prisma, s.session.id);
+      await start(
+        tokens.signStudent({
+          participantId: other.id,
+          sessionId: s.session.id,
+          tokenHash: other.tokenHash,
+        }),
+      );
+      const { owner } = await watching(s);
+
+      await send(s, 'tab_hidden');
+
+      const ack = await emitAck(owner, 'live:watch', { sessionId: s.session.id });
+      if (!ack.ok) throw new Error(`Refused: ${ack.error.code}`);
+      const flagsOf = (id: string) =>
+        ack.data.roster.find(({ participantId }) => participantId === id);
+      expect(flagsOf(s.participant.id)).toMatchObject({ flagCount: 1 });
+      expect(flagsOf(other.id)).toMatchObject({ flagCount: 0, lastFlag: null });
+      expect(ack.data.counts.flagged).toBe(1);
+    });
+  });
+
   describe('who and when', () => {
     it('answers NOT_FOUND for another student’s attempt, and stores nothing', async () => {
       const x = await taking();
@@ -366,6 +498,22 @@ describe('monitoring (integrity:event and devices)', () => {
         violationCount: 2,
       });
       expect(await send(s, 'tab_hidden', T0 + 10_000)).toEqual(refused('ATTEMPT_SUBMITTED'));
+    });
+
+    it('never counts another device towards the limit', async () => {
+      const s = await joined({ ...STRICT, strictAutoSubmitAfter: 2 });
+      const attemptId = await start(s.token);
+      await connectSocket(url, s.token, { 'User-Agent': PHONE });
+      const socket = await connectSocket(url, s.token, { 'User-Agent': LAPTOP });
+      await untilRows(attemptId, 1);
+      const student = { socket, attemptId };
+
+      // One device flag and one violation: two flags, but the limit looks at violations.
+      expect(await send(student, 'tab_hidden')).toEqual(counted(1));
+      expect(await typesOf(attemptId)).toEqual(['multiple_devices', 'tab_hidden']);
+      expect((await attemptOf(attemptId)).status).toBe('in_progress');
+
+      expect(await send(student, 'tab_hidden', T0 + 5_000)).toEqual(counted(2, true));
     });
 
     it('submits once when several violations arrive together', async () => {

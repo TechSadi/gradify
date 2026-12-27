@@ -32,15 +32,15 @@ describe('StudentsTab', () => {
         .map((th) => th.textContent),
     ).toEqual(['Rank', 'Student', 'Score', 'Time', 'Submitted', 'Proctoring']);
     expect(rowsOf().map(cellsOf)).toEqual([
-      ['1', 'Aminata K.', '14 / 15', '11:02', 'By student', 'No events'],
-      ['2', 'Moussa D.', '13 / 15', '12:40', 'By student', 'No events'],
-      ['3', 'Fatou S.', '12 / 15', '15:00', 'Auto at time limit', 'No events'],
-      ['4', 'Awa B.', '11 / 15', '13:28', 'By student', '1 event'],
-      ['4', 'Mariama F.', '11 / 15', '11:41', 'By student', 'No events'],
-      ['6', 'Ibrahima N.', '9 / 15', '9:15', 'By student', '3 events'],
-      ['7', 'Cheikh T.', '7 / 15', '15:00', 'Auto at time limit', 'No events'],
-      ['—', 'Ousmane L.', '—', '—', 'In progress', 'No events'],
-      ['—', 'Khady M.', '—', '—', 'Not started', 'No events'],
+      ['1', 'Aminata K.', '14 / 15', '11:02', 'By student', 'No flags'],
+      ['2', 'Moussa D.', '13 / 15', '12:40', 'By student', 'No flags'],
+      ['3', 'Fatou S.', '12 / 15', '15:00', 'Auto at time limit', 'No flags'],
+      ['4', 'Awa B.', '11 / 15', '13:28', 'By student', '1 flag'],
+      ['4', 'Mariama F.', '11 / 15', '11:41', 'By student', 'No flags'],
+      ['6', 'Ibrahima N.', '9 / 15', '9:15', 'By student', '3 flags'],
+      ['7', 'Cheikh T.', '7 / 15', '15:00', 'Auto at time limit', 'No flags'],
+      ['—', 'Ousmane L.', '—', '—', 'In progress', 'No flags'],
+      ['—', 'Khady M.', '—', '—', 'Not started', 'No flags'],
     ]);
     expect(table.className).toContain('min-w-[760px]');
     await expectAccessible(container);

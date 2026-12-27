@@ -1,9 +1,10 @@
 import {
   type ClientIntegrityEventType,
   INTEGRITY_MERGE_MS,
+  type IntegrityEventType,
   type MonitoringLevel,
-  PARTICIPANT_FLAG_TYPES,
   type SessionSettings,
+  VIOLATION_TYPES,
 } from '@gradify/shared';
 
 /** The rules of docs/ARCHITECTURE.md, Monitoring, without the database. */
@@ -35,9 +36,9 @@ export function longerDuration(stored: number | null, sent: number | undefined):
   return sent;
 }
 
-/** Leaving the exam raises `violationCount`; blocked actions are only recorded. */
-export function countsAsViolation(type: ClientIntegrityEventType): boolean {
-  return (PARTICIPANT_FLAG_TYPES as readonly string[]).includes(type);
+/** Leaving the exam raises `violationCount`; blocked actions and other devices never do. */
+export function countsAsViolation(type: IntegrityEventType): boolean {
+  return (VIOLATION_TYPES as readonly string[]).includes(type);
 }
 
 /** Off records nothing; full screen is only asked for in Strict. */

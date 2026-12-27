@@ -95,7 +95,7 @@ gradify/
 │   │       │   ├── attempts/         #   start, read, watch, saveAnswer, finalize; responseFit.ts (response fits the question)
 │   │       │   ├── grading/
 │   │       │   ├── live/             #   live.service.ts (ownership, snapshot, rows), live.serializer.ts (RosterRow), rosterStatus.ts, sessionCommands.service.ts + .module.ts (start, pause, resume, end, live end timer)
-│   │       │   ├── integrity/        #   integrity.service.ts (integrity:event: store, count, Strict auto-submit), integrityRules.ts (what counts, merging, limit), devices.service.ts (multiple devices, one connection in Strict)
+│   │       │   ├── integrity/        #   integrity.service.ts (integrity:event: store, count, Strict auto-submit), integrityRules.ts (what counts, merging, limit), flagSummary.ts (flag count, latest flag, no full screen, for the roster and results), devices.service.ts (multiple devices, one connection in Strict)
 │   │       │   ├── results/
 │   │       │   ├── analytics/
 │   │       │   ├── exports/          #   exports.service.ts (rate limit, audit, headers), filename.ts, timezone.ts, xlsx/ (resultsWorkbook.ts: ExcelJS streaming writer, escapeCell.ts: formula injection), labels.ts (mode and state labels shared by both formats), pdf/ (engine.ts: pdfmake with bundled fonts and no URL or file access, theme.ts: Style C colours and sizes, format.ts, resultsReport.ts, fonts/: Plus Jakarta Sans 500/700/800 and Noto Sans 500/700 TTF + OFL.txt, OFL-NotoSans.txt)
@@ -168,7 +168,7 @@ gradify/
 │           │   ├── builder/          # Builder, QuestionCard (drag, store) around QuestionCardBody (shared with the import review), QuestionEditor, AnswerChoices…
 │           │   ├── import/           # ImportScreen + UploadStep, ImportJobScreen, ProcessingStep, ImportFailed, ReviewScreen, PageViewer, DraftCard, DraftBadges, ReviewFooter, ImportDone, api.ts, useUpload, useImportUpdates, importFixtures, messages.ts
 │           │   ├── sessions/  results/  settings/
-│           │   ├── submissions/      # SubmissionsScreen, SubmissionRow (row menu), StudentDetailsDialog (?student=), useAllowRejoin, api.ts, format.ts, messages.ts
+│           │   ├── submissions/      # SubmissionsScreen, SubmissionRow (row menu), StudentDetailsDialog (?student=), MonitoringTimeline, useAllowRejoin, api.ts, format.ts, messages.ts
 │           │   ├── analytics/        # AnalyticsScreen: the /analytics index (SessionsTable variant "analytics")
 │           │   ├── live/             # LiveView, LiveLobby, LiveRunning (stats, Pause/Resume, End dialog, Cancel session, Exam ended), RosterTable, RosterStatusPill, useLiveSession, liveReducer, liveFixtures, messages.ts
 │           │   ├── join/             # JoinFlow, JoinCard, Lobby (waiting room with lobby:count)
