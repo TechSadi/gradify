@@ -74,3 +74,28 @@ export async function resetLink(
   if (!link) throw new Error('No reset link in the email');
   return link;
 }
+
+export interface Email {
+  id: string;
+  subject: string;
+}
+
+/** Emails to this address whose subject contains `subject`, newest first. */
+export async function emailsTo(
+  request: APIRequestContext,
+  to: string,
+  subject: string,
+): Promise<Email[]> {
+  const query = encodeURIComponent(`to:"${to}" subject:"${subject}"`);
+  const res = await request.get(`${MAILPIT_URL}/api/v1/search?query=${query}`);
+  expect(res.ok(), `Mailpit answers ${res.status()} (is \`pnpm db:up\` running?)`).toBe(true);
+  const { messages } = (await res.json()) as { messages: { ID: string; Subject: string }[] };
+  return messages.map((message) => ({ id: message.ID, subject: message.Subject }));
+}
+
+/** The plain-text part of one email. */
+export async function emailText(request: APIRequestContext, id: string): Promise<string> {
+  const res = await request.get(`${MAILPIT_URL}/api/v1/message/${id}`);
+  expect(res.ok(), `Mailpit answers ${res.status()}`).toBe(true);
+  return ((await res.json()) as MailpitMessage).Text;
+}

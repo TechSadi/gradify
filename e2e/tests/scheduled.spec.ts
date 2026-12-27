@@ -5,12 +5,14 @@ import { button, choose } from './exams';
 import { expectNoSidewaysScroll, isPhoneProject, WIDTHS } from './helpers';
 import { resetJoinLimit } from './limits';
 import { spaced } from './live';
+import { emailsTo, emailText } from './mailpit';
 import { buildAndPublishScheduledExam, EXAM, type ExamWindow, join } from './student';
 import { test } from './test';
 
 // Step 3.5: a scheduled exam opens and closes on its own at the set times, and the teacher can
 // end it early (docs/ARCHITECTURE.md, Scheduled exams and The clock). Every open page follows
 // without a reload. Publish times are whole minutes, so the first test waits for real ones.
+// Step 6.4: a window that closes on its own sends the teacher the results-ready email, if it's on.
 
 const MINUTE = 60_000;
 /** Long enough before opening to check the upcoming pages on a slow machine. */
@@ -18,6 +20,11 @@ const BEFORE_OPENING = 1.5 * MINUTE;
 const OPEN_FOR = 3 * MINUTE;
 /** A page follows a boundary within seconds; the rest is slack for a busy machine. */
 const SLACK = 30_000;
+/** Long enough to join and start before closing on a slow machine. */
+const BEFORE_CLOSING = 1.25 * MINUTE;
+const RESULTS_READY = 'Your results are ready';
+/** The email reaches Mailpit within a second of the close; this long without one means none. */
+const NO_EMAIL_AFTER = 10_000;
 
 const ANSWERING = 'Coumba Diop';
 const READING = 'Ibrahima Sarr';
@@ -96,7 +103,8 @@ test('a scheduled exam opens and closes on its own at the set times', async ({
   // Building the exam, then up to 5.5 minutes of real window.
   test.setTimeout(900_000);
   const isPhone = isPhoneProject(testInfo);
-  await signIn(page, await createTeacher(request, 'Awa Gaye'));
+  const teacher = await createTeacher(request, 'Awa Gaye');
+  await signIn(page, teacher);
   let times: ExamWindow | undefined;
   const code = await buildAndPublishScheduledExam(page, 15, () => {
     const opens = new Date(Math.ceil((Date.now() + BEFORE_OPENING) / MINUTE) * MINUTE);
@@ -165,8 +173,66 @@ test('a scheduled exam opens and closes on its own at the set times', async ({
   await expect(row(page, ANSWERING)).toContainText('Submitted');
   await fitsEveryWidth(page, 'live view, ended', isPhone);
 
+  // One email to the teacher, with a link to these results.
+  const resultsEmails = () => emailsTo(request, teacher.email, RESULTS_READY);
+  await expect.poll(async () => (await resultsEmails()).length, { timeout: SLACK }).toBe(1);
+  const [email] = await resultsEmails();
+  if (!email) throw new Error('The results-ready email is gone');
+  expect(email.subject).toBe(RESULTS_READY);
+  const sessionId = /\/sessions\/([^/]+)\/live$/.exec(page.url())?.[1];
+  if (!sessionId) throw new Error(`No session id in ${page.url()}`);
+  const text = await emailText(request, email.id);
+  expect(text).toContain(`${EXAM} has closed.`);
+  expect(text.split(/\s+/)).toContain(`${WEB_URL}/sessions/${sessionId}/results`);
+
   await answering.context().close();
   await reading.context().close();
+});
+
+test('no email when the window closes with "Results are ready" off', async ({
+  browser,
+  page,
+  request,
+}, testInfo) => {
+  test.skip(isPhoneProject(testInfo), 'runs on desktop; settings.spec.ts checks the phone layout');
+  // Building the exam, then up to 2.25 minutes of real window.
+  test.setTimeout(600_000);
+  const teacher = await createTeacher(request, 'Fatou Ndoye');
+  await signIn(page, teacher);
+
+  await page.goto('/settings?tab=notifications');
+  const resultsReady = page.getByRole('switch', { name: 'Results are ready' });
+  await expect(resultsReady).toBeChecked();
+  const saved = page.waitForResponse(
+    (res) => res.url().endsWith('/api/users/me') && res.request().method() === 'PATCH',
+  );
+  await resultsReady.click();
+  expect((await saved).status()).toBe(200);
+  await expect(resultsReady).not.toBeChecked();
+
+  // Already open; closes at the first whole minute that leaves time to start.
+  let closes: Date | undefined;
+  const code = await buildAndPublishScheduledExam(page, 15, () => {
+    closes = new Date(Math.ceil((Date.now() + BEFORE_CLOSING) / MINUTE) * MINUTE);
+    return { opens: new Date(Date.now() - 60 * MINUTE), closes };
+  });
+  if (!closes) throw new Error('The exam was published without a window');
+  const answering = await phone(browser);
+  await join(answering, code, ANSWERING);
+  await startAndAnswer(answering);
+
+  // It closes by itself, with a student who started: only the switch holds the email back.
+  await openLiveView(page, code);
+  await expect(row(roster(page), ANSWERING)).toContainText('Answering');
+  await expect(page.getByRole('heading', { name: 'Exam ended' })).toBeVisible({
+    timeout: until(closes),
+  });
+  expect(Date.now()).toBeGreaterThanOrEqual(closes.getTime() - 1_000);
+  await expect(row(page, ANSWERING)).toContainText('Submitted', { timeout: SLACK });
+  await page.waitForTimeout(NO_EMAIL_AFTER);
+  expect(await emailsTo(request, teacher.email, RESULTS_READY)).toEqual([]);
+
+  await answering.context().close();
 });
 
 test('the teacher ends a scheduled exam early', async ({ browser, page, request }, testInfo) => {

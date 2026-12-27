@@ -68,6 +68,8 @@ export interface Scheduler {
   setFinalizer(finalizer: Finalizer): void;
   setLiveEnder(ender: LiveEnder): void;
   setWindowCloser(closer: WindowCloser): void;
+  /** Background work that shutdown waits for before Prisma disconnects. Returns `promise`. */
+  track<T>(promise: Promise<T>): Promise<T>;
   stop(): void;
 }
 
@@ -195,10 +197,14 @@ export class DeadlineScheduler
     return this.recovered;
   }
 
-  /** Before Prisma disconnects: no new work, and what is running finishes. */
+  /**
+   * Before Prisma disconnects: no new timers, and what is running finishes, with any work it
+   * starts meanwhile (a window close starts an email). Settled work leaves `inFlight` before
+   * allSettled resolves, so the loop ends once nothing is running.
+   */
   async beforeApplicationShutdown(): Promise<void> {
     this.stop();
-    await Promise.allSettled([...this.inFlight]);
+    while (this.inFlight.size > 0) await Promise.allSettled([...this.inFlight]);
   }
 
   stop(): void {
@@ -428,7 +434,7 @@ export class DeadlineScheduler
     this.sweeper = null;
   }
 
-  private track<T>(promise: Promise<T>): Promise<T> {
+  track<T>(promise: Promise<T>): Promise<T> {
     this.inFlight.add(promise);
     void promise.finally(() => this.inFlight.delete(promise)).catch(() => undefined);
     return promise;

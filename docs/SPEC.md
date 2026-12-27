@@ -115,7 +115,7 @@ Routes for each screen are in `docs/design/DESIGN-NOTES.md` › Screen inventory
 1. **New teacher.** Homepage → Teacher sign up (Google or email) → Verify email → "Create my first exam" → Create exam.
 2. **Build and publish.** My exams → New exam → builder (or Import → review → add questions) → Settings and publish → Publish exam → code, link and QR.
 3. **Live class.** Sessions (or the dashboard banner) → Live classroom → project the code and QR → students join and appear in the roster → Start exam → watch progress and flags (pause/resume if needed) → End exam now or time runs out → Results.
-4. **Scheduled exam.** Publish with opens/closes times → share the link → students take it inside the window → it closes on its own → "Results are ready" email → Results.
+4. **Scheduled exam.** Publish with opens/closes times → share the link → students take it inside the window → it closes on its own → "Results are ready" email, if at least one student started → Results. No email when the teacher ends it early.
 5. **Student.** Homepage code field, `/join`, a link or the QR → code → name → (waiting room in live mode) → exam → submit (or auto-submit at zero) → score.
 6. **Student connection trouble.** Wi-Fi drops → answers saved on the device, timer keeps going → reconnects and syncs. Browser closed → reopen the link on the same device and continue. New device → teacher allows "continue on another device" → join with the same name.
 7. **Review results.** Results (Overview, Questions, Students) → Submissions → click a flagged student → pop-up with times and flags → Export PDF or Excel.
@@ -140,7 +140,7 @@ Routes for each screen are in `docs/design/DESIGN-NOTES.md` › Screen inventory
 | Monitoring | Off / Standard / Strict: tab/focus changes, blocked copy/paste/right-click, multiple devices, fullscreen (Strict), optional auto-submit after N violations (Strict), per-student timeline | Yes |
 | Limits and usage | Free-plan meters, warning at 80%, soft block at 100% that never interrupts a running exam | No |
 | Audit log | Sign-ins, publishing, session start/pause/end, submits, exports, account deletion | No |
-| Notifications (email) | Results ready (scheduled), import finished, usage warning; each toggleable | No |
+| Notifications (email) | Results ready (a scheduled exam closed on its own and at least one student started), import finished; each toggleable. Usage warning: postponed with the limits | No |
 | Polish | Light and dark mode, responsive phone layouts, reconnects automatically, reduced motion, keyboard and screen-reader friendly | — |
 
 **Left for later (do not build in v1):** multi-answer MCQ, essay or short-answer manual grading, showing correct answers or feedback to students, webcam/microphone/AI proctoring, LMS integrations (Google Classroom, Moodle), schools and multi-teacher organisations, co-teachers, payments and the Pro plan, native mobile apps, languages other than English, student accounts or history, question banks with tags (see Open questions), exam paper and answer key PDFs.

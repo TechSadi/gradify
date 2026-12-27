@@ -9,6 +9,7 @@ import {
 } from './email.transport';
 import { renderImportFinished } from './templates/import-finished';
 import { renderResetPassword } from './templates/reset-password';
+import { renderResultsReady } from './templates/results-ready';
 import { renderVerifyEmail } from './templates/verify-email';
 
 /** Waits before each retry: 3 retries after the first try. */
@@ -84,6 +85,30 @@ export class EmailService {
         fileName: input.fileName,
         examTitle: input.examTitle,
         reviewUrl,
+      });
+      await this.deliver({ from: this.env.EMAIL_FROM, to: input.to, ...rendered }, meta);
+    } catch (error) {
+      this.logFailure(error, meta, 0);
+    }
+  }
+
+  /** The link opens the session's results; the caller checks `notifyResultsReady`. */
+  async sendResultsReady(input: {
+    to: string;
+    userId: string;
+    examTitle: string;
+    sessionId: string;
+  }): Promise<void> {
+    const meta = { template: 'results-ready', userId: input.userId };
+    try {
+      const resultsUrl = new URL(
+        `/sessions/${encodeURIComponent(input.sessionId)}/results`,
+        this.env.APP_URL,
+      ).href;
+      const rendered = renderResultsReady({
+        appName: this.env.APP_NAME,
+        examTitle: input.examTitle,
+        resultsUrl,
       });
       await this.deliver({ from: this.env.EMAIL_FROM, to: input.to, ...rendered }, meta);
     } catch (error) {

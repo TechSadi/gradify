@@ -491,6 +491,45 @@ describe('DeadlineScheduler', () => {
     });
   });
 
+  describe('shutdown', () => {
+    /** A promise and the function that settles it. */
+    const pending = () => {
+      let finish = () => {};
+      const promise = new Promise<void>((resolve) => (finish = resolve));
+      return { promise, finish };
+    };
+
+    it('waits for work that running work starts, then resolves', async () => {
+      const close = pending();
+      const email = pending();
+      closeWindow.mockImplementation(async () => {
+        await close.promise;
+        void scheduler.track(email.promise);
+        return true;
+      });
+      scheduler.armWindowClose('s', Date.now());
+      await jest.advanceTimersByTimeAsync(0);
+      let down = false;
+      const shutdown = scheduler.beforeApplicationShutdown().then(() => (down = true));
+
+      close.finish();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(closeWindow).toHaveBeenCalledTimes(1);
+      expect(down).toBe(false);
+
+      email.finish();
+      await shutdown;
+      expect(down).toBe(true);
+    });
+
+    it('resolves when tracked work fails, and when there is none', async () => {
+      scheduler.track(Promise.reject(new Error('down'))).catch(() => undefined);
+
+      await expect(scheduler.beforeApplicationShutdown()).resolves.toBeUndefined();
+      await expect(scheduler.beforeApplicationShutdown()).resolves.toBeUndefined();
+    });
+  });
+
   describe('sweeper', () => {
     it('runs only while an attempt is open, and stops when none is', async () => {
       expect(scheduler.isSweeping()).toBe(false);

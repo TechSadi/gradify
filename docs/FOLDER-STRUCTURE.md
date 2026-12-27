@@ -101,7 +101,7 @@ gradify/
 │   │       │   ├── exports/          #   exports.service.ts (rate limit, audit, headers), filename.ts, timezone.ts, xlsx/ (resultsWorkbook.ts: ExcelJS streaming writer, escapeCell.ts: formula injection), labels.ts (mode and state labels shared by both formats), pdf/ (engine.ts: pdfmake with bundled fonts and no URL or file access, theme.ts: Style C colours and sizes, format.ts, resultsReport.ts, fonts/: Plus Jakarta Sans 500/700/800 and Noto Sans 500/700 TTF + OFL.txt, OFL-NotoSans.txt)
 │   │       │   ├── limits/           #   LimitsService: check, consume (usage_counters)
 │   │       │   ├── audit/
-│   │       │   ├── email/            #   EmailService, transports/ (SMTP, Resend), templates/*.tsx (verify-email, reset-password, import-finished)
+│   │       │   ├── email/            #   EmailService, transports/ (SMTP, Resend), templates/*.tsx (verify-email, reset-password, import-finished, results-ready)
 │   │       │   └── jobs/             #   jobQueue.ts (JobQueue), jobRunner.ts (JobRunner), jobs.module.ts; MaintenanceService later
 │   │       ├── realtime/
 │   │       │   ├── realtime.module.ts # RealtimeModule: provides the gateway (imports LiveModule)

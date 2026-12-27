@@ -91,9 +91,8 @@ export const SETTINGS = {
   },
 
   notifications: {
-    // 4.5: only the import email is sent so far.
-    note: 'Results emails are coming soon.',
-    noteWithUsage: 'Results and usage emails are coming soon.',
+    // 6.4: only with SHOW_PLANS, above the read-only Usage limits row.
+    usageNote: 'Usage emails are coming soon.',
     failed: 'We couldn’t save your email choice. Try again.',
     resultsReady: {
       title: 'Results are ready',

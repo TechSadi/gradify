@@ -1,5 +1,5 @@
 import { PASSWORD_RESET_TTL_MIN } from '@gradify/shared';
-import { COLORS, EmailFrame, type RenderedEmail, styles, toHtml } from './layout';
+import { EmailFrame, type RenderedEmail, styles, toHtml } from './layout';
 
 /**
  * Sent by "Forgot password". The token travels in the URL fragment (#token=), so it never
@@ -11,18 +11,6 @@ export interface ResetPasswordProps {
   /** APP_URL/reset-password#token=… */
   resetUrl: string;
 }
-
-const buttonStyle = {
-  display: 'inline-block',
-  margin: '0 0 20px',
-  padding: '13px 24px',
-  backgroundColor: COLORS.primary,
-  borderRadius: 999,
-  fontSize: 15,
-  fontWeight: 700,
-  color: COLORS.primaryText,
-  textDecoration: 'none',
-} as const;
 
 const linkStyle = { ...styles.small, margin: '0 0 20px', wordBreak: 'break-all' } as const;
 
@@ -37,7 +25,7 @@ export function ResetPassword({ appName, resetUrl }: ResetPasswordProps) {
     <EmailFrame appName={appName} subject={subjectOf(appName)}>
       <h1 style={styles.heading}>Reset your password</h1>
       <p style={styles.text}>{intro}</p>
-      <a href={resetUrl} style={buttonStyle}>
+      <a href={resetUrl} style={styles.button}>
         Set a new password
       </a>
       <p style={linkStyle}>
