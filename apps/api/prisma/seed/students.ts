@@ -1,6 +1,6 @@
 /**
  * The 38 students of the closed Quiz 3 session. The first ten are the ones in the mockup, with
- * its scores, times and flags. The others complete its average (71%) and median (73%).
+ * its scores, times and violations. The others complete its average (71%) and median (73%).
  */
 
 export interface DemoStudent {
@@ -11,7 +11,13 @@ export interface DemoStudent {
   startSec: number;
   durationSec: number;
   timeUp?: boolean;
+  /** Violations. */
   flags?: { type: 'tab_hidden' | 'fullscreen_exit'; atSec: number; durationSec: number }[];
+  /** Other monitoring events, never counted in `violationCount`. */
+  events?: {
+    type: 'multiple_devices' | 'fullscreen_unsupported' | 'paste_blocked';
+    atSec: number;
+  }[];
 }
 
 /** The teacher pressed Start at 14:00:40, which fits every time in the mockup. */
@@ -42,6 +48,14 @@ const NAMED: DemoStudent[] = [
       { type: 'tab_hidden', atSec: clock(8), durationSec: 72 },
       { type: 'fullscreen_exit', atSec: clock(11), durationSec: 22 },
     ],
+    // Not in the mockup: another device, and a run of pastes the timeline groups.
+    events: [
+      { type: 'multiple_devices', atSec: clock(7) },
+      { type: 'paste_blocked', atSec: clock(12, 5) },
+      { type: 'paste_blocked', atSec: clock(12, 20) },
+      { type: 'paste_blocked', atSec: clock(13) },
+      { type: 'paste_blocked', atSec: clock(14, 10) },
+    ],
   },
   { name: 'Awa Ba', score: 11, startSec: clock(0, 40), durationSec: clock(15), timeUp: true },
   { name: 'Cheikh Thiam', score: 12, startSec: clock(3), durationSec: clock(11, 41) },
@@ -53,7 +67,14 @@ const NAMED: DemoStudent[] = [
     flags: [{ type: 'fullscreen_exit', atSec: clock(4), durationSec: 6 }],
   },
   { name: 'Ousmane Gueye', score: 10, startSec: clock(0, 40), durationSec: clock(10, 19) },
-  { name: 'Khady Lo', score: 14, startSec: clock(2), durationSec: clock(13, 33) },
+  {
+    name: 'Khady Lo',
+    score: 14,
+    startSec: clock(2),
+    durationSec: clock(13, 33),
+    // An iPhone, say: no flags, so the lists show "No full screen".
+    events: [{ type: 'fullscreen_unsupported', atSec: clock(2, 1) }],
+  },
   { name: 'Pape Mbaye', score: 8, startSec: clock(4, 40), durationSec: clock(11), timeUp: true },
 ];
 

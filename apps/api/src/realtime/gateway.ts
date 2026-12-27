@@ -11,12 +11,15 @@ import { Server } from 'socket.io';
 import { ENV, type Env } from '../config/env';
 import { AttemptsService } from '../modules/attempts/attempts.service';
 import { TokensService } from '../modules/auth/tokens';
+import { DevicesService } from '../modules/integrity/devices.service';
+import { IntegrityService } from '../modules/integrity/integrity.service';
 import { LiveService } from '../modules/live/live.service';
 import { SessionCommandsService } from '../modules/live/sessionCommands.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { bindHandler, type HandlerDeps, type SocketHandler } from './handler';
 import { attemptHandlers } from './handlers/attempt.handlers';
 import { clockHandlers } from './handlers/clock.handlers';
+import { integrityHandlers } from './handlers/integrity.handlers';
 import { liveHandlers } from './handlers/live.handlers';
 import { sessionHandlers } from './handlers/session.handlers';
 import { Presence } from './presence';
@@ -51,13 +54,16 @@ export class RealtimeGateway implements OnApplicationBootstrap, BeforeApplicatio
     attempts: AttemptsService,
     live: LiveService,
     commands: SessionCommandsService,
+    integrity: IntegrityService,
+    private readonly devices: DevicesService,
     private readonly hub: SocketHub,
     private readonly presence: Presence,
     private readonly roster: RosterBatcher,
     @Inject(ENV) private readonly env: Pick<Env, 'APP_ORIGIN'>,
   ) {
     this.handlers = [
-      ...attemptHandlers(attempts),
+      ...attemptHandlers(attempts, devices),
+      ...integrityHandlers(integrity),
       ...clockHandlers(),
       ...liveHandlers(live),
       ...sessionHandlers(commands),
@@ -97,6 +103,7 @@ export class RealtimeGateway implements OnApplicationBootstrap, BeforeApplicatio
     io.on('connection', (socket) => {
       for (const handler of this.handlers) bindHandler(socket, handler, deps);
       this.trackPresence(socket);
+      this.trackDevice(socket);
     });
     this.io = io;
     this.hub.attach(io);
@@ -114,6 +121,14 @@ export class RealtimeGateway implements OnApplicationBootstrap, BeforeApplicatio
     socket.on('disconnect', () => this.presence.disconnect(socket.id));
   }
 
+  /** Monitoring compares the student's open sockets (docs/ARCHITECTURE.md, Monitoring). */
+  private trackDevice(socket: AppSocket): void {
+    if (socket.data.kind !== 'student') return;
+    this.hub.connected(socket);
+    socket.on('disconnect', () => this.devices.disconnected(socket));
+    this.devices.check(socket);
+  }
+
   /**
    * Graceful shutdown (docs/ARCHITECTURE.md, Operations): tells every client, lets the handlers
    * already running finish, broadcast and ack, then closes. Prisma disconnects after this.
@@ -124,7 +139,7 @@ export class RealtimeGateway implements OnApplicationBootstrap, BeforeApplicatio
     this.closing = true;
     // Clients show "Reconnecting…" and reconnect to the next instance (docs/SOCKET-EVENTS.md).
     io.emit('server:restarting', {});
-    await settledWithin([...this.running], DRAIN_TIMEOUT_MS);
+    await settledWithin([...this.running, this.devices.stop()], DRAIN_TIMEOUT_MS);
     this.io = null;
     this.hub.detach();
     // io.close() drops packets still waiting to be sent, such as the last acks: closing each

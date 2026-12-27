@@ -116,6 +116,12 @@ const SOCKET_EVENTS: Record<string, Record<Identity, 'ok' | ErrorCode>> = {
     owner: 'FORBIDDEN',
     otherTeacher: 'FORBIDDEN',
   },
+  'integrity:event': {
+    studentX: 'ok',
+    studentY: 'NOT_FOUND',
+    owner: 'FORBIDDEN',
+    otherTeacher: 'FORBIDDEN',
+  },
   'clock:ping': { studentX: 'ok', studentY: 'ok', owner: 'ok', otherTeacher: 'ok' },
   'live:watch': {
     studentX: 'FORBIDDEN',
@@ -475,6 +481,7 @@ describe('authorization matrix', () => {
           response: { optionId: 'o2' },
           timeSpentMs: 0,
         },
+        'integrity:event': { attemptId, type: 'tab_hidden', at: Date.now() },
         'clock:ping': { clientSentAt: Date.now() },
         'live:watch': { sessionId: exam.session.id },
         'live:unwatch': { sessionId: exam.session.id },
@@ -507,6 +514,10 @@ describe('authorization matrix', () => {
       expect(
         await db.prisma.answer.findMany({ where: { attemptId }, select: { clientSeq: true } }),
       ).toEqual(event === 'answer:save' ? [{ clientSeq: 1 }] : []);
+      // And only their monitoring event.
+      expect(await db.prisma.integrityEvent.count({ where: { attemptId } })).toBe(
+        event === 'integrity:event' ? 1 : 0,
+      );
     });
   });
 

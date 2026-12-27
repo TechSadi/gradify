@@ -377,7 +377,7 @@ test.describe('session results', () => {
         score,
         /^\d+:\d{2}$/,
         ending,
-        'No events',
+        'No flags',
       ]);
     }
     await expectNoSidewaysScroll(results);

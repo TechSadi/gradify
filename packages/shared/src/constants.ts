@@ -126,6 +126,11 @@ export const PRESIGN_PUT_TTL_S = 300;
 export const IMPORT_CLAIM_WINDOW_MS = 30 * 60 * 1000;
 /** An upload that never became a job is deleted (every version) after this. */
 export const IMPORT_UNCLAIMED_DELETE_AFTER_MS = 60 * 60 * 1000;
+/**
+ * The bucket's lifecycle rule on `imports/` deletes files this long after their upload; they no
+ * longer count towards the storage limit then. Keep it equal to the rule in README.md.
+ */
+export const IMPORT_FILE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 /** How long a presigned download (GET) URL works. */
 export const PRESIGN_GET_TTL_S = 600;
 /** Zip-bomb guard for .docx files: total uncompressed size and number of entries. */
@@ -164,6 +169,14 @@ export const MAX_SOCKETS_PER_TEACHER = 10;
 export const MAX_SOCKETS_PER_STUDENT = 3;
 /** Longest duration a monitoring event may report. */
 export const MAX_INTEGRITY_DURATION_MS = 86_400_000;
+/** Monitoring events of one type whose client times are closer than this are one event. */
+export const INTEGRITY_MERGE_MS = 1_000;
+/** The window must lose the focus for longer than this before it is reported (window_blur). */
+export const WINDOW_BLUR_MIN_MS = 2_000;
+/** Two sockets that differ only in IP are two devices once both have been open this long. */
+export const MULTIPLE_DEVICES_CONFIRM_MS = 60_000;
+/** Monitoring rows kept per attempt; later events still count but store nothing. */
+export const MAX_INTEGRITY_EVENTS_PER_ATTEMPT = 500;
 
 // Live classroom (docs/SOCKET-EVENTS.md, Events: live classroom)
 /** roster:update goes to a session's teachers at most once per this. */

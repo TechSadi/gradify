@@ -12,9 +12,10 @@ import { test } from './test';
 // Step 5.3: /sessions/[sessionId]/submissions (DESIGN-NOTES 2.2 row 17 and 4.8; mockup
 // tpl-Submission / tpl-SubmissionMobile). Copy from apps/web/src/features/submissions/messages.ts.
 // ?student=<participantId> opens the "Student details" pop-up straight from the address; it
-// reads GET /api/sessions/:id/participants/:pid (docs/ARCHITECTURE.md). Monitoring flags can't
-// be recorded until phase 6, so here every student has none: unit and integration tests cover
-// the flagged rows and the flag list.
+// reads GET /api/sessions/:id/participants/:pid (docs/ARCHITECTURE.md). Nobody here leaves the
+// exam, so every student has no monitoring flags and an empty timeline: monitoring.spec.ts covers
+// a flagged student in this list, its filters and the pop-up's timeline, and unit and integration
+// tests the other events, another device and monitoring that was off.
 
 const TEACHER = 'Mame Diarra Ba';
 const EXAM = 'Binary search trees check';

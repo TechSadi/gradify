@@ -187,6 +187,36 @@ describe('/api/imports', () => {
       await uploadUrl(who, { size: 100 }).expect(200);
     });
 
+    it('frees the space of files older than 30 days, and still balances when their exam goes', async () => {
+      const who = await signedIn();
+      const { key, name } = await upload(who, minimalPdf());
+      const { body: job } = await create(who, { key, name }).expect(201);
+      const size = minimalPdf().length;
+      // The job's own bytes and these fill the plan.
+      await db.prisma.usageCounter.create({
+        data: {
+          userId: who.teacher.id,
+          period: '2026-01',
+          storageBytes: BigInt(PLANS.free.storageBytes - size),
+        },
+      });
+      const setAge = (days: number) =>
+        db.prisma.importJob.update({
+          where: { id: job.id as string },
+          data: { createdAt: new Date(Date.now() - days * 24 * 60 * 60 * 1000) },
+        });
+      // No file waits unclaimed, so only the counters and the job matter.
+      await setAge(29);
+      await uploadUrl(who, { size }).expect(403);
+      await setAge(31);
+      await uploadUrl(who, { size }).expect(200);
+      await uploadUrl(who, { size: size + 1 }).expect(403);
+
+      await who.api().delete(`/api/exams/${who.exam.id}`).expect(204);
+
+      expect(await storedBytes(who.teacher.id)).toBe(PLANS.free.storageBytes - size);
+    });
+
     it('counts uploads not yet imported against the storage limit', async () => {
       const who = await signedIn();
       await db.prisma.usageCounter.create({

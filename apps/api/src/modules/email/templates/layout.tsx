@@ -41,6 +41,25 @@ export const styles = {
   heading: { margin: '0 0 8px', fontSize: 24, fontWeight: 800, color: COLORS.foreground },
   text: { margin: '0 0 20px', fontSize: 15, lineHeight: '1.55', color: COLORS.sub },
   small: { margin: 0, fontSize: 13, lineHeight: '1.55', color: COLORS.sub },
+  button: {
+    display: 'inline-block',
+    margin: '0 0 20px',
+    padding: '13px 24px',
+    backgroundColor: COLORS.primary,
+    borderRadius: 999,
+    fontSize: 15,
+    fontWeight: 700,
+    color: COLORS.primaryText,
+    textDecoration: 'none',
+  },
+  /** The line that repeats the button's address, for clients that don't show the button. */
+  link: {
+    margin: 0,
+    fontSize: 13,
+    lineHeight: '1.55',
+    color: COLORS.sub,
+    wordBreak: 'break-all',
+  },
 } satisfies Record<string, CSSProperties>;
 
 interface EmailFrameProps {

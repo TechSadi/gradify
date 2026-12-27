@@ -91,6 +91,18 @@ export const STUDENT_EXAM = {
     title: 'Paused by your teacher',
     body: 'Your timer is stopped. The exam continues when your teacher resumes it.',
   },
+  /** Not in the mockups (step 6.1): full screen in Strict, and blocked copies and pastes. */
+  monitoring: {
+    /** A live exam, or a refresh: there was no Start click to ask in. */
+    first: { title: 'This exam runs in full screen', action: 'Go full screen' },
+    left: {
+      title: 'Return to full screen to continue',
+      body: 'Your timer is still running.',
+      action: 'Return to full screen',
+    },
+    unavailable: 'This browser can’t show the exam in full screen. You can continue without it.',
+    copyOff: 'Copy and paste are turned off in this exam.',
+  },
 } as const;
 
 /** /exam/[code]/done (mockup StyleCSubmitted; DESIGN-NOTES 4.6 Result; SOCKET-EVENTS reconnect). */
@@ -102,6 +114,11 @@ export const STUDENT_DONE = {
   timeUp: {
     title: 'Time’s up',
     body: 'Your answers were submitted automatically when the timer reached zero.',
+  },
+  /** Not in the mockups (step 6.1): Strict submitted the exam after too many violations. */
+  violations: {
+    title: 'Your exam was submitted',
+    body: 'It was submitted automatically because you left the exam too many times.',
   },
   /** Without the joined name (a new tab), the greeting has no name. */
   submitted: (name: string | null) =>

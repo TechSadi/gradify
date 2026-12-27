@@ -1,10 +1,10 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { accountButton, createTeacher, FROM_WEB, signIn } from './accounts';
 import { resetSignInLimit } from './limits';
 import { expectNoSidewaysScroll, isPhoneProject } from './helpers';
 import { test } from './test';
 
-// Step 1.7: the dashboard and Settings > Profile and sign-in.
+// Step 1.7: the dashboard and Settings > Profile and sign-in. Step 6.4: Settings > Notifications.
 
 const NEW_PASSWORD = 'a brand new passphrase for e2e';
 
@@ -12,6 +12,49 @@ const NEW_PASSWORD = 'a brand new passphrase for e2e';
 async function openSettings(page: Page, query = '') {
   await page.goto(`/settings${query}`);
   await expect(page.getByRole('heading', { level: 1, name: 'Account settings' })).toBeVisible();
+}
+
+/** Which switch gets a touch `dx`, `dy` from its middle, if any. Scrolled clear of the bars. */
+const switchAt = (control: Locator, dx: number, dy: number) =>
+  control.evaluate(
+    (element, [x, y]) => {
+      element.scrollIntoView({ block: 'center' });
+      const box = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        box.left + box.width / 2 + x,
+        box.top + box.height / 2 + y,
+      );
+      return element.contains(hit);
+    },
+    [dx, dy] as const,
+  );
+
+/** The switch is 40 x 24 px; its touch area reaches 44 px, past the box a locator measures. */
+async function expectTouchArea(control: Locator) {
+  for (const [dx, dy] of [
+    [0, -21.5],
+    [0, 21.5],
+    [-21.5, 0],
+    [21.5, 0],
+  ] as const) {
+    expect(await switchAt(control, dx, dy), `a touch ${dx}, ${dy} px from the middle`).toBe(true);
+  }
+}
+
+/** The switch stays on the right of its text, on the same line, instead of wrapping below. */
+async function expectRightOf(control: Locator, texts: Locator[]) {
+  const box = await control.boundingBox();
+  if (!box) throw new Error('The switch has no box');
+  const boxes = [];
+  for (const text of texts) {
+    const textBox = await text.boundingBox();
+    if (!textBox) throw new Error('The text has no box');
+    expect(textBox.x + textBox.width).toBeLessThanOrEqual(box.x);
+    boxes.push(textBox);
+  }
+  const middle = box.y + box.height / 2;
+  expect(middle).toBeGreaterThan(Math.min(...boxes.map((text) => text.y)));
+  expect(middle).toBeLessThan(Math.max(...boxes.map((text) => text.y + text.height)));
 }
 
 test('the dashboard greets the teacher and has no exams yet', async ({ page }) => {
@@ -35,9 +78,10 @@ test('the dashboard greets the teacher and has no exams yet', async ({ page }) =
   await expectNoSidewaysScroll(page);
 });
 
-test('Settings fits a phone: tabs, rows and dialogs', async ({ page }, testInfo) => {
+test('Settings fits a phone: tabs, rows and dialogs', async ({ page, request }, testInfo) => {
   test.skip(!isPhoneProject(testInfo), 'the 390 px phone project');
-  await signIn(page);
+  // Its own teacher: the email choices change below.
+  await signIn(page, await createTeacher(request, 'Binta Sow'));
   await openSettings(page);
 
   await expect(page.getByRole('tab', { name: 'Profile and sign-in' })).toHaveAttribute(
@@ -60,11 +104,45 @@ test('Settings fits a phone: tabs, rows and dialogs', async ({ page }, testInfo)
 
   await page.getByRole('tab', { name: 'Notifications' }).click();
   await expect(page).toHaveURL('/settings?tab=notifications');
-  await expect(page.getByRole('switch', { name: 'Results are ready' })).toBeDisabled();
-  // The import email is the only one sent so far (step 4.5).
-  await expect(page.getByRole('switch', { name: 'Import finished' })).toBeEnabled();
-  await expect(page.getByRole('switch', { name: 'Usage limits' })).toHaveCount(0);
-  await expectNoSidewaysScroll(page);
+  const emails = [
+    { name: 'Results are ready', description: 'Email me when a scheduled exam closes' },
+    {
+      name: 'Import finished',
+      description: 'Email me when a PDF or Word import is ready to review',
+    },
+  ];
+  const switchOf = (name: string) => page.getByRole('switch', { name });
+  await expect(page.getByRole('switch')).toHaveCount(emails.length);
+  await expect(page.getByText('Usage limits')).toHaveCount(0);
+  await expect(page.getByText(/coming soon/i)).toHaveCount(0);
+
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await test.step(`Notifications at ${width} px`, async () => {
+      await expectNoSidewaysScroll(page);
+      for (const { name, description } of emails) {
+        await expectRightOf(switchOf(name), [
+          page.getByText(name, { exact: true }),
+          page.getByText(description, { exact: true }),
+        ]);
+        await expectTouchArea(switchOf(name));
+      }
+    });
+  }
+
+  // Both start on. Each saves at once, and is still off after a reload.
+  for (const { name } of emails) {
+    await expect(switchOf(name)).toBeEnabled();
+    await expect(switchOf(name)).toBeChecked();
+    const saved = page.waitForResponse(
+      (res) => res.url().endsWith('/api/users/me') && res.request().method() === 'PATCH',
+    );
+    await switchOf(name).click();
+    expect((await saved).status()).toBe(200);
+    await expect(switchOf(name)).not.toBeChecked();
+  }
+  await page.reload();
+  for (const { name } of emails) await expect(switchOf(name)).not.toBeChecked();
 });
 
 test('edit the profile, pick a theme, change the password, then delete the account', async ({

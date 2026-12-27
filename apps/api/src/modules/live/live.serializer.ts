@@ -1,5 +1,4 @@
 import {
-  type IntegrityEventType,
   type LiveSession,
   type RosterRow,
   type SessionCounts,
@@ -7,6 +6,7 @@ import {
 } from '@gradify/shared';
 import type { Prisma } from '../../generated/prisma/client';
 import { stateAt } from '../exams/examStatus';
+import { type FlagSummary, flagCountOf, NO_FLAGS } from '../integrity/flagSummary';
 import { examTitleOf } from '../student/student.serializer';
 import { rosterStatus } from './rosterStatus';
 
@@ -37,7 +37,7 @@ const ANSWERED = {
 
 /**
  * One roster row's data: progress counts, never the answers themselves (teachers never see
- * per-question answers, docs/SECURITY.md).
+ * per-question answers, docs/SECURITY.md). The flags come apart, from loadFlagSummaries.
  */
 export const ROSTER_PARTICIPANT_SELECT = {
   id: true,
@@ -45,16 +45,12 @@ export const ROSTER_PARTICIPANT_SELECT = {
   joinedAt: true,
   attempt: {
     select: {
+      id: true,
       status: true,
       score: true,
       submittedAt: true,
       violationCount: true,
       _count: { select: { answers: { where: ANSWERED } } },
-      integrityEvents: {
-        select: { type: true, at: true },
-        orderBy: { at: 'desc' },
-        take: 1,
-      },
     },
   },
 } as const satisfies Prisma.ParticipantSelect;
@@ -86,15 +82,18 @@ export function toLiveSession(row: LiveSessionRow, joinUrl: string, now: number)
   };
 }
 
-/** One student in the roster. `total` is the version's question count. */
+/**
+ * One student in the roster. `total` is the version's question count and `flags` the attempt's
+ * summary, if it has any flags.
+ */
 export function toRosterRow(
   row: RosterParticipantRow,
   total: number,
   connected: boolean,
+  flags: FlagSummary = NO_FLAGS,
 ): RosterRow {
   const { attempt } = row;
   const status = rosterStatus(attempt?.status ?? null, connected);
-  const [flag] = attempt?.integrityEvents ?? [];
   return {
     participantId: row.id,
     name: row.name,
@@ -104,14 +103,16 @@ export function toRosterRow(
     total,
     score: attempt?.status === 'submitted' && attempt.score ? attempt.score.toNumber() : null,
     submittedAt: attempt?.status === 'submitted' ? ms(attempt.submittedAt) : null,
-    flagCount: attempt?.violationCount ?? 0,
-    lastFlag: flag ? { type: flag.type as IntegrityEventType, at: flag.at.getTime() } : null,
+    flagCount: flagCountOf(attempt?.violationCount ?? 0, flags),
+    lastFlag: flags.lastFlag,
+    noFullscreen: flags.noFullscreen,
   };
 }
 
 /**
  * The counts on every roster message. `joined` is every participant (the same rule as the cap);
- * the others count rows by status, and `flagged` the students with at least one violation.
+ * the others count rows by status, and `flagged` the students with at least one flag
+ * (a violation or another device).
  */
 export function countRoster(rows: readonly RosterRow[]): SessionCounts {
   const counts: SessionCounts = {

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { SchedulerModule } from '../../realtime/deadlineScheduler';
 import { AttemptsModule } from '../attempts/attempts.module';
 import { AuditModule } from '../audit/audit.module';
+import { EmailModule } from '../email/email.module';
 import { LiveModule } from './live.module';
 import { SessionCommandsService } from './sessionCommands.service';
 
@@ -11,7 +12,7 @@ import { SessionCommandsService } from './sessionCommands.service';
  * batcher and the socket hub are global.
  */
 @Module({
-  imports: [LiveModule, AttemptsModule, AuditModule, SchedulerModule],
+  imports: [LiveModule, AttemptsModule, AuditModule, EmailModule, SchedulerModule],
   providers: [SessionCommandsService],
   exports: [SessionCommandsService],
 })

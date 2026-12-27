@@ -1,4 +1,5 @@
 import { ATTEMPT_STATUS_LABELS, ERROR_MESSAGES } from '@gradify/shared';
+import { formatCount } from '@/lib/format';
 
 // Results and analytics. Copy from the mockup: docs/design/Gradify interactive ui design.html,
 // tpl-Results / tpl-ResultsMobile, and DESIGN-NOTES 2.2 row 16. "No submissions yet" and the
@@ -87,9 +88,9 @@ export const RESULTS = {
       not_started: ATTEMPT_STATUS_LABELS.not_started,
       voided: ATTEMPT_STATUS_LABELS.voided,
     },
-    noEvents: 'No events',
-    /** "1 event", "3 events" */
-    events: (count: number) => (count === 1 ? '1 event' : `${count} events`),
+    noFlags: 'No flags',
+    /** "1 flag", "3 flags" (step 6.2; the mockup says "events", but only flags are counted) */
+    flags: (count: number) => formatCount(count, 'flag'),
     empty: {
       title: 'No students yet',
       body: 'Students appear here as they join.',

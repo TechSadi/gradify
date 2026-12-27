@@ -309,7 +309,7 @@ test.describe('a full live run', () => {
     await expect(runningRow(page, RUN_SECOND)).toContainText('Answering');
     await expect(timeLeft(page)).toHaveText(/^1[45]:\d{2}$/);
     await expect(submittedLine(page)).toHaveText('0 of 2 submitted');
-    await expect(page.getByText('2 still working · 0 left the tab')).toBeVisible();
+    await expect(page.getByText('2 still working · 0 flagged')).toBeVisible();
     await expect(button(page, 'Pause')).toBeVisible();
     await expect(button(page, 'End exam now')).toBeVisible();
     // Every student still working has a row menu, on phones too.
@@ -386,7 +386,7 @@ test.describe('a full live run', () => {
     await submit.getByRole('button', { name: 'Submit exam' }).click();
     await expect(second).toHaveURL(new RegExp(`/exam/${code}/done$`));
     await expect(submittedLine(page)).toHaveText('1 of 2 submitted');
-    await expect(page.getByText('1 still working · 0 left the tab')).toBeVisible();
+    await expect(page.getByText('1 still working · 0 flagged')).toBeVisible();
     await expect(runningRow(page, RUN_SECOND)).toContainText(/Submitted \d{2}:\d{2}/);
     await expect(runningRow(page, RUN_FIRST)).toContainText('Answering');
     await expect(first).toHaveURL(new RegExp(`/exam/${code}$`));

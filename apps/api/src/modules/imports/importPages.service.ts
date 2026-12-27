@@ -16,6 +16,7 @@ import { KeyedLock } from '../../lib/keyedLock';
 import { RATE_LIMIT_STORE, type RateLimitStore, rateLimitKey } from '../../lib/redis';
 import { importPageKey } from '../../lib/storage/keys';
 import {
+  isObjectMissing,
   STORAGE_TOKEN,
   type StorageService,
   StorageTooLargeError,
@@ -103,6 +104,8 @@ export class ImportPagesService {
         await this.storage.download(fileKey, inputPath, IMPORT_MAX_BYTES);
       } catch (error) {
         if (error instanceof StorageTooLargeError) throw this.unavailable(jobId, page, 'too_large');
+        // The bucket's lifecycle rule deletes originals 30 days after their upload.
+        if (isObjectMissing(error)) throw this.unavailable(jobId, page, 'missing');
         throw error;
       }
       // Uploaded again after POST /api/imports checked it: never rendered.

@@ -1,17 +1,18 @@
 import {
   type AttemptStatus,
-  PARTICIPANT_FLAG_TYPES,
   type ParticipantDetails,
   participantDetailsSchema,
   RESULTS_TRENDS_LIMIT,
   type SessionResults,
   sessionResultsSchema,
+  sessionSettingsSchema,
   type SessionStudents,
   sessionStudentsSchema,
   type SessionTrends,
   sessionTrendsSchema,
   type StudentRow,
   type SubmitReason,
+  TIMELINE_EVENT_TYPES,
 } from '@gradify/shared';
 import { Injectable } from '@nestjs/common';
 import { AppError } from '../../common/errors/appError';
@@ -19,6 +20,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AnalyticsService } from '../analytics/analytics.service';
 import { percentOf, rankOf, summarize, toHundredths } from '../analytics/stats';
 import { stateAt } from '../exams/examStatus';
+import { flagCountOf, loadFlagSummaries, NO_FLAGS } from '../integrity/flagSummary';
 
 /** Unsubmitted rows come after the ranked ones, in this order. */
 const STATUS_ORDER: Record<StudentRow['status'], number> = {
@@ -165,9 +167,9 @@ export class ResultsService {
   }
 
   /**
-   * The "Student details" pop-up: one participant's totals, times, rank and counted monitoring
-   * events. A participant of another session, or another teacher's session, is not found. Reads
-   * no answers at all.
+   * The "Student details" pop-up: one participant's totals, times, rank and monitoring
+   * timeline, without what is stored with each event (`details`). A participant of another
+   * session, or another teacher's session, is not found. Reads no answers at all.
    */
   async participantDetails(
     ownerId: string,
@@ -178,14 +180,20 @@ export class ResultsService {
       where: { id: participantId, sessionId, session: { ownerId } },
       select: {
         id: true,
-        session: { select: { joinCode: true, version: { select: { totalPoints: true } } } },
+        session: {
+          select: {
+            joinCode: true,
+            settings: true,
+            version: { select: { totalPoints: true } },
+          },
+        },
         attempt: {
           select: {
             startedAt: true,
             submittedAt: true,
             maxScore: true,
             integrityEvents: {
-              where: { type: { in: [...PARTICIPANT_FLAG_TYPES] } },
+              where: { type: { in: [...TIMELINE_EVENT_TYPES] } },
               select: { type: true, at: true, durationMs: true },
               orderBy: [{ at: 'asc' }, { id: 'asc' }],
             },
@@ -216,8 +224,9 @@ export class ResultsService {
       submitReason: row.submitReason,
       rank: row.rank,
       rankedCount: rows.filter(({ rank }) => rank !== null).length,
-      violationCount: row.violationCount,
-      flags: (attempt?.integrityEvents ?? []).map(({ type, at, durationMs }) => ({
+      monitoring: sessionSettingsSchema.parse(participant.session.settings).monitoring,
+      flagCount: row.flagCount,
+      events: (attempt?.integrityEvents ?? []).map(({ type, at, durationMs }) => ({
         type,
         at: at.toISOString(),
         durationMs,
@@ -288,27 +297,32 @@ export class ResultsService {
    * checked ownership. Reads no answers.
    */
   private async rankedRows(sessionId: string) {
-    const participants = await this.prisma.participant.findMany({
-      where: { sessionId },
-      select: {
-        id: true,
-        name: true,
-        attempt: {
-          select: {
-            status: true,
-            startedAt: true,
-            submittedAt: true,
-            score: true,
-            maxScore: true,
-            durationSec: true,
-            submitReason: true,
-            violationCount: true,
+    const [participants, summaries] = await Promise.all([
+      this.prisma.participant.findMany({
+        where: { sessionId },
+        select: {
+          id: true,
+          name: true,
+          attempt: {
+            select: {
+              id: true,
+              status: true,
+              startedAt: true,
+              submittedAt: true,
+              score: true,
+              maxScore: true,
+              durationSec: true,
+              submitReason: true,
+              violationCount: true,
+            },
           },
         },
-      },
-    });
+      }),
+      loadFlagSummaries(this.prisma, sessionId),
+    ]);
 
     const rows = participants.map(({ id, name, attempt }) => {
+      const flags = (attempt && summaries.get(attempt.id)) ?? NO_FLAGS;
       const done = attempt?.status === 'submitted' && attempt.score !== null;
       const score = done ? toHundredths(attempt.score!) : null;
       const maxScore = done ? toHundredths(attempt.maxScore) : null;
@@ -323,7 +337,8 @@ export class ResultsService {
         exact: score === null || maxScore === null ? null : percentOf({ score, maxScore }),
         durationSec: done ? attempt.durationSec : null,
         submitReason: done ? attempt.submitReason : null,
-        violationCount: attempt?.violationCount ?? 0,
+        flagCount: flagCountOf(attempt?.violationCount ?? 0, flags),
+        noFullscreen: flags.noFullscreen,
       };
     });
     const ranked = rows.filter((row) => row.exact !== null);

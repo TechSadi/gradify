@@ -329,6 +329,70 @@ describe('deadline scheduler: timers and lazy enforcement', () => {
     expect(tries).toBe(2);
     expect(ended).toMatchObject({ endedReason: 'window_closed', endedAt: closesAt });
   });
+
+  describe('results-ready email', () => {
+    /** A scheduled exam whose window has just passed, with one attempt still open. */
+    const justClosed = async (notifyResultsReady = true, started = true) => {
+      const s = await joined(t, db, { closesAt: new Date(Date.now() - 1_000), state: 'open' });
+      await db.prisma.user.update({ where: { id: s.teacher.id }, data: { notifyResultsReady } });
+      if (started) await createAttempt(db.prisma, s.session);
+      return s;
+    };
+    /** Runs `act`, then waits for all the work it gave the scheduler, the email included. */
+    const settled = async <T>(act: () => Promise<T>): Promise<T> => {
+      const track = jest.spyOn(scheduler, 'track');
+      try {
+        const result = await act();
+        await Promise.allSettled(track.mock.results.map(({ value }) => value as Promise<unknown>));
+        return result;
+      } finally {
+        track.mockRestore();
+      }
+    };
+    const close = (sessionId: string) =>
+      settled(() => t.app.get(SessionCommandsService).closeWindow(sessionId));
+
+    it('is sent once when the window closes, with a link to the results', async () => {
+      const { session, teacher, exam } = await justClosed();
+
+      expect(await close(session.id)).toBe(true);
+      expect(await close(session.id)).toBe(false);
+
+      const emails = t.emails.to(teacher.email);
+      expect(emails).toHaveLength(1);
+      expect(emails[0]?.subject).toBe('Your results are ready');
+      expect(emails[0]?.text).toContain(`${exam.title} has closed.`);
+      expect(emails[0]?.text).toContain(`${t.env.APP_URL}/sessions/${session.id}/results`);
+    });
+
+    it('is not sent when the teacher turned it off', async () => {
+      const { session, teacher } = await justClosed(false);
+
+      expect(await close(session.id)).toBe(true);
+
+      expect(t.emails.to(teacher.email)).toEqual([]);
+    });
+
+    it('is not sent when nobody started, even if someone joined', async () => {
+      const { session, teacher } = await justClosed(true, false);
+
+      expect(await close(session.id)).toBe(true);
+
+      expect(t.emails.to(teacher.email)).toEqual([]);
+    });
+
+    it('is not sent when the teacher ends the exam early', async () => {
+      const s = await joined(t, db);
+      await startAttempt(t, s.token);
+
+      await settled(() => t.app.get(SessionCommandsService).end(s.teacher.id, s.session.id));
+
+      expect(
+        await db.prisma.examSession.findUniqueOrThrow({ where: { id: s.session.id } }),
+      ).toMatchObject({ state: 'ended', endedReason: 'teacher' });
+      expect(t.emails.to(s.teacher.email)).toEqual([]);
+    });
+  });
 });
 
 describe('deadline scheduler: sweeper', () => {
@@ -428,5 +492,26 @@ describe('deadline scheduler: boot recovery', () => {
     expect(await db.prisma.attempt.findUniqueOrThrow({ where: { id: undated.id } })).toMatchObject({
       status: 'in_progress',
     });
+  });
+
+  it('emails the owner of a window that closed while the API was down', async () => {
+    const { session, teacher } = await createExamSession(db.prisma, {
+      opensAt: new Date(Date.now() - 3 * HOUR_MS),
+      closesAt: new Date(Date.now() - HOUR_MS),
+      state: 'open',
+    });
+    await overdueAttempt(db, session, HOUR_MS);
+
+    const booted = await createTestApp(db);
+    try {
+      await booted.app.get(DeadlineScheduler).whenRecovered();
+      const email = await booted.emails.waitFor(teacher.email);
+
+      expect(email.subject).toBe('Your results are ready');
+      expect(email.text).toContain(`/sessions/${session.id}/results`);
+    } finally {
+      await booted.close();
+    }
+    expect(booted.emails.to(teacher.email)).toHaveLength(1);
   });
 });

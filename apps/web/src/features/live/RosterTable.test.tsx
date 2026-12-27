@@ -62,6 +62,74 @@ describe('RosterTable', () => {
     expect(screen.getByText('Left the tab')).toBeTruthy();
   });
 
+  describe('monitoring cell', () => {
+    const cellOf = (changes: Parameters<typeof rosterRow>[1]) => {
+      render(<RosterTable title={TITLE} rows={[rosterRow(1, changes)]} />);
+      return within(bodyRows()[0] as HTMLElement)
+        .getAllByRole('cell')
+        .at(-1) as HTMLElement;
+    };
+
+    it.each([
+      ['tab_hidden', 'Left the tab'],
+      ['window_blur', 'Left the window'],
+      ['fullscreen_exit', 'Exited full screen'],
+      ['multiple_devices', 'Another device'],
+    ] as const)('shows %s as a flag: “%s”', (type, label) => {
+      const cell = cellOf({ flagCount: 1, lastFlag: { type, at: 0 } });
+      expect(cell.textContent).toBe(label);
+      expect(cell.querySelector('.bg-warning-soft svg')).not.toBeNull();
+    });
+
+    it('shows a browser without full screen in grey, without a flag', () => {
+      const cell = cellOf({ noFullscreen: true });
+      expect(cell.textContent).toBe('No full screen');
+      expect(cell.querySelector('.bg-neutral-soft')).not.toBeNull();
+      expect(cell.querySelector('svg')).toBeNull();
+    });
+
+    it('puts a flag before the missing full screen', () => {
+      const cell = cellOf({
+        noFullscreen: true,
+        flagCount: 1,
+        lastFlag: { type: 'multiple_devices', at: 0 },
+      });
+      expect(cell.textContent).toBe('Another device');
+    });
+
+    it('says None without either', () => {
+      expect(cellOf({}).textContent).toBe('None');
+    });
+  });
+
+  it('makes room for the badge and the name on phones once the exam has started', () => {
+    const rows = [rosterRow(1, { name: 'Aminata K.', noFullscreen: true })];
+    const avatarHidden = () => screen.getByText('AK').closest('.max-md\\:hidden') !== null;
+    const { rerender } = render(<RosterTable title={TITLE} rows={rows} />);
+    expect(avatarHidden()).toBe(false);
+    rerender(<RosterTable title={TITLE} rows={rows} hasStarted />);
+    expect(avatarHidden()).toBe(true);
+    const badge = screen.getByText('No full screen').closest('.bg-neutral-soft');
+    expect(badge?.className).toContain('max-md:whitespace-normal');
+  });
+
+  describe('note: flags are signals', () => {
+    const NOTE = 'Flags are signals, not proof.';
+
+    it('is under the table once the exam has started', async () => {
+      const { container } = render(<RosterTable title={TITLE} rows={[rosterRow(1)]} hasStarted />);
+      expect(screen.getByText(NOTE)).toBeTruthy();
+      await expectAccessible(container);
+    });
+
+    it('is left out before that, and without students', () => {
+      const { rerender } = render(<RosterTable title={TITLE} rows={[rosterRow(1)]} />);
+      expect(screen.queryByText(NOTE)).toBeNull();
+      rerender(<RosterTable title={TITLE} rows={[]} hasStarted />);
+      expect(screen.queryByText(NOTE)).toBeNull();
+    });
+  });
+
   it('says no one has joined yet, without a table', async () => {
     const { container } = render(<RosterTable title={TITLE} rows={[]} />);
     expect(screen.getByText('No students have joined yet.')).toBeTruthy();

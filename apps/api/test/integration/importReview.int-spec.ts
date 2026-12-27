@@ -713,6 +713,41 @@ describe('Import review', () => {
       expect(await storage.head(importPageKey(who.teacher.id, id, 1))).toBeNull();
     });
 
+    it('answers 422 once the original was deleted, but still shows a page already stored', async () => {
+      const who = await signedIn();
+      const { id, fileKey } = await jobWith(who, []);
+      await who.api().get(`/api/imports/${id}/pages/1`).expect(200);
+      // The bucket's lifecycle rule removes originals 30 days after their upload.
+      await storage.deleteAllVersions(fileKey);
+
+      await who.api().get(`/api/imports/${id}/pages/1`).expect(200);
+      const res = await who.api().get(`/api/imports/${id}/pages/2`).expect(422);
+
+      expect(res.body.error).toMatchObject({
+        code: 'IMPORT_PAGE_UNAVAILABLE',
+        message: 'We couldn’t show this page.',
+      });
+      expect(renderer.calls).toHaveLength(1);
+      const logged = t
+        .logs()
+        .filter((line) => line['msg'] === 'A page render failed' && line['jobId'] === id);
+      expect(logged).toMatchObject([{ page: 2, reason: 'missing' }]);
+    });
+
+    it('still answers 500 when storage fails for another reason', async () => {
+      const who = await signedIn();
+      const { id } = await jobWith(who, []);
+      const download = jest
+        .spyOn(storage, 'download')
+        .mockRejectedValueOnce(Object.assign(new Error('NoSuchBucket'), { name: 'NoSuchBucket' }));
+
+      try {
+        await who.api().get(`/api/imports/${id}/pages/1`).expect(500);
+      } finally {
+        download.mockRestore();
+      }
+    });
+
     it('limits each teacher to 120 page URLs an hour, cached or not', async () => {
       const who = await signedIn();
       const { id } = await jobWith(who, []);

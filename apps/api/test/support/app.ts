@@ -8,6 +8,7 @@ import { configureApp } from '../../src/app.setup';
 import { type Env, parseEnv } from '../../src/config/env';
 import { createLogger } from '../../src/lib/logger';
 import { EMAIL_TRANSPORT } from '../../src/modules/email/email.transport';
+import { MAINTENANCE_OPTIONS } from '../../src/modules/maintenance/maintenance.service';
 import type { TestDatabase } from './database';
 import { MemoryTransport } from './email';
 
@@ -76,7 +77,10 @@ export async function createTestApp(
     controllers: options.controllers ?? [],
   })
     .overrideProvider(EMAIL_TRANSPORT)
-    .useValue(emails);
+    .useValue(emails)
+    // A cleanup in the background could race any test. The maintenance tests turn it on.
+    .overrideProvider(MAINTENANCE_OPTIONS)
+    .useValue({ enabled: false });
   for (const { provide, useValue } of options.overrides ?? []) {
     builder = builder.overrideProvider(provide).useValue(useValue);
   }

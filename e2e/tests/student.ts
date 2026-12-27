@@ -1,6 +1,14 @@
 import { type Browser, expect, type Page } from '@playwright/test';
 import { createTeacher, signIn, WEB_URL } from './accounts';
-import { buildExam, button, choose, publishedCard, readCode } from './exams';
+import {
+  buildExam,
+  button,
+  choose,
+  chooseMonitoring,
+  type MonitoringChoice,
+  publishedCard,
+  readCode,
+} from './exams';
 
 /** A scheduled exam for the student specs (exam.spec.ts, done.spec.ts). */
 
@@ -31,12 +39,19 @@ const openNow = (): ExamWindow => ({
   closes: new Date(Date.now() + 3 * 60 * 60_000),
 });
 
-/** A teacher publishes a scheduled exam, open from an hour ago to three hours from now. */
-export async function publishScheduledExam(browser: Browser, minutes: number): Promise<string> {
+/**
+ * A teacher publishes a scheduled exam, open from an hour ago to three hours from now. Without
+ * `monitoring` the form's own level stays (Standard).
+ */
+export async function publishScheduledExam(
+  browser: Browser,
+  minutes: number,
+  monitoring?: MonitoringChoice,
+): Promise<string> {
   const context = await browser.newContext({ baseURL: WEB_URL });
   const page = await context.newPage();
   await signIn(page, await createTeacher(context.request, TEACHER));
-  const code = await buildAndPublishScheduledExam(page, minutes);
+  const code = await buildAndPublishScheduledExam(page, minutes, openNow, monitoring);
   await context.close();
   return code;
 }
@@ -51,6 +66,7 @@ export async function buildAndPublishScheduledExam(
   page: Page,
   minutes: number,
   windowOf: () => ExamWindow = openNow,
+  monitoring?: MonitoringChoice,
 ): Promise<string> {
   await buildExam(page, EXAM, MCQ, 'Queue', { minutes, instructions: INSTRUCTIONS });
 
@@ -71,6 +87,7 @@ export async function buildAndPublishScheduledExam(
   const { opens, closes } = windowOf();
   await page.getByLabel('Opens').fill(localDateTime(opens));
   await page.getByLabel('Closes').fill(localDateTime(closes));
+  if (monitoring) await chooseMonitoring(page, monitoring);
   await button(page, 'Publish exam').click();
   await expect(publishedCard(page)).toBeFocused();
   return readCode(page);

@@ -19,6 +19,7 @@ import { z } from 'zod';
 import { AppModule } from './app.module';
 import { SCHEDULER_OPTIONS } from './realtime/deadlineScheduler';
 import { JOB_RUNNER_OPTIONS } from './modules/jobs/jobRunner';
+import { MAINTENANCE_OPTIONS } from './modules/maintenance/maintenance.service';
 import { configureApp } from './app.setup';
 import { Public } from './common/decorators/public.decorator';
 import { AppError } from './common/errors/appError';
@@ -136,11 +137,13 @@ describe('HTTP setup', () => {
       imports: [AppModule.register(env, logger)],
       controllers: [TestController],
     })
-      // No database here, so nothing to recover on boot.
+      // No database here, so nothing to recover or clean up on boot.
       .overrideProvider(SCHEDULER_OPTIONS)
       .useValue({ bootRecovery: false })
       .overrideProvider(JOB_RUNNER_OPTIONS)
       .useValue({ bootRecovery: false })
+      .overrideProvider(MAINTENANCE_OPTIONS)
+      .useValue({ enabled: false })
       .compile();
     app = module.createNestApplication<NestExpressApplication>({
       bodyParser: false,

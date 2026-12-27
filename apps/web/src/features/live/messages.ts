@@ -22,9 +22,9 @@ export const LIVE = {
     timeLeft: 'Time left',
     /** "<b>21</b> of 38 submitted": the number is drawn bigger. */
     submittedOf: (total: number) => `of ${total.toLocaleString('en')} submitted`,
-    /** "17 still working · 1 left the tab" */
-    working: (working: number, left: number) =>
-      `${working.toLocaleString('en')} still working · ${left.toLocaleString('en')} left the tab`,
+    /** "17 still working · 1 flagged". The mockup says "left the tab"; flags are more than that. */
+    working: (working: number, flagged: number) =>
+      `${working.toLocaleString('en')} still working · ${flagged.toLocaleString('en')} flagged`,
     /** Not in the mockups (step 3.2). */
     pause: 'Pause',
     resume: 'Resume',
@@ -115,6 +115,8 @@ export const LIVE = {
   } satisfies Record<IntegrityEventType, string>,
   /** Not in the mockups: a flag count without a last flag. */
   flagged: 'Flagged',
+  /** Not in the mockups (step 6.2): under the roster once the exam has started. */
+  flagNote: 'Flags are signals, not proof.',
   loading: 'Loading the live classroom…',
   notFound: {
     title: ERROR_MESSAGES.NOT_FOUND,

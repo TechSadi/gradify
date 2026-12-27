@@ -10,11 +10,12 @@ import { refuseIfOver } from '../../common/guards/rateLimit.guard';
 import { RATE_LIMIT_STORE, type RateLimitStore, rateLimitKey } from '../../lib/redis';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SocketHub } from '../../realtime/socketHub';
+import { AuditService } from '../audit/audit.service';
 import { EmailService } from '../email/email.service';
 import { BreachedPasswords } from './breached';
 import { LockoutService } from './lockout';
 import { PasswordService } from './password';
-import { RefreshTokenService } from './refresh';
+import { type ClientInfo, RefreshTokenService } from './refresh';
 import { TokensService } from './tokens';
 
 const TTL_MS = PASSWORD_RESET_TTL_MIN * 60_000;
@@ -38,6 +39,7 @@ export class PasswordResetService {
     @Inject(RATE_LIMIT_STORE) private readonly store: RateLimitStore,
     private readonly logger: PinoLogger,
     private readonly hub: SocketHub,
+    private readonly audit: AuditService,
   ) {
     this.logger.setContext(PasswordResetService.name);
   }
@@ -57,7 +59,7 @@ export class PasswordResetService {
   }
 
   /** Sets the new password, ends every session and closes open sockets. Throws RESET_TOKEN_INVALID for a bad link. */
-  async reset(raw: string, password: string): Promise<void> {
+  async reset(raw: string, password: string, client: ClientInfo): Promise<void> {
     if (!RAW_TOKEN.test(raw)) throw new AppError('RESET_TOKEN_INVALID');
     this.breached.assertNotBreached(password);
 
@@ -89,6 +91,14 @@ export class PasswordResetService {
       });
       await this.refreshTokens.revokeAll(tx, user.id);
       await tx.passwordReset.deleteMany({ where: { userId: user.id, id: { not: found.id } } });
+      await this.audit.record(tx, {
+        actorType: 'teacher',
+        actorId: user.id,
+        action: 'auth.password_reset',
+        targetType: 'user',
+        targetId: user.id,
+        client,
+      });
       return updated.email;
     });
     this.hub.disconnectTeacher(found.userId);

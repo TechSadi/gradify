@@ -112,6 +112,23 @@ describe('DoneScreen', () => {
     await expectAccessible(container);
   });
 
+  it('explains a submit after too many violations, with the score', async () => {
+    joined();
+    saveResult(INFO.sessionId, result({ reason: 'violations' }));
+    stubApi({});
+    const { container } = render(<DoneScreen code={CODE} />);
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Your exam was submitted' }),
+    ).toBeDefined();
+    expect(
+      screen.getByText('It was submitted automatically because you left the exam too many times.'),
+    ).toBeDefined();
+    expect(screen.queryByText(/Well done/)).toBeNull();
+    expect(screen.getByText('12 / 15 · 80%')).toBeDefined();
+    await expectAccessible(container);
+  });
+
   it('loads the result in a new tab and renders the score only', async () => {
     joined(null);
     const api = stubApi({

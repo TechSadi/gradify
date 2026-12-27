@@ -112,7 +112,8 @@ const student = (n: number, name: string, row: Partial<Student>): Student => ({
   durationSec: null,
   submitReason: 'student',
   rank: null,
-  violationCount: 0,
+  flagCount: 0,
+  noFullscreen: false,
   ...row,
 });
 
@@ -133,7 +134,7 @@ export const STUDENTS: SessionStudents = {
       percent: 73,
       durationSec: 808,
       rank: 4,
-      violationCount: 1,
+      flagCount: 1,
     }),
     student(5, 'Mariama F.', { score: 11, percent: 73, durationSec: 701, rank: 4 }),
     student(6, 'Ibrahima N.', {
@@ -141,7 +142,7 @@ export const STUDENTS: SessionStudents = {
       percent: 60,
       durationSec: 555,
       rank: 6,
-      violationCount: 3,
+      flagCount: 3,
     }),
     student(7, 'Cheikh T.', {
       score: 7,

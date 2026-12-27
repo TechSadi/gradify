@@ -29,16 +29,24 @@ export const gridOf = (hasMenu: boolean) =>
 /** Same padding as the header row. */
 export const ROW = 'grid items-center gap-3 px-3.5 md:px-5';
 
-function Monitoring({ count }: { count: number }) {
-  if (count === 0) {
-    return <span className="text-[13px] text-muted-foreground">{SUBMISSIONS.noFlags}</span>;
+function Monitoring({ student }: { student: StudentRow }) {
+  if (student.flagCount > 0) {
+    return (
+      <Badge variant="amber">
+        <Flag aria-hidden="true" />
+        {SUBMISSIONS.flags(student.flagCount)}
+      </Badge>
+    );
   }
-  return (
-    <Badge variant="amber">
-      <Flag aria-hidden="true" />
-      {SUBMISSIONS.flags(count)}
-    </Badge>
-  );
+  if (student.noFullscreen) {
+    // The column is narrower than this label on phones: it wraps.
+    return (
+      <Badge className="max-md:rounded-[10px] max-md:whitespace-normal">
+        {SUBMISSIONS.noFullscreen}
+      </Badge>
+    );
+  }
+  return <span className="text-[13px] text-muted-foreground">{SUBMISSIONS.noFlags}</span>;
 }
 
 /** The "⋯" of a row (DESIGN-NOTES 4.7): Let them continue on another device. */
@@ -119,7 +127,7 @@ export function SubmissionRow({
         {formatScore(student.score, student.maxScore)}
       </div>
       <div role="cell" className="min-w-0">
-        <Monitoring count={student.violationCount} />
+        <Monitoring student={student} />
       </div>
       <div
         role="cell"

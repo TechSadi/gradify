@@ -1,4 +1,4 @@
-import { COLORS, EmailFrame, type RenderedEmail, styles, toHtml } from './layout';
+import { EmailFrame, type RenderedEmail, styles, toHtml } from './layout';
 
 /**
  * Sent when an import reaches review or fails, if the teacher has "Import finished" on
@@ -16,20 +16,6 @@ export interface ImportFinishedProps {
   /** APP_URL/exams/<examId>/import/<jobId> */
   reviewUrl: string;
 }
-
-const buttonStyle = {
-  display: 'inline-block',
-  margin: '0 0 20px',
-  padding: '13px 24px',
-  backgroundColor: COLORS.primary,
-  borderRadius: 999,
-  fontSize: 15,
-  fontWeight: 700,
-  color: COLORS.primaryText,
-  textDecoration: 'none',
-} as const;
-
-const linkStyle = { ...styles.small, margin: 0, wordBreak: 'break-all' } as const;
 
 const questions = (count: number) => `${count} ${count === 1 ? 'question' : 'questions'}`;
 
@@ -71,10 +57,10 @@ export function ImportFinished(props: ImportFinishedProps) {
           {line}
         </p>
       ))}
-      <a href={props.reviewUrl} style={buttonStyle}>
+      <a href={props.reviewUrl} style={styles.button}>
         {copy.button}
       </a>
-      <p style={linkStyle}>
+      <p style={styles.link}>
         Or paste this link into your browser: <a href={props.reviewUrl}>{props.reviewUrl}</a>
       </p>
     </EmailFrame>

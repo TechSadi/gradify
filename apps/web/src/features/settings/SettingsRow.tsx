@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { cn } from '@/lib/utils';
 
 interface SettingsRowProps {
   title: ReactNode;
@@ -6,14 +7,21 @@ interface SettingsRowProps {
   /** Ids for the title and description, so a control on the right can point at them. */
   id?: string;
   icon?: ReactNode;
-  /** The row's action, on the right (below on narrow phones). */
+  /** The row's action, on the right (below on narrow phones, unless `nowrap`). */
   children?: ReactNode;
+  /** Keeps a small action, such as a switch, on the right at every width. */
+  nowrap?: boolean;
 }
 
 /** One line of a settings list: title and hint on the left, an action on the right. */
-export function SettingsRow({ title, description, id, icon, children }: SettingsRowProps) {
+export function SettingsRow({ title, description, id, icon, children, nowrap }: SettingsRowProps) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-border py-4 [&+&]:border-t">
+    <div
+      className={cn(
+        'flex items-center justify-between gap-x-4 gap-y-3 border-border py-4 [&+&]:border-t',
+        !nowrap && 'flex-wrap',
+      )}
+    >
       <div className="flex min-w-0 items-center gap-3">
         {icon}
         <div className="min-w-0">

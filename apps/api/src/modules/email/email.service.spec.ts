@@ -174,4 +174,42 @@ describe('EmailService', () => {
     });
     expect(ok.sent[0]?.text).toContain('https://app.example.com/exams/exam-1/import/job-1');
   });
+
+  it('sends the results-ready email with a link to the results, the session id encoded', async () => {
+    const { transport, sent } = flakyTransport();
+
+    await service(transport).sendResultsReady({
+      to: 'a.ndiaye@example.edu',
+      userId: 'user-1',
+      examTitle: 'Biology',
+      sessionId: 'session/1',
+    });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      from: 'no-reply@example.com',
+      to: 'a.ndiaye@example.edu',
+      subject: 'Your results are ready',
+    });
+    expect(sent[0]?.text).toContain('Biology has closed.');
+    expect(sent[0]?.text).toContain('https://app.example.com/sessions/session%2F1/results');
+  });
+
+  it('logs only the template and user when the results-ready email fails', async () => {
+    const logger = fakeLogger();
+    const { transport } = flakyTransport(new EmailSendError('rejected', { retryable: false }));
+
+    await service(transport, logger).sendResultsReady({
+      to: 'a.ndiaye@example.edu',
+      userId: 'user-1',
+      examTitle: 'Biology',
+      sessionId: 'session-1',
+    });
+
+    expect(logger.error.mock.calls[0]?.[0]).toMatchObject({
+      template: 'results-ready',
+      userId: 'user-1',
+    });
+    expect(JSON.stringify(logger.error.mock.calls)).not.toMatch(/ndiaye|Biology|session-1/);
+  });
 });

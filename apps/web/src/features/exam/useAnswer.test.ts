@@ -4,7 +4,7 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AckTimeoutError, type AppSocket } from '@/lib/socket';
 import type { QueuedAnswer } from './offlineQueue';
-import { useAnswer } from './useAnswer';
+import { SETTLE_TIMEOUT_MS, useAnswer } from './useAnswer';
 import { createServerClock } from './useServerClock';
 
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn() }));
@@ -154,6 +154,75 @@ describe('useAnswer', () => {
     await settle();
     expect(result.current.status).toBe('saved');
     expect(sessionStorage.getItem(`gr_pa_${ATTEMPT_ID}`)).toBe('{}');
+  });
+
+  describe('settle, before a monitoring event', () => {
+    /** Whether settle() has resolved, and with what. */
+    const settled = (promise: Promise<boolean>) => {
+      const outcome: { value?: boolean } = {};
+      void promise.then((value) => (outcome.value = value));
+      return outcome;
+    };
+
+    it('resolves at once with nothing waiting', async () => {
+      const { result } = await mountWatched();
+      const outcome = settled(result.current.settle());
+      await settle();
+      expect(outcome.value).toBe(true);
+    });
+
+    it('sends waiting answers now and waits for them, without locking the input', async () => {
+      const { result, saves } = await mountWatched();
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      let outcome: { value?: boolean } = {};
+      act(() => {
+        outcome = settled(result.current.settle());
+      });
+      expect(saves()).toHaveLength(1);
+      expect(result.current.locked).toBe(false);
+      await wait(1_000);
+      expect(outcome.value).toBeUndefined();
+      saves()[0]?.resolve(saveAck(1));
+      await settle();
+      expect(outcome.value).toBe(true);
+      // The debounce it replaced doesn't send again, and changes are still taken.
+      await wait(5_000);
+      expect(saves()).toHaveLength(1);
+      act(() => result.current.save(Q1, { optionId: 'o2' }));
+      await wait(AUTOSAVE_DEBOUNCE_MS);
+      expect(saves()).toHaveLength(2);
+    });
+
+    it('waits at most 3 s, and the answer stays waiting', async () => {
+      const { result } = await mountWatched();
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      let outcome: { value?: boolean } = {};
+      act(() => {
+        outcome = settled(result.current.settle());
+      });
+      await wait(SETTLE_TIMEOUT_MS - 1);
+      expect(outcome.value).toBeUndefined();
+      await wait(1);
+      expect(outcome.value).toBe(true);
+      expect(result.current.status).toBe('saving');
+    });
+
+    it('waits for attempt:watch, which may say the exam is paused', async () => {
+      const fake = fakeSocket(true);
+      const { result } = mount(fake.app);
+      const outcome = settled(result.current.settle());
+      await wait(500);
+      expect(outcome.value).toBeUndefined();
+      fake.sent[0]?.resolve(watchAck('in_progress', { pausedAt: START - 1_000 }));
+      await settle();
+      expect(outcome.value).toBe(false);
+    });
+
+    it('says no once the exam is over', async () => {
+      const { result } = await mountWatched();
+      act(() => result.current.leave());
+      expect(await result.current.settle()).toBe(false);
+    });
   });
 
   it('debounces each question on its own', async () => {
@@ -910,6 +979,14 @@ describe('useAnswer', () => {
       await connect(fake);
       await wait(5_000);
       expect(saves()).toHaveLength(0);
+    });
+
+    it("marks nothing in a tab that was replaced ('own'): a reload can take the exam back", async () => {
+      const { result } = await mountWith();
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      act(() => result.current.leave('own'));
+      expect(sessionStorage.getItem(`gr_dr_${ATTEMPT_ID}`)).toBeNull();
+      expect(sessionStorage.getItem(`gr_pa_${ATTEMPT_ID}`)).toBe('{}');
     });
 
     it('marks nothing when every answer was saved', async () => {

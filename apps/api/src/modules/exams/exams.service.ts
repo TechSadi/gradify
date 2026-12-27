@@ -12,6 +12,7 @@ import { Injectable } from '@nestjs/common';
 import { AppError } from '../../common/errors/appError';
 import { definedOnly } from '../../lib/definedOnly';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { LimitsService } from '../limits/limits.service';
 import { StorageCleanup } from '../users/storageCleanup';
 import { QUESTION_COPY_SELECT, toQuestionCopy } from '../questions/questions.serializer';
@@ -25,6 +26,7 @@ export class ExamsService {
     private readonly prisma: PrismaService,
     private readonly limits: LimitsService,
     private readonly storageCleanup: StorageCleanup,
+    private readonly audit: AuditService,
   ) {}
 
   async create(ownerId: string, input: CreateExamInput): Promise<ExamDTO> {
@@ -108,6 +110,13 @@ export class ExamsService {
       // Storage counts every period's bytes, so taking them off this period's row frees them.
       if (bytes > 0) await this.limits.consume(tx, ownerId, 'storageBytes', -bytes);
       await tx.exam.deleteMany({ where: { id, ownerId } });
+      await this.audit.record(tx, {
+        actorType: 'teacher',
+        actorId: ownerId,
+        action: 'exam.deleted',
+        targetType: 'exam',
+        targetId: id,
+      });
       return jobs.map((job) => job.id);
     });
     this.storageCleanup.scheduleImportPurge(ownerId, jobIds);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { PARTICIPANT_FLAG_TYPES, TIMELINE_EVENT_TYPES, VIOLATION_TYPES } from '../types/realtime';
 import {
   exportQuerySchema,
-  PARTICIPANT_FLAG_TYPES,
   participantDetailsSchema,
   RESULTS_DISTRIBUTION_BINS,
   RESULTS_QUESTION_TITLE_LENGTH,
@@ -151,7 +151,8 @@ const student = {
   durationSec: 662,
   submitReason: 'student',
   rank: 1,
-  violationCount: 0,
+  flagCount: 0,
+  noFullscreen: false,
 };
 
 describe('sessionStudentsSchema', () => {
@@ -239,15 +240,16 @@ const details = {
   submitReason: 'student',
   rank: 4,
   rankedCount: 38,
-  violationCount: 2,
-  flags: [
+  monitoring: 'strict',
+  flagCount: 2,
+  events: [
     { type: 'tab_hidden', at: '2026-12-09T14:05:00.000Z', durationMs: 9000 },
     { type: 'fullscreen_exit', at: '2026-12-09T14:09:00.000Z', durationMs: null },
   ],
 };
 
 describe('participantDetailsSchema', () => {
-  it('accepts a submitted student with their flags', () => {
+  it('accepts a submitted student with their monitoring events', () => {
     expect(participantDetailsSchema.parse(details)).toEqual(details);
   });
 
@@ -262,18 +264,30 @@ describe('participantDetailsSchema', () => {
       durationSec: null,
       submitReason: null,
       rank: null,
-      violationCount: 0,
-      flags: [],
+      flagCount: 0,
+      events: [],
     };
     expect(participantDetailsSchema.parse(waiting)).toEqual(waiting);
   });
 
-  it('lists only the counted monitoring events as flags', () => {
-    expect(PARTICIPANT_FLAG_TYPES).toEqual(['tab_hidden', 'window_blur', 'fullscreen_exit']);
-    for (const type of ['copy_blocked', 'multiple_devices', 'reconnected']) {
-      const flags = [{ ...details.flags[0], type }];
-      expect(participantDetailsSchema.safeParse({ ...details, flags }).success).toBe(false);
-    }
+  it('counts another device as a flag, but not as a violation', () => {
+    expect(VIOLATION_TYPES).toEqual(['tab_hidden', 'window_blur', 'fullscreen_exit']);
+    expect(PARTICIPANT_FLAG_TYPES).toEqual([...VIOLATION_TYPES, 'multiple_devices']);
+  });
+
+  it('lists every recorded type in the timeline, and nothing else', () => {
+    const accepts = (type: string) =>
+      participantDetailsSchema.safeParse({ ...details, events: [{ ...details.events[0], type }] })
+        .success;
+    expect(TIMELINE_EVENT_TYPES).toEqual([
+      ...PARTICIPANT_FLAG_TYPES,
+      'fullscreen_unsupported',
+      'copy_blocked',
+      'paste_blocked',
+      'context_menu_blocked',
+    ]);
+    for (const type of TIMELINE_EVENT_TYPES) expect(accepts(type)).toBe(true);
+    for (const type of ['reconnected', 'answer_saved']) expect(accepts(type)).toBe(false);
   });
 
   it('checks the join code, dates and rank', () => {
@@ -283,7 +297,8 @@ describe('participantDetailsSchema', () => {
       { ...details, startedAt: '14:01' },
       { ...details, rank: 0 },
       { ...details, rankedCount: -1 },
-      { ...details, flags: [{ ...details.flags[0], durationMs: 1.5 }] },
+      { ...details, monitoring: 'loose' },
+      { ...details, events: [{ ...details.events[0], durationMs: 1.5 }] },
     ];
     for (const value of bad) expect(participantDetailsSchema.safeParse(value).success).toBe(false);
   });
@@ -295,7 +310,8 @@ describe('participantDetailsSchema', () => {
       { ...details, isCorrect: true },
       { ...details, questionId: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62' },
       { ...details, timeSpentMs: 1000 },
-      { ...details, flags: [{ ...details.flags[0], details: { questionId: 'x' } }] },
+      { ...details, events: [{ ...details.events[0], details: { questionId: 'x' } }] },
+      { ...details, events: [{ ...details.events[0], details: { pairHash: 'x' } }] },
     ];
     for (const leak of leaks) expect(participantDetailsSchema.safeParse(leak).success).toBe(false);
   });

@@ -3,8 +3,9 @@ import { Injectable } from '@nestjs/common';
 /**
  * An in-memory mutex per key (docs/ARCHITECTURE.md, The clock: per-session lock). Functions with
  * the same key run one after another, in the order they came; other keys don't wait. Keys in use:
- * `attempt:<id>` (finalize) and `session:<id>` (session commands and timeouts). One instance of
- * the API in v1, so memory is enough; database conditions are the second line of defence.
+ * `attempt:<id>` (finalize and monitoring events) and `session:<id>` (session commands and
+ * timeouts). One instance of the API in v1, so memory is enough; database conditions are the second
+ * line of defence.
  */
 @Injectable()
 export class KeyedLock {

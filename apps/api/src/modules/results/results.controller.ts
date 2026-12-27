@@ -33,7 +33,7 @@ export class ResultsController {
     return this.results.studentsFor(user.id, id);
   }
 
-  /** The "Student details" pop-up: one participant's totals, times, rank and flags. */
+  /** The "Student details" pop-up: one participant's totals, times, rank and monitoring. */
   @Get(':id/participants/:pid')
   @Header('Cache-Control', 'no-store')
   participant(

@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { KeyedLock } from '../../lib/keyedLock';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { DeadlineScheduler } from '../../realtime/deadlineScheduler';
@@ -5,6 +6,7 @@ import type { Presence } from '../../realtime/presence';
 import type { SocketHub } from '../../realtime/socketHub';
 import type { AttemptsService } from '../attempts/attempts.service';
 import type { AuditService } from '../audit/audit.service';
+import type { EmailService } from '../email/email.service';
 import type { LiveService } from './live.service';
 import { SessionCommandsService } from './sessionCommands.service';
 
@@ -16,8 +18,25 @@ describe('SessionCommandsService.closeWindow', () => {
   /** Every event sent, with the room it went to. */
   let sent: [room: string, event: string, payload: unknown][];
   let commands: SessionCommandsService;
+  /** The lookup for the results-ready email. */
+  let findUnique: jest.Mock;
+  let sendResultsReady: jest.Mock;
+  /** Work handed to the scheduler, which shutdown waits for. */
+  let tracked: Promise<unknown>[];
+  let logWarn: jest.SpyInstance;
+  const toNotify = { notifyResultsReady: true, attempts: [{ id: 'a' }] };
+  const found = ({ notifyResultsReady, attempts }: typeof toNotify) => ({
+    exam: { title: 'Biology' },
+    owner: { id: 't', email: 't@example.com', notifyResultsReady },
+    attempts,
+  });
 
+  afterEach(() => logWarn.mockRestore());
   beforeEach(() => {
+    logWarn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    findUnique = jest.fn().mockResolvedValue(found(toNotify));
+    sendResultsReady = jest.fn().mockResolvedValue(undefined);
+    tracked = [];
     queryRaw = jest.fn().mockResolvedValue([{ owner_id: 't' }]);
     record = jest.fn().mockResolvedValue(undefined);
     sessionEnded = jest.fn();
@@ -29,18 +48,28 @@ describe('SessionCommandsService.closeWindow', () => {
     commands = new SessionCommandsService(
       {
         transaction: (run: (tx: unknown) => Promise<unknown>) => run({ $queryRaw: queryRaw }),
+        examSession: { findUnique },
       } as unknown as PrismaService,
       new KeyedLock(),
       {} as LiveService,
       {} as AttemptsService,
       { record } as unknown as AuditService,
-      { sessionEnded, setWindowCloser, setLiveEnder: jest.fn() } as unknown as DeadlineScheduler,
+      {
+        sessionEnded,
+        setWindowCloser,
+        setLiveEnder: jest.fn(),
+        track: (work: Promise<unknown>) => {
+          tracked.push(work);
+          return work;
+        },
+      } as unknown as DeadlineScheduler,
       {} as Presence,
       {
         toSessionStudents: room('students'),
         toSessionTeachers: room('teachers'),
         toTeacher: room('teacher'),
       } as unknown as SocketHub,
+      { sendResultsReady } as unknown as EmailService,
     );
   });
 
@@ -76,6 +105,7 @@ describe('SessionCommandsService.closeWindow', () => {
 
     expect(record).not.toHaveBeenCalled();
     expect(sent).toEqual([]);
+    expect(tracked).toEqual([]);
   });
 
   it('fails without telling anyone when the close is rolled back, so it is tried again', async () => {
@@ -85,6 +115,58 @@ describe('SessionCommandsService.closeWindow', () => {
 
     expect(sessionEnded).not.toHaveBeenCalled();
     expect(sent).toEqual([]);
+    expect(tracked).toEqual([]);
+  });
+
+  it('emails the owner that the results are ready, without waiting for it', async () => {
+    let finish = () => {};
+    sendResultsReady.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+
+    expect(await commands.closeWindow('s')).toBe(true);
+    // The lock is free again while the email is still being sent.
+    queryRaw.mockResolvedValue([]);
+    expect(await commands.closeWindow('s')).toBe(false);
+
+    expect(tracked).toHaveLength(1);
+    finish();
+    await Promise.all(tracked);
+    expect(sendResultsReady).toHaveBeenCalledTimes(1);
+    expect(sendResultsReady).toHaveBeenCalledWith({
+      to: 't@example.com',
+      userId: 't',
+      examTitle: 'Biology',
+      sessionId: 's',
+    });
+  });
+
+  it.each([
+    ['the owner turned it off', found({ ...toNotify, notifyResultsReady: false })],
+    ['nobody started', found({ ...toNotify, attempts: [] })],
+    ['the session is gone', null],
+  ])('sends no email when %s', async (_why, row) => {
+    findUnique.mockResolvedValue(row);
+
+    expect(await commands.closeWindow('s')).toBe(true);
+    await Promise.all(tracked);
+
+    expect(findUnique).toHaveBeenCalledTimes(1);
+    expect(sendResultsReady).not.toHaveBeenCalled();
+    expect(logWarn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['lookup', () => findUnique],
+    ['send', () => sendResultsReady],
+  ])('still closes when the %s fails, and logs the session but no address', async (_what, mock) => {
+    mock().mockRejectedValue(new Error('refused t@example.com'));
+
+    expect(await commands.closeWindow('s')).toBe(true);
+    await expect(Promise.all(tracked)).resolves.toBeDefined();
+
+    expect(logWarn).toHaveBeenCalledTimes(1);
+    expect(logWarn.mock.calls[0]?.[0]).toMatchObject({ sessionId: 's' });
+    const [fields] = logWarn.mock.calls[0] as [Record<string, unknown>];
+    expect(Object.values(fields).join()).not.toContain('t@example.com');
   });
 });
 
@@ -97,8 +179,10 @@ describe('SessionCommandsService.end', () => {
   let commands: SessionCommandsService;
   let running: number;
   let mostRunning: number;
+  let sendResultsReady: jest.Mock;
 
   beforeEach(() => {
+    sendResultsReady = jest.fn();
     running = 0;
     mostRunning = 0;
     finalize = jest.fn(async () => {
@@ -129,6 +213,7 @@ describe('SessionCommandsService.end', () => {
         toSessionTeachers: room,
         toTeacher: room,
       } as unknown as SocketHub,
+      { sendResultsReady } as unknown as EmailService,
     );
   });
 
@@ -138,6 +223,7 @@ describe('SessionCommandsService.end', () => {
     expect(mostRunning).toBe(CONCURRENCY);
     expect(new Set(finalize.mock.calls.map(([id]) => id)).size).toBe(FULL_CLASS);
     expect(finalize).toHaveBeenCalledTimes(FULL_CLASS);
+    expect(sendResultsReady).not.toHaveBeenCalled();
   });
 
   it('counts only the attempts it submitted itself', async () => {

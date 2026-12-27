@@ -2,9 +2,10 @@
 import type { UserDTO } from '@gradify/shared';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthContextValue } from '@/lib/auth/AuthProvider';
-import { clearSession, getSession, setSession } from '@/lib/auth/session';
+import { clearSession, getSession, setSession, subscribe } from '@/lib/auth/session';
 import { expectAccessible } from '@/test/axe';
 import { errorResponse, jsonResponse, USER } from '@/test/fixtures';
 import { SettingsScreen } from './SettingsScreen';
@@ -403,71 +404,220 @@ describe('Plan and usage, when plans are on', () => {
       '0 MB of 500 MB',
     ]);
   });
-
-  it('has the Usage limits notification, read-only for now', () => {
-    search.value = 'tab=notifications';
-    renderScreen({ ...USER, notifyUsage80: false });
-
-    const usage = screen.getByRole('switch', { name: 'Usage limits' });
-    expect(usage.getAttribute('aria-checked')).toBe('false');
-    expect(usage).toHaveProperty('disabled', true);
-  });
 });
 
 describe('Notifications', () => {
-  it('shows the saved choices, without usage limits: only Import finished can change', () => {
+  const FAILED = 'We couldn’t save your email choice. Try again.';
+  const RESULTS = 'Results are ready';
+  const IMPORTS = 'Import finished';
+
+  /** The screen as the app shows it: `user` is always the session's current teacher. */
+  function Connected({ fallback }: { fallback: UserDTO }) {
+    const { user } = useSyncExternalStore(subscribe, getSession);
+    return <SettingsScreen user={user ?? fallback} />;
+  }
+
+  function renderNotifications(user: UserDTO = USER) {
     search.value = 'tab=notifications';
-    renderScreen({ ...USER, notifyImportFinished: false });
+    act(() => setSession({ accessToken: 'token', user }));
+    const view = render(<Connected fallback={user} />);
+    return { ...view, ue: userEvent.setup({ delay: null, advanceTimers: vi.advanceTimersByTime }) };
+  }
+
+  const toggle = (name: string) => screen.getByRole('switch', { name });
+  const isOn = (name: string) => toggle(name).getAttribute('aria-checked') === 'true';
+  const alertText = () => screen.queryByRole('alert')?.textContent ?? '';
+  const bodies = () => fetchMock.mock.calls.map((_, index) => call(index).body);
+
+  /** Each request waits until the test answers it, by its index. */
+  function holdRequests() {
+    const answers: ((res: Response) => void)[] = [];
+    fetchMock.mockImplementation(
+      () => new Promise<Response>((resolve) => void answers.push(resolve)),
+    );
+    return async (index: number, res: Response) => {
+      await waitFor(() => expect(answers.length).toBeGreaterThan(index));
+      await act(async () => {
+        answers[index]?.(res);
+        // Lets the save finish and the next one start.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+  }
+  const saved = (changes: Partial<UserDTO>) => jsonResponse(200, { ...USER, ...changes });
+  const refused = () => errorResponse(500, 'INTERNAL_ERROR', 'Oops.');
+
+  it('shows both saved choices, ready to change, without usage limits or a note', async () => {
+    const { container } = renderNotifications({ ...USER, notifyImportFinished: false });
 
     expect(screen.getAllByRole('switch')).toHaveLength(2);
     expect(screen.queryByText('Usage limits')).toBeNull();
-    expect(screen.getByText('Results emails are coming soon.')).toBeDefined();
-    const results = screen.getByRole('switch', { name: 'Results are ready' });
-    expect(results.getAttribute('aria-checked')).toBe('true');
-    expect(results).toHaveProperty('disabled', true);
-    const imports = screen.getByRole('switch', { name: 'Import finished' });
-    expect(imports.getAttribute('aria-checked')).toBe('false');
-    expect(imports).toHaveProperty('disabled', false);
-  });
-
-  it('names the usage email in the note when plans show', () => {
-    plans.shown = true;
-    search.value = 'tab=notifications';
-    renderScreen();
-    expect(screen.getByText('Results and usage emails are coming soon.')).toBeDefined();
-  });
-
-  it('saves Import finished at once', async () => {
-    search.value = 'tab=notifications';
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, { ...USER, notifyImportFinished: false }));
-    const { ue, container } = renderScreen();
-
-    const imports = screen.getByRole('switch', { name: 'Import finished' });
-    await ue.click(imports);
-
-    expect(imports.getAttribute('aria-checked')).toBe('false');
-    await waitFor(() => expect(getSession().user?.notifyImportFinished).toBe(false));
-    expect(call(0)).toEqual({
-      url: '/api/users/me',
-      method: 'PATCH',
-      body: { notifyImportFinished: false },
-    });
-    expect(screen.queryByRole('alert')?.textContent ?? '').toBe('');
+    expect(screen.queryByText(/coming soon/i)).toBeNull();
+    expect(
+      [...container.querySelectorAll('p:empty')].filter((p) => p.getAttribute('role') !== 'alert'),
+    ).toEqual([]);
+    expect(isOn(RESULTS)).toBe(true);
+    expect(isOn(IMPORTS)).toBe(false);
+    expect(toggle(RESULTS)).toHaveProperty('disabled', false);
+    expect(toggle(IMPORTS)).toHaveProperty('disabled', false);
     await expectAccessible(container);
   });
 
-  it('puts Import finished back and says so when the save fails', async () => {
-    search.value = 'tab=notifications';
-    fetchMock.mockResolvedValueOnce(errorResponse(500, 'INTERNAL_ERROR', 'Oops.'));
-    const { ue } = renderScreen();
+  it('keeps Usage limits read-only, with its note, when plans show', async () => {
+    plans.shown = true;
+    const { ue, container } = renderNotifications({ ...USER, notifyUsage80: false });
 
-    const imports = screen.getByRole('switch', { name: 'Import finished' });
-    await ue.click(imports);
+    expect(screen.getByText('Usage emails are coming soon.')).toBeDefined();
+    expect(isOn('Usage limits')).toBe(false);
+    expect(toggle('Usage limits')).toHaveProperty('disabled', true);
+    await ue.click(toggle('Usage limits'));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(toggle(RESULTS)).toHaveProperty('disabled', false);
+    await expectAccessible(container);
+  });
 
-    await waitFor(() => expect(imports.getAttribute('aria-checked')).toBe('true'));
-    expect(screen.getByRole('alert').textContent).toBe(
-      'We couldn’t save your email choice. Try again.',
-    );
-    expect(getSession().user?.notifyImportFinished).toBe(true);
+  it.each([
+    [RESULTS, 'notifyResultsReady'],
+    [IMPORTS, 'notifyImportFinished'],
+  ] as const)('saves %s at once, sending only that choice', async (name, key) => {
+    const answer = holdRequests();
+    const { ue, container } = renderNotifications();
+
+    await ue.click(toggle(name));
+    // Before the API answers.
+    expect(isOn(name)).toBe(false);
+    expect(getSession().user?.[key]).toBe(true);
+
+    await answer(0, saved({ [key]: false }));
+    expect(getSession().user?.[key]).toBe(false);
+    expect(isOn(name)).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(call(0)).toEqual({ url: '/api/users/me', method: 'PATCH', body: { [key]: false } });
+    expect(alertText()).toBe('');
+    await expectAccessible(container);
+  });
+
+  it.each([
+    [RESULTS, IMPORTS, 'notifyResultsReady'],
+    [IMPORTS, RESULTS, 'notifyImportFinished'],
+  ] as const)(
+    'puts %s back and says so when the save fails, until the next change',
+    async (name, other, key) => {
+      const answer = holdRequests();
+      const { ue, container } = renderNotifications();
+
+      await ue.click(toggle(name));
+      await answer(0, refused());
+      expect(isOn(name)).toBe(true);
+      expect(isOn(other)).toBe(true);
+      expect(alertText()).toBe(FAILED);
+      expect(getSession().user?.[key]).toBe(true);
+      await expectAccessible(container);
+
+      await ue.click(toggle(name));
+      expect(alertText()).toBe('');
+      await answer(1, saved({ [key]: false }));
+      expect(isOn(name)).toBe(false);
+      expect(alertText()).toBe('');
+    },
+  );
+
+  it('sends quick changes one after another, in order', async () => {
+    const answer = holdRequests();
+    const { ue } = renderNotifications();
+
+    await ue.click(toggle(RESULTS));
+    await ue.click(toggle(IMPORTS));
+    expect([isOn(RESULTS), isOn(IMPORTS)]).toEqual([false, false]);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(bodies()).toEqual([{ notifyResultsReady: false }]);
+
+    // This answer still has the old import choice: the switch must not flicker back.
+    await answer(0, saved({ notifyResultsReady: false }));
+    expect([isOn(RESULTS), isOn(IMPORTS)]).toEqual([false, false]);
+    expect(bodies()).toEqual([{ notifyResultsReady: false }, { notifyImportFinished: false }]);
+
+    await answer(1, saved({ notifyResultsReady: false, notifyImportFinished: false }));
+    expect([isOn(RESULTS), isOn(IMPORTS)]).toEqual([false, false]);
+  });
+
+  it('ends on the last choice when one switch is changed twice', async () => {
+    const answer = holdRequests();
+    const { ue } = renderNotifications();
+
+    await ue.click(toggle(RESULTS));
+    await ue.click(toggle(RESULTS));
+    await answer(0, saved({ notifyResultsReady: false }));
+    expect(isOn(RESULTS)).toBe(true);
+    await answer(1, saved({}));
+
+    expect(bodies()).toEqual([{ notifyResultsReady: false }, { notifyResultsReady: true }]);
+    expect(isOn(RESULTS)).toBe(true);
+    expect(getSession().user?.notifyResultsReady).toBe(true);
+  });
+
+  it('puts back only the switch whose save failed', async () => {
+    const answer = holdRequests();
+    const { ue } = renderNotifications();
+
+    await ue.click(toggle(RESULTS));
+    await ue.click(toggle(IMPORTS));
+    await answer(0, refused());
+    expect([isOn(RESULTS), isOn(IMPORTS)]).toEqual([true, false]);
+    await answer(1, saved({ notifyImportFinished: false }));
+
+    expect([isOn(RESULTS), isOn(IMPORTS)]).toEqual([true, false]);
+    expect(alertText()).toBe(FAILED);
+  });
+
+  it('keeps a newer choice when an older save of the same switch fails', async () => {
+    const answer = holdRequests();
+    const { ue } = renderNotifications();
+
+    await ue.click(toggle(RESULTS));
+    await ue.click(toggle(RESULTS));
+    await ue.click(toggle(RESULTS));
+    await answer(0, refused());
+    expect(isOn(RESULTS)).toBe(false);
+    await answer(1, saved({}));
+    expect(isOn(RESULTS)).toBe(false);
+
+    // The last one fails too: back to what was saved.
+    await answer(2, refused());
+    expect(isOn(RESULTS)).toBe(true);
+    expect(alertText()).toBe(FAILED);
+  });
+
+  it('still sends queued saves after leaving, and shows them on coming back', async () => {
+    const answer = holdRequests();
+    const { ue, unmount } = renderNotifications();
+
+    await ue.click(toggle(RESULTS));
+    await ue.click(toggle(IMPORTS));
+    unmount();
+    render(<Connected fallback={USER} />);
+    expect([isOn(RESULTS), isOn(IMPORTS)]).toEqual([false, false]);
+
+    await answer(0, saved({ notifyResultsReady: false }));
+    await answer(1, refused());
+    expect([isOn(RESULTS), isOn(IMPORTS)]).toEqual([false, true]);
+    expect(alertText()).toBe(FAILED);
+  });
+
+  it('never sends a queued save as another teacher', async () => {
+    const answer = holdRequests();
+    const { ue } = renderNotifications();
+
+    await ue.click(toggle(RESULTS));
+    await ue.click(toggle(IMPORTS));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const other = { ...USER, id: '0198c0de-0000-7000-8000-0000000000ff', name: 'Awa Diop' };
+    act(() => setSession({ accessToken: 'other-token', user: other }));
+    expect([isOn(RESULTS), isOn(IMPORTS)]).toEqual([true, true]);
+
+    await answer(0, saved({ notifyResultsReady: false }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(getSession().user).toEqual(other);
+    expect(alertText()).toBe('');
   });
 });

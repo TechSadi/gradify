@@ -235,6 +235,7 @@ describe('live classroom (lobby and roster)', () => {
           submittedAt: null,
           flagCount: 0,
           lastFlag: null,
+          noFullscreen: false,
         },
       ]);
       expect(update.counts).toMatchObject({ joined: 1, waiting: 1, disconnected: 0 });

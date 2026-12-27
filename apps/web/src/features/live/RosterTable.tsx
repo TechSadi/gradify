@@ -33,6 +33,10 @@ const { roster: copy } = LIVE;
 /** DESIGN-NOTES 4.3: phones keep only name, status and monitoring. */
 const DESKTOP_ONLY = 'max-md:hidden';
 
+/** On phones the longer labels wrap, so the badge and the name both fit at 360 px. */
+const PHONE_BADGE = 'max-md:gap-1.5 max-md:rounded-[10px] max-md:px-2 max-md:whitespace-normal';
+const PHONE_LABEL = 'min-w-0 min-[380px]:max-md:min-w-[66px]';
+
 /** "Aminata K." → "AK" */
 const initialsOf = (name: string) =>
   name
@@ -60,16 +64,26 @@ function Progress({ row }: { row: RosterRow }) {
   );
 }
 
+/** The latest flag; else, in grey, that the browser has no full screen, which is not a flag. */
 function Monitoring({ row }: { row: RosterRow }) {
-  if (row.flagCount === 0) {
-    return <span className="text-[13px] font-semibold text-muted-foreground">{copy.noFlags}</span>;
+  if (row.flagCount > 0) {
+    return (
+      <Badge variant="warning" className={PHONE_BADGE}>
+        <Flag aria-hidden="true" className="shrink-0" />
+        <span className={PHONE_LABEL}>
+          {row.lastFlag ? LIVE.flags[row.lastFlag.type] : LIVE.flagged}
+        </span>
+      </Badge>
+    );
   }
-  return (
-    <Badge variant="warning">
-      <Flag aria-hidden="true" />
-      {row.lastFlag ? LIVE.flags[row.lastFlag.type] : LIVE.flagged}
-    </Badge>
-  );
+  if (row.noFullscreen) {
+    return (
+      <Badge className={PHONE_BADGE}>
+        <span className={PHONE_LABEL}>{LIVE.flags.fullscreen_unsupported}</span>
+      </Badge>
+    );
+  }
+  return <span className="text-[13px] font-semibold text-muted-foreground">{copy.noFlags}</span>;
 }
 
 /** The "⋯" of a row: Let them continue on another device. */
@@ -105,6 +119,11 @@ interface RosterTableProps {
   /** The session is over: nobody else can join, so an empty roster says so. */
   hasEnded?: boolean;
   /**
+   * Students can be flagged: a note under the table says what flags are, and on phones the
+   * avatars make room for the badges.
+   */
+  hasStarted?: boolean;
+  /**
    * Adds the row menu (step 3.3) to every student who hasn't submitted. Left out once the
    * session has ended: there is nothing left to continue.
    */
@@ -112,7 +131,13 @@ interface RosterTableProps {
 }
 
 /** The students of a live session: progress and flags only, never their answers. */
-export function RosterTable({ title, rows, hasEnded = false, onAllowRejoin }: RosterTableProps) {
+export function RosterTable({
+  title,
+  rows,
+  hasEnded = false,
+  hasStarted = false,
+  onAllowRejoin,
+}: RosterTableProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const titleId = useId();
   const bodyId = useId();
@@ -134,13 +159,17 @@ export function RosterTable({ title, rows, hasEnded = false, onAllowRejoin }: Ro
             <TableHeader>
               <TableRow>
                 <TableHead className={cn('w-12', DESKTOP_ONLY)}>{copy.columns.number}</TableHead>
-                <TableHead className="max-md:pl-4">{copy.columns.student}</TableHead>
+                <TableHead className="max-md:pr-1.5 max-md:pl-3.5">
+                  {copy.columns.student}
+                </TableHead>
                 <TableHead className={DESKTOP_ONLY}>{copy.columns.joined}</TableHead>
-                <TableHead>{copy.columns.status}</TableHead>
+                <TableHead className="px-1.5 md:px-3">{copy.columns.status}</TableHead>
                 <TableHead className={cn('w-[22%]', DESKTOP_ONLY)}>
                   {copy.columns.progress}
                 </TableHead>
-                <TableHead>{copy.columns.monitoring}</TableHead>
+                <TableHead className="px-1.5 last:pr-3 md:px-3 md:last:pr-[22px]">
+                  {copy.columns.monitoring}
+                </TableHead>
                 {onAllowRejoin && (
                   <TableHead className="w-0 px-0 last:pr-1 md:last:pr-3">
                     <span className="sr-only">{copy.actions}</span>
@@ -157,13 +186,16 @@ export function RosterTable({ title, rows, hasEnded = false, onAllowRejoin }: Ro
                     {index + 1}
                   </TableCell>
                   {/* max-w-0 + w-full: the name takes the space left and is cut, not wrapped. */}
-                  <TableCell className="w-full max-w-0 py-[11px] max-md:pl-4">
+                  <TableCell className="w-full max-w-0 py-[11px] max-md:pr-1.5 max-md:pl-3.5">
                     <div className="flex min-w-0 items-center gap-2.5">
                       <Avatar
                         isDecorative
                         name={row.name}
                         initials={initialsOf(row.name)}
-                        className="size-[30px] bg-sky-soft text-[11px] text-sky-text"
+                        className={cn(
+                          'size-[30px] bg-sky-soft text-[11px] text-sky-text',
+                          hasStarted && 'max-md:hidden',
+                        )}
                       />
                       <span className="min-w-0 truncate font-semibold">{row.name}</span>
                     </div>
@@ -178,13 +210,13 @@ export function RosterTable({ title, rows, hasEnded = false, onAllowRejoin }: Ro
                       ? formatTime(row.joinedAt)
                       : copy.submittedAt(formatTime(row.submittedAt))}
                   </TableCell>
-                  <TableCell className="py-[11px]">
+                  <TableCell className="px-1.5 py-[11px] md:px-3">
                     <RosterStatusPill status={row.status} />
                   </TableCell>
                   <TableCell className={cn('py-[11px]', DESKTOP_ONLY)}>
                     <Progress row={row} />
                   </TableCell>
-                  <TableCell className="py-[11px] whitespace-nowrap">
+                  <TableCell className="px-1.5 py-[11px] last:pr-3 md:px-3 md:last:pr-[22px]">
                     <Monitoring row={row} />
                   </TableCell>
                   {onAllowRejoin && (
@@ -214,6 +246,9 @@ export function RosterTable({ title, rows, hasEnded = false, onAllowRejoin }: Ro
           </div>
         )}
       </div>
+      {hasStarted && rows.length > 0 && (
+        <p className="mt-3 text-meta text-muted-foreground">{LIVE.flagNote}</p>
+      )}
     </section>
   );
 }

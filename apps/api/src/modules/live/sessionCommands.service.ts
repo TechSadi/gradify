@@ -7,7 +7,7 @@ import {
   type SessionEndReason,
   type SubmitReason,
 } from '@gradify/shared';
-import { Injectable, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { AppError } from '../../common/errors/appError';
 import { KeyedLock } from '../../lib/keyedLock';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -16,6 +16,7 @@ import { Presence } from '../../realtime/presence';
 import { SocketHub } from '../../realtime/socketHub';
 import { AttemptsService, graceSecOf } from '../attempts/attempts.service';
 import { AuditService } from '../audit/audit.service';
+import { EmailService } from '../email/email.service';
 import { stateAt } from '../exams/examStatus';
 import { LiveService } from './live.service';
 
@@ -44,6 +45,8 @@ const SUBMIT_REASON = {
  */
 @Injectable()
 export class SessionCommandsService implements OnModuleInit {
+  private readonly logger = new Logger(SessionCommandsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly lock: KeyedLock,
@@ -53,6 +56,7 @@ export class SessionCommandsService implements OnModuleInit {
     private readonly scheduler: DeadlineScheduler,
     private readonly presence: Presence,
     private readonly hub: SocketHub,
+    private readonly email: EmailService,
   ) {}
 
   /** The scheduler's session timers end sessions through here; it can't import this module. */
@@ -262,7 +266,8 @@ export class SessionCommandsService implements OnModuleInit {
    * The scheduled window close (docs/ARCHITECTURE.md, The clock): ends the session with
    * `window_closed` once `closesAt` has passed, unless it has already ended. `endedAt` is
    * `closesAt`, however late this runs. Open attempts are left to their own timers: their
-   * deadline is never after `closesAt`, but their last saves still have the grace.
+   * deadline is never after `closesAt`, but their last saves still have the grace. The owner's
+   * results-ready email starts after the commit; the close never waits for it.
    */
   closeWindow(sessionId: string): Promise<boolean> {
     return this.lock.run(`session:${sessionId}`, async () => {
@@ -292,6 +297,8 @@ export class SessionCommandsService implements OnModuleInit {
         reason: 'window_closed',
         serverNow: now,
       });
+      // Tracked, so shutdown and tests can wait for it.
+      void this.scheduler.track(this.notifyResultsReady(sessionId));
       return true;
     });
   }
@@ -331,6 +338,38 @@ export class SessionCommandsService implements OnModuleInit {
       });
       return { until };
     });
+  }
+
+  /**
+   * The results-ready email, only when the owner has it on and a student started. Best effort: a
+   * failure is logged and never reaches the close, which would otherwise be tried again.
+   */
+  private async notifyResultsReady(sessionId: string): Promise<void> {
+    try {
+      const session = await this.prisma.examSession.findUnique({
+        where: { id: sessionId },
+        select: {
+          exam: { select: { title: true } },
+          owner: { select: { id: true, email: true, notifyResultsReady: true } },
+          attempts: {
+            where: { status: { in: ['in_progress', 'submitted'] } },
+            select: { id: true },
+            take: 1,
+          },
+        },
+      });
+      if (!session?.owner.notifyResultsReady || session.attempts.length === 0) return;
+      await this.email.sendResultsReady({
+        to: session.owner.email,
+        userId: session.owner.id,
+        examTitle: session.exam.title,
+        sessionId,
+      });
+    } catch (error) {
+      // The error's name only: its message could quote the address.
+      const errorCode = error instanceof Error ? error.name : 'Unknown';
+      this.logger.warn({ sessionId, errorCode }, 'Could not send the results-ready email');
+    }
   }
 
   private async endLocked(

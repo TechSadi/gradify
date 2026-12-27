@@ -5,14 +5,17 @@ import { LimitsService, usagePeriod } from './limits.service';
 const USER = '0192f0c4-5b7e-7c3a-9d1e-2f4a6b8c0d1e';
 const MB = 1024 * 1024;
 
-/** A database holding one free teacher whose counters add up to `storedBytes`. */
-function fakeDb(storedBytes: bigint | null = 0n) {
+/** A database holding one free teacher whose counters add up to `storedBytes`, `expiredBytes` of them gone. */
+function fakeDb(storedBytes: bigint | null = 0n, expiredBytes: number | null = null) {
   return {
     user: { findUnique: jest.fn().mockResolvedValue({ plan: 'free' }) },
     usageCounter: {
       aggregate: jest.fn().mockResolvedValue({ _sum: { storageBytes: storedBytes } }),
       upsert: jest.fn().mockResolvedValue({}),
       findUnique: jest.fn().mockResolvedValue(null),
+    },
+    importJob: {
+      aggregate: jest.fn().mockResolvedValue({ _sum: { fileSize: expiredBytes } }),
     },
   };
 }
@@ -33,7 +36,7 @@ describe('LimitsService', () => {
       ).rejects.toMatchObject({ code: 'LIMIT_REACHED', details: { limit: 'uploadMaxBytes' } });
     });
 
-    it('adds up storage across every period, since files stay', async () => {
+    it('adds up storage across every period, since it isn’t monthly', async () => {
       const db = fakeDb(BigInt(490 * MB));
 
       await expect(service(db).check(USER, 'storageBytes', 10 * MB)).resolves.toBeUndefined();
@@ -44,6 +47,15 @@ describe('LimitsService', () => {
       expect(db.usageCounter.aggregate).toHaveBeenCalledWith({
         where: { userId: USER },
         _sum: { storageBytes: true },
+      });
+    });
+
+    it('frees the space of import files that the bucket has deleted after 30 days', async () => {
+      const db = fakeDb(BigInt(500 * MB), 40 * MB);
+
+      await expect(service(db).check(USER, 'storageBytes', 40 * MB)).resolves.toBeUndefined();
+      await expect(service(db).check(USER, 'storageBytes', 40 * MB + 1)).rejects.toMatchObject({
+        code: 'LIMIT_REACHED',
       });
     });
 

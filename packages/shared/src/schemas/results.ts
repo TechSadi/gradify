@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { JOIN_CODE_LENGTH } from '../constants';
-import type { ClientIntegrityEventType } from '../types/realtime';
-import { SESSION_MODES, SESSION_STATES } from './exam';
+import { TIMELINE_EVENT_TYPES } from '../types/realtime';
+import { MONITORING_LEVELS, SESSION_MODES, SESSION_STATES } from './exam';
 import { QUESTION_TYPES } from './question';
 import { ATTEMPT_STATUSES, SUBMIT_REASONS } from './student';
 
@@ -91,7 +91,10 @@ export const studentRowSchema = z.strictObject({
   submitReason: z.enum(SUBMIT_REASONS).nullable(),
   /** Competition ranking by score: ties share a rank (1, 2, 2, 4). */
   rank: z.int().positive().nullable(),
-  violationCount: count,
+  /** Violations plus other devices (PARTICIPANT_FLAG_TYPES). */
+  flagCount: count,
+  /** The browser has no full screen (Strict). Not a flag. */
+  noFullscreen: z.boolean(),
 });
 export type StudentRow = z.infer<typeof studentRowSchema>;
 
@@ -99,28 +102,19 @@ export const sessionStudentsSchema = z.strictObject({ students: z.array(studentR
 export type SessionStudents = z.infer<typeof sessionStudentsSchema>;
 
 /**
- * The monitoring events that count as violations (`attempts.violationCount`): tab changes,
- * window blur and leaving full screen (docs/ARCHITECTURE.md, Monitoring). The others are
- * recorded but never counted, so they are not flags.
+ * One monitoring event of a student. `durationMs` when it was measured. Strict: what the server
+ * keeps with it (client time, the devices' hash) never reaches the teacher.
  */
-export const PARTICIPANT_FLAG_TYPES = [
-  'tab_hidden',
-  'window_blur',
-  'fullscreen_exit',
-] as const satisfies readonly ClientIntegrityEventType[];
-export type ParticipantFlagType = (typeof PARTICIPANT_FLAG_TYPES)[number];
-
-/** One counted monitoring event of a student, oldest first. `durationMs` when it was measured. */
-export const participantFlagSchema = z.strictObject({
-  type: z.enum(PARTICIPANT_FLAG_TYPES),
+export const timelineEventSchema = z.strictObject({
+  type: z.enum(TIMELINE_EVENT_TYPES),
   at: z.iso.datetime(),
   durationMs: count.nullable(),
 });
-export type ParticipantFlag = z.infer<typeof participantFlagSchema>;
+export type TimelineEvent = z.infer<typeof timelineEventSchema>;
 
 /**
  * GET /api/sessions/:id/participants/:pid, for the session's owner: the "Student details" pop-up
- * of the submissions page. The attempt's totals, times and flags, never a per-question answer.
+ * of the submissions page. The attempt's totals, times and monitoring timeline, never a per-question answer.
  * Strict. Score fields, `submitReason` and `rank` are null until the attempt is submitted;
  * `maxScore` is the version's total. `rank` is the one of the Students tab, out of
  * `rankedCount` ranked (submitted) students.
@@ -140,8 +134,12 @@ export const participantDetailsSchema = z.strictObject({
   submitReason: z.enum(SUBMIT_REASONS).nullable(),
   rank: z.int().positive().nullable(),
   rankedCount: count,
-  violationCount: count,
-  flags: z.array(participantFlagSchema),
+  /** The session's level: with `off` nothing was recorded. */
+  monitoring: z.enum(MONITORING_LEVELS),
+  /** Can be more than the flags in `events`: past the row limit they are only counted. */
+  flagCount: count,
+  /** Every monitoring event, flags or not, oldest first. */
+  events: z.array(timelineEventSchema),
 });
 export type ParticipantDetails = z.infer<typeof participantDetailsSchema>;
 

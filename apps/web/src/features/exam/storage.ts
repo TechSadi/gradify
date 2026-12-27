@@ -15,6 +15,8 @@ export const SUBMIT_KEY = (attemptId: string) => `gr_sk_${attemptId}`;
 export const RESULT_KEY = (sessionId: string) => `gr_rs_${sessionId}`;
 /** Set when the server refused a waiting answer because time ran out (DEADLINE_PASSED). */
 export const DROPPED_KEY = (attemptId: string) => `gr_dr_${attemptId}`;
+/** Set once the server was told that this browser has no full screen (Strict). */
+export const UNSUPPORTED_KEY = (attemptId: string) => `gr_fu_${attemptId}`;
 
 function tabStorage(): Storage | null {
   try {
