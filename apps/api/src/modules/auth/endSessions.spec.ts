@@ -2,6 +2,7 @@ import type { PinoLogger } from 'nestjs-pino';
 import type { RateLimitStore } from '../../lib/redis';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { SocketHub } from '../../realtime/socketHub';
+import type { AuditService } from '../audit/audit.service';
 import type { EmailService } from '../email/email.service';
 import type { UsersService } from '../users/users.service';
 import { AuthService } from './auth.service';
@@ -19,6 +20,7 @@ import type { EmailVerificationService } from './verify';
 
 const USER_ID = 'teacher-1';
 const CLIENT = {} as Parameters<AuthService['changePassword']>[3];
+const AUDIT = { record: () => Promise.resolve() } as unknown as AuditService;
 
 /** Whatever ends a teacher's sessions also closes their open sockets, once that is committed. */
 describe('ending a teacher’s sessions closes their sockets', () => {
@@ -103,6 +105,7 @@ describe('ending a teacher’s sessions closes their sockets', () => {
       {} as EmailVerificationService,
       { assertPassword: jest.fn().mockResolvedValue(undefined) } as unknown as CredentialsService,
       hub,
+      AUDIT,
     );
     jest
       .spyOn(service, 'sessionFor')
@@ -132,7 +135,7 @@ describe('ending a teacher’s sessions closes their sockets', () => {
   };
 
   const callers: [string, () => Promise<unknown>][] = [
-    ['sign out of all devices', () => auth().signOutAll(USER_ID)],
+    ['sign out of all devices', () => auth().signOutAll(USER_ID, CLIENT)],
     [
       'a password change',
       () =>
@@ -157,7 +160,8 @@ describe('ending a teacher’s sessions closes their sockets', () => {
           {} as RateLimitStore,
           { setContext: jest.fn(), info: jest.fn() } as unknown as PinoLogger,
           hub,
-        ).reset('a'.repeat(43), 'new'),
+          AUDIT,
+        ).reset('a'.repeat(43), 'new', CLIENT),
     ],
     ['Google taking over an unverified account', googleSignIn],
   ];

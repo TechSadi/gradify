@@ -136,6 +136,7 @@ export class GoogleAuthService {
           { persistent: state.keep },
           client,
         );
+        await this.auth.recordSignIn(tx, userId, 'google', client);
         return {
           session: await this.auth.sessionFor(tx, userId, refreshToken),
           endedSessionsOf: sessionsEnded ? userId : null,

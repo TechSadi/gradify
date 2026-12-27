@@ -4,6 +4,7 @@ import { AppError } from '../../common/errors/appError';
 import { definedOnly } from '../../lib/definedOnly';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
 import { SocketHub } from '../../realtime/socketHub';
+import { AuditService } from '../audit/audit.service';
 import { CredentialsService } from '../auth/credentials';
 import type { UserRow } from './users.serializer';
 import { StorageCleanup } from './storageCleanup';
@@ -40,6 +41,7 @@ export class UsersService {
     private readonly credentials: CredentialsService,
     private readonly storage: StorageCleanup,
     private readonly hub: SocketHub,
+    private readonly audit: AuditService,
   ) {}
 
   /** A user who isn't deleted, or null. */
@@ -88,11 +90,16 @@ export class UsersService {
     }
 
     await this.prisma.purge(async (tx) => {
-      await tx.auditLog.updateMany({
-        where: { actorId: user.id },
-        data: { actorId: null, ip: null, userAgent: null },
-      });
+      // First: it waits for a sign-in still being saved, whose audit row is then anonymised too.
       await tx.user.delete({ where: { id: user.id } });
+      await this.audit.anonymise(tx, user.id);
+      await this.audit.record(tx, {
+        actorType: 'teacher',
+        actorId: null,
+        action: 'account.deleted',
+        targetType: 'user',
+        targetId: user.id,
+      });
     });
     // Committed: their token is refused from now on, so the closed sockets can't come back.
     this.hub.disconnectTeacher(user.id);

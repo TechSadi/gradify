@@ -112,9 +112,10 @@ export class AuthController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async signOutAll(
     @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
-    await this.auth.signOutAll(user.id);
+    await this.auth.signOutAll(user.id, clientOf(req));
     clearAuthCookies(res, this.secureCookies);
   }
 
@@ -156,9 +157,10 @@ export class AuthController {
   @Header('Cache-Control', 'no-store')
   async resetPassword(
     @Body(new ZodValidationPipe(resetPasswordSchema)) body: ResetPasswordInput,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
-    await this.resets.reset(body.token, body.password);
+    await this.resets.reset(body.token, body.password, clientOf(req));
     clearAuthCookies(res, this.secureCookies);
   }
 

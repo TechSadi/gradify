@@ -209,12 +209,19 @@ Keep every password and key below in a password manager, never in a file in this
       both connection strings: **pooled** (the host contains `-pooler`) and **direct**.
 - [ ] [Upstash](https://upstash.com): a Redis database in a nearby region. Copy the `rediss://` address.
 - [ ] [Backblaze B2](https://www.backblaze.com/cloud-storage): a **private** bucket and an application key
-      limited to that bucket. The API doesn't start in production without these values. In the bucket's
-      lifecycle settings, choose **Keep only the last version of the file**. Then let browsers upload to
-      it: with the `S3_*` values and `APP_ORIGIN` set (in `apps/api/.env` or the shell), run
-      `pnpm storage:cors` once. It allows `PUT` from `APP_ORIGIN` and `http://localhost:3000`. It needs a
-      key that can change bucket settings (`writeBuckets`), so use a master or admin key for this run only,
-      not the app's key.
+      limited to that bucket. The API doesn't start in production without these values.
+- [ ] In the bucket's lifecycle settings, choose **Use custom lifecycle rules** and add both rules below.
+      The custom option replaces **Keep only the last version of the file**; the first rule does the same
+      job. Save, then reopen the settings to check that both rules are there.
+  - Deleted and replaced files go after a day: leave `fileNamePrefix` and `daysFromUploadingToHiding`
+    blank, `daysFromHidingToDeleting` 1. A number in `daysFromUploadingToHiding` here would delete every
+    file in the bucket, avatars included.
+  - Imported files go 30 days after upload: `fileNamePrefix` `imports/`, `daysFromUploadingToHiding` 29,
+    `daysFromHidingToDeleting` 1.
+- [ ] Let browsers upload to the bucket: with the `S3_*` values and `APP_ORIGIN` set (in `apps/api/.env`
+      or the shell), run `pnpm storage:cors` once. It allows `PUT` from `APP_ORIGIN` and
+      `http://localhost:3000`. It needs a key that can change bucket settings (`writeBuckets`), so use a
+      master or admin key for this run only, not the app's key.
 - [ ] [Resend](https://resend.com): an API key with sending access only. Without your own domain, send
       from `onboarding@resend.dev`; Resend then delivers only to your own address, so nobody else can
       verify an account yet.

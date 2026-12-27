@@ -5,6 +5,7 @@ import { OriginGuard } from '../../common/guards/origin.guard';
 import { ProxyGuard } from '../../common/guards/proxy.guard';
 import { RateLimitGuard } from '../../common/guards/rateLimit.guard';
 import { VerifiedEmailGuard } from '../../common/guards/verifiedEmail.guard';
+import { AuditModule } from '../audit/audit.module';
 import { EmailModule } from '../email/email.module';
 import { UsersModule } from '../users/users.module';
 import { AuthController } from './auth.controller';
@@ -20,7 +21,7 @@ import { TokensService } from './tokens';
 import { EmailVerificationService } from './verify';
 
 @Module({
-  imports: [EmailModule, UsersModule, CredentialsModule],
+  imports: [AuditModule, EmailModule, UsersModule, CredentialsModule],
   controllers: [AuthController, GoogleAuthController, GoogleLinkController],
   providers: [
     AuthService,

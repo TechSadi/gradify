@@ -1,9 +1,13 @@
+import { Logger } from '@nestjs/common';
+import { AuditService } from '../../src/modules/audit/audit.service';
+import { MaintenanceService } from '../../src/modules/maintenance/maintenance.service';
 import { createTestDatabase, type TestDatabase } from '../support/database';
 import { createExam, createHistory } from '../support/factories';
 
 describe('append-only tables', () => {
   let db: TestDatabase;
   beforeAll(async () => {
+    Logger.overrideLogger(false);
     db = await createTestDatabase();
   });
   afterAll(() => db.close());
@@ -100,6 +104,37 @@ describe('append-only tables', () => {
       const { id } = await createLog();
       await db.prisma.purge((tx) => tx.auditLog.delete({ where: { id } }));
       expect(await db.prisma.auditLog.findUnique({ where: { id } })).toBeNull();
+    });
+
+    it('still refuses UPDATE and DELETE right after a cleanup', async () => {
+      const kept = await createLog();
+      const old = await db.prisma.auditLog.create({
+        data: {
+          actorType: 'system',
+          action: 'exam.published',
+          targetType: 'exam',
+          targetId: '1',
+          at: new Date('2020-01-01'),
+        },
+      });
+      const maintenance = new MaintenanceService(db.prisma, new AuditService());
+      maintenance.onApplicationBootstrap();
+      await maintenance.whenIdle();
+      expect(await db.prisma.auditLog.findUnique({ where: { id: old.id } })).toBeNull();
+
+      // One more than the pool holds, so the connection that purged is used again.
+      const where = { id: kept.id };
+      await Promise.all(
+        Array.from({ length: 6 }, async () => {
+          await expect(
+            db.prisma.auditLog.update({ where, data: { actorId: null } }),
+          ).rejects.toThrow('audit_logs is append-only: UPDATE is not allowed');
+          await expect(db.prisma.auditLog.delete({ where })).rejects.toThrow(
+            'audit_logs is append-only: DELETE is not allowed',
+          );
+        }),
+      );
+      expect(await db.prisma.auditLog.findUnique({ where })).toEqual(kept);
     });
   });
 

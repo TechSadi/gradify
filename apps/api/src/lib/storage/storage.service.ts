@@ -201,6 +201,11 @@ function assertFolder(prefix: string): void {
   }
 }
 
+/** The object is gone. A missing bucket is a 404 too, but that is a fault, so it doesn't count. */
+export function isObjectMissing(error: unknown): boolean {
+  return (error as { name?: string } | null)?.name === 'NoSuchKey';
+}
+
 function isNotFound(error: unknown): boolean {
   const e = error as { name?: string; $metadata?: { httpStatusCode?: number } };
   return e?.name === 'NotFound' || e?.name === 'NoSuchKey' || e?.$metadata?.httpStatusCode === 404;
