@@ -328,12 +328,13 @@ class Autosave {
    * The page moves on to the result, or this device was replaced: what still waits is lost.
    * Forgets it everywhere and stops. A flush() still waiting never resolves: nothing is left to
    * submit from here. `own`: a tab that was replaced forgets only its own answers, because the one
-   * that carries on may share this browser's queue (Strict).
+   * that carries on may share this browser's queue (Strict). It isn't marked as dropped either: that
+   * note is about time running out, and a reload of the tab can take the exam back.
    */
   readonly leave = (scope: 'attempt' | 'own' = 'attempt') => {
     if (this.left) return;
     this.left = true;
-    if (this.isWaiting()) markDropped(this.attemptId);
+    if (scope === 'attempt' && this.isWaiting()) markDropped(this.attemptId);
     for (const [questionId, entry] of Object.entries(this.pending)) {
       delete this.pending[questionId];
       if (scope === 'own') void removeAnswer(this.attemptId, questionId, entry);

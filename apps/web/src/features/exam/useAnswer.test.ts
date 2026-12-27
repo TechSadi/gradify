@@ -981,6 +981,14 @@ describe('useAnswer', () => {
       expect(saves()).toHaveLength(0);
     });
 
+    it("marks nothing in a tab that was replaced ('own'): a reload can take the exam back", async () => {
+      const { result } = await mountWith();
+      act(() => result.current.save(Q1, { optionId: 'o1' }));
+      act(() => result.current.leave('own'));
+      expect(sessionStorage.getItem(`gr_dr_${ATTEMPT_ID}`)).toBeNull();
+      expect(sessionStorage.getItem(`gr_pa_${ATTEMPT_ID}`)).toBe('{}');
+    });
+
     it('marks nothing when every answer was saved', async () => {
       const { result } = await mountWith();
       act(() => result.current.leave());

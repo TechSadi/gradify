@@ -112,6 +112,8 @@ export function watchPage(report: DepartureReport, isStrict: boolean): () => voi
     if (isLeaving || !isVisible() || isAway() || blurredAt !== null) return;
     blurredAt = Date.now();
     blurTimer = setTimeout(() => {
+      // Full screen ended while the focus was away: one absence, reported as the exit.
+      if (exitedAt !== null) return reportExit();
       const at = blurredAt;
       forgetBlur();
       if (at !== null && isVisible() && !document.hasFocus()) absence = start('window_blur', at);

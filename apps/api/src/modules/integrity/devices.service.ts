@@ -37,7 +37,8 @@ export class DevicesService {
   constructor(
     private readonly integrity: IntegrityService,
     private readonly hub: SocketHub,
-    @Inject(ENV) private readonly env: Pick<Env, 'TRUST_PROXY_HOPS' | 'IP_HASH_SECRET'>,
+    @Inject(ENV)
+    private readonly env: Pick<Env, 'TRUST_PROXY_HOPS' | 'PROXY_SECRET' | 'IP_HASH_SECRET'>,
     @Optional() @Inject(DEVICES_OPTIONS) options: DevicesOptions = {},
   ) {
     this.confirmMs = options.confirmMs ?? MULTIPLE_DEVICES_CONFIRM_MS;
@@ -122,12 +123,15 @@ export class DevicesService {
     return this.ipOf(a) === this.ipOf(b) ? null : 'ip_address';
   }
 
+  /**
+   * TRUST_PROXY_HOPS counts the proxies of a REST request. With PROXY_SECRET set those come through
+   * the web app's proxy, but sockets connect straight to the API: one hop less. Counting it anyway
+   * would trust an address that the client wrote.
+   */
   private ipOf({ handshake }: AppSocket): string {
-    return clientIp(
-      handshake.address,
-      handshake.headers['x-forwarded-for'],
-      this.env.TRUST_PROXY_HOPS,
-    );
+    const { TRUST_PROXY_HOPS, PROXY_SECRET } = this.env;
+    const hops = PROXY_SECRET ? Math.max(0, TRUST_PROXY_HOPS - 1) : TRUST_PROXY_HOPS;
+    return clientIp(handshake.address, handshake.headers['x-forwarded-for'], hops);
   }
 
   /**

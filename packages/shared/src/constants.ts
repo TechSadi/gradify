@@ -126,6 +126,11 @@ export const PRESIGN_PUT_TTL_S = 300;
 export const IMPORT_CLAIM_WINDOW_MS = 30 * 60 * 1000;
 /** An upload that never became a job is deleted (every version) after this. */
 export const IMPORT_UNCLAIMED_DELETE_AFTER_MS = 60 * 60 * 1000;
+/**
+ * The bucket's lifecycle rule on `imports/` deletes files this long after their upload; they no
+ * longer count towards the storage limit then. Keep it equal to the rule in README.md.
+ */
+export const IMPORT_FILE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 /** How long a presigned download (GET) URL works. */
 export const PRESIGN_GET_TTL_S = 600;
 /** Zip-bomb guard for .docx files: total uncompressed size and number of entries. */

@@ -244,6 +244,17 @@ describe('watchPage', () => {
       expect(take()).toEqual(['fullscreen_exit @100']);
     });
 
+    it('counts them once too when full screen ends just before the lost focus is reported', () => {
+      watch(true);
+      void enterFullscreen();
+      page.blur();
+      wait(WINDOW_BLUR_MIN_MS - 500);
+      screen.leave();
+      wait(10_000);
+      page.focus();
+      expect(take()).toEqual([`fullscreen_exit @${WINDOW_BLUR_MIN_MS - 500}`]);
+    });
+
     it('ignores full screen outside Strict, and after the page is left', () => {
       watch(false);
       void enterFullscreen();

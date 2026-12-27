@@ -644,7 +644,7 @@ export const PLANS = {
 } as const;
 ```
 
-- `LimitsService.check(userId, key, amount)` reads `usage_counters` for the current UTC month; `consume()` increments inside the caller's transaction. Periods reset on the 1st of each month (UTC). `storageBytes` is the exception: storage isn't monthly, so `check()` sums it over all of the user's periods (`consume()` still adds to the current one).
+- `LimitsService.check(userId, key, amount)` reads `usage_counters` for the current UTC month; `consume()` increments inside the caller's transaction. Periods reset on the 1st of each month (UTC). `storageBytes` is the exception: storage isn't monthly, so `check()` sums it over all of the user's periods (`consume()` still adds to the current one), less the `fileSize` of import jobs older than `IMPORT_FILE_RETENTION_MS` (30 days), whose files the lifecycle rule on `imports/` has deleted.
 - Warning at 80% (dashboard meter turns amber; the optional email is postponed with the limits, see Email), soft block at 100% on **new** actions only. A running exam is never interrupted by a limit.
 - The sidebar meter shows the most-used limit as a percentage ("41% · 412 of 1,000 attempts this month"). Settings › Plan and usage lists all of them. Both are hidden while `SHOW_PLANS` (`apps/web/src/lib/features.ts`) is `false` (SPEC.md, Free-plan limits).
 - Ended sessions older than the plan's `resultHistoryMonths` are deleted by the cleanup (see Background work).
@@ -712,7 +712,7 @@ Production uses the Resend HTTPS API (Render blocks SMTP). Development sends ove
 - Presigned PUT: 5 min, signed `Content-Type` and `Content-Length`. The API re-checks size and magic bytes after upload and deletes every version of anything that fails.
 - `StorageService` (`storage.service.ts`): `presignPut`, `presignGet` (`{ attachmentName?, inline? }`), `head`, `download`, `upload(key, buffer, contentType)` (server-made files only: the page PNGs), `deleteAllVersions(key)`, `deletePrefixAllVersions(prefix)` (ListObjectVersions, then batched DeleteObjects with each VersionId). Without the `S3_*` values it answers 503 `STORAGE_UNAVAILABLE`. Integration tests swap in an in-memory fake that keeps versions (`test/support/fakeStorage.ts`).
 - Downloads: presigned GET, 10 min, `Content-Disposition: attachment` for originals; `inline` only for the page PNGs the server rendered (step 4.5), so an `<img>` can show them.
-- `storageBytes` usage updated on upload (step 4.1) and delete (when deleting files is built).
+- `storageBytes` usage updated on upload (step 4.1) and when the exam is deleted. Files that the lifecycle rule deletes stay in the counter, and `LimitsService.check` leaves them out by their job's age.
 
 ---
 
@@ -776,7 +776,7 @@ Codes: `VALIDATION_ERROR`, `UNAUTHENTICATED`, `TOKEN_EXPIRED`, `FORBIDDEN`, `NOT
 | `PORT` | `10000` (Render sets it) | |
 | `APP_NAME` | `Gradify` | Working name, one place (decided) |
 | `APP_URL` / `APP_ORIGIN` | `https://gradiffy.vercel.app` | Join links, QR codes, links in emails, CORS, cookies |
-| `TRUST_PROXY_HOPS` | `2` | Vercel + Render proxies |
+| `TRUST_PROXY_HOPS` | `2` | Vercel + Render proxies, for REST. Sockets skip Vercel, so with `PROXY_SECRET` set they count one less (`devices.service.ts`) |
 | `DATABASE_URL` | Neon pooled URL `?sslmode=require` | Runtime |
 | `DIRECT_DATABASE_URL` | Neon direct URL | Migrations, backups |
 | `REDIS_URL` | `rediss://…upstash.io:6379` | Optional; memory fallback |

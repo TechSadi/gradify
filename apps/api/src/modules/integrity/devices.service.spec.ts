@@ -101,6 +101,22 @@ describe('DevicesService', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  it('counts one hop less in production, where sockets skip the web app’s proxy', async () => {
+    const devices = new DevicesService(
+      { recordDevices, monitoredAttempt } as unknown as IntegrityService,
+      {
+        otherSockets: () => [socketOf('a', '9.9.9.9, 203.0.113.1')],
+        replaceOlderSockets,
+      } as unknown as SocketHub,
+      { ...ENV, TRUST_PROXY_HOPS: 2, PROXY_SECRET: 'p'.repeat(32) },
+    );
+    // Both claim to be 9.9.9.9; the API's own proxy saw two addresses.
+    devices.check(socketOf('b', '9.9.9.9, 203.0.113.2'));
+    await jest.advanceTimersByTimeAsync(CONFIRM_MS);
+
+    expect(recordDevices).toHaveBeenCalledTimes(1);
+  });
+
   it('looks again later when the exam is paused', async () => {
     recordDevices.mockResolvedValueOnce('paused');
     service(phone()).check(socketOf('b', '203.0.113.1', 'Laptop'));

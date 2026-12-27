@@ -1,4 +1,4 @@
-import { PLANS } from '@gradify/shared';
+import { IMPORT_FILE_RETENTION_MS, PLANS } from '@gradify/shared';
 import { Injectable } from '@nestjs/common';
 import { AppError } from '../../common/errors/appError';
 import { PrismaService, type Tx } from '../../prisma/prisma.service';
@@ -33,7 +33,7 @@ export class LimitsService {
     if (!user) throw new AppError('UNAUTHENTICATED');
     const max = PLANS[user.plan][limit];
 
-    // Storage isn't monthly: files stay until deleted, so every period's bytes count.
+    // Storage isn't monthly: every period's bytes count until their file is deleted.
     const used = limit === 'storageBytes' ? await this.storedBytes(db, userId) : 0n;
     if (used + BigInt(amount) > BigInt(max)) {
       throw new AppError('LIMIT_REACHED', { details: { limit } });
@@ -78,11 +78,23 @@ export class LimitsService {
     return Math.max(0, PLANS[user.plan][MONTHLY_PLAN_LIMIT[limit]] - used);
   }
 
+  /**
+   * The counters less the import files that the bucket's lifecycle rule has deleted: nothing tells
+   * the API when that happens, so it goes by the job's age. Deleting an exam takes its jobs and
+   * their bytes away together, so nothing is taken off twice.
+   */
   private async storedBytes(db: Tx, userId: string): Promise<bigint> {
-    const { _sum } = await db.usageCounter.aggregate({
+    const counted = await db.usageCounter.aggregate({
       where: { userId },
       _sum: { storageBytes: true },
     });
-    return _sum.storageBytes ?? 0n;
+    const expired = await db.importJob.aggregate({
+      where: {
+        ownerId: userId,
+        createdAt: { lt: new Date(Date.now() - IMPORT_FILE_RETENTION_MS) },
+      },
+      _sum: { fileSize: true },
+    });
+    return (counted._sum.storageBytes ?? 0n) - BigInt(expired._sum.fileSize ?? 0);
   }
 }

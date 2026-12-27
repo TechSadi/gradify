@@ -123,6 +123,7 @@ describe('constants', () => {
     expect(constants.PRESIGN_GET_TTL_S).toBe(600);
     expect(constants.IMPORT_CLAIM_WINDOW_MS).toBe(30 * 60 * 1000);
     expect(constants.IMPORT_UNCLAIMED_DELETE_AFTER_MS).toBe(60 * 60 * 1000);
+    expect(constants.IMPORT_FILE_RETENTION_MS).toBe(30 * 24 * 60 * 60 * 1000);
     expect(constants.IMPORT_CLAIM_WINDOW_MS).toBeLessThan(
       constants.IMPORT_UNCLAIMED_DELETE_AFTER_MS,
     );
