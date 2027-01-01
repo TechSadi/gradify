@@ -10,8 +10,8 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@playwright/test": "1.65.2",
-    "@types/node": "22.20.7",
+    "@playwright/test": "1.66.1",
+    "@types/node": "22.20.8",
     "exceljs": "4.4.0",
     "pdf-parse": "2.4.5",
     "typescript": "6.0.3"
